@@ -85,7 +85,14 @@ otherwise. It is empty on some GitLab projects: then leave it out. Any other exi
 `0` is a **dead-end**: report its message, which on `1` names the configured method and
 what the forge allows. Never pick another method.
 
-Merge the PR yourself with it, then do the cleanup inline.
+Last, may this merge close an issue (#1911)? Any exit but `0` stops the merge:
+`closing-keywords.md` says what to do.
+
+```bash
+<skill-base-dir>/../../scripts/closing-keywords.sh check --base 'origin/{base}' --head {head} --pr {pr}
+```
+
+Merge the PR yourself with that flag, then do the cleanup inline.
 
 **Decide `--delete-branch` on whether a worktree HOLDS the branch — not on
 where this session is (#653).** `--delete-branch` makes `gh` prune the local
@@ -319,7 +326,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
    once on a false read, because a re-arm right after a push was observed to
    no-op silently. `read_back=human-merge-path` means this call armed nothing:
-   § *A path reserved for a human*. A failure with no `armed=` line means it could not
+   § *A path reserved for a human*, and `read_back=closing-keywords` the same:
+   `closing-keywords.md`. A failure with no `armed=` line means it could not
    tell: disarm as below, then dead-end with its message.
 
    **Once `arm` has run, whatever it printed** (`armed=false` can be a failed
@@ -346,8 +354,9 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    (#1450); tiering is GitHub-only, so add no `--ignore-check` there (exit 2).
 
 1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` →
-   the pinned merge above with the new `head=`, after its full run (tiered repo)
-   and its `merge-ready.sh` check with `--rebased origin/{base}` added. That accepts the
+   the pinned merge above with the new `head=`, after its full run (tiered repo),
+   its `closing-keywords.sh` check, and its `merge-ready.sh` check with
+   `--rebased origin/{base}` added. That accepts the
    pre-rebase review only while the branch's own diff is unchanged. `MERGED` →
    release, then the prune. Still `behind` (another golem's merge won after the
    pipeline started) → release and go again from step 1, up to `max_attempts`.

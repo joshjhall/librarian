@@ -28,8 +28,8 @@ Authoritative status comes from **PR + issue-label state**. The
    glab mr list --json   # or: glab mr list
    ```
 
-   Map each PR to its issue via the `Closes #N` line that `/workflow:ship-issue`
-   writes into the PR body.
+   Map each PR to its issue via the `Closes #N` line, or `Refs #N` where the repo forbids
+   closing keywords, that `/workflow:ship-issue` writes into the PR body.
 
 1. **Stage the harness** (`${CLAUDE_PLUGIN_ROOT}/scripts/harness-stage.sh stage
    orchestrate`, #973) and **invoke the Workflow tool** on its `path=`

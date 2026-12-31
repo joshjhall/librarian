@@ -256,9 +256,11 @@ At any point during monitor/watch, the live session accepts:
   `${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base 'origin/{base}'`.
   Keep the quotes: git allows `;` and `$(…)` in a branch name. If the name holds a `'`,
   report it instead. On exit `0`, run
+  `${CLAUDE_PLUGIN_ROOT}/scripts/closing-keywords.sh check --base 'origin/{base}' --head {head} --pr N` (#1911),
+  and on its exit `0`
   `${CLAUDE_PLUGIN_ROOT}/scripts/delivery-policy.sh merge-method --base 'origin/{base}' --pr N`,
   then `gh pr merge N {flag} --match-head-commit {head}` with its `flag=`. If it says the
-  head moved, start over; report any other error. On any other exit of either script,
+  head moved, start over; report any other error. On any other exit of a script,
   report its paths or message and leave the merge to the human (#1386, #1387).
 - **`rebase #N`** — run Phase R scoped to PR #N.
 - **`train [#N…]`** — run Phase T to land a batch of green, approved PRs

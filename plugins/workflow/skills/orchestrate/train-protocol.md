@@ -232,10 +232,11 @@ of it. Leave them open, and report each with the reason.
    `ci-*` reason drops the PR. Exit `2` or `3` is never a pass: drop the PR and
    report the message.
 
-1. **Merge that head**, with the `flag=` that the first command prints as `{flag}`. If it
-   does not exit `0`, drop the PR and report its message:
+1. **Merge that head**, with the `flag=` that the second command prints as `{flag}`. If
+   either script does not exit `0`, drop the PR and report its output:
 
    ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/closing-keywords.sh check --base 'origin/{base}' --head {head} --pr {pr}
    ${CLAUDE_PLUGIN_ROOT}/scripts/delivery-policy.sh merge-method --base 'origin/{base}' --pr {pr}
    gh pr merge {pr} {flag} --match-head-commit {head}
    ```
@@ -243,7 +244,9 @@ of it. Leave them open, and report each with the reason.
    Then read the PR's state and prune the branch as `ship-issue/merge-step.md`
    § *Merge, then prune* does. The golem's worktree holds the branch, so leave
    out `--delete-branch`. For a batch (`tracks.sh batch-scope {N}`), then do
-   `next-issue/batch-scope.md` § *After the merge*. If the pin is refused, the head moved: start over. If
+   `next-issue/batch-scope.md` § *After the merge*. If the first script printed
+   `policy=forbid`, the issue stays open: `ship-issue/closing-keywords.md` § *After a
+   merge under `Refs`*. If the pin is refused, the head moved: start over. If
    the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
    it, push with the `armed`-chained command in § *Drive the loop* (Phase R never
    pushes), and start over with `--rebased origin/{base}`. Take such PRs **one at
@@ -259,7 +262,8 @@ of it. Leave them open, and report each with the reason.
    and wait for `MERGED` before you advance that chain. If it
    exits non-zero, whatever `armed=` says, or the queue ejects the PR, disarm it
    (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it. On
-   `read_back=human-merge-path`, report the PR for a human with the paths printed.
+   `read_back=human-merge-path` or `closing-keywords`, report the PR for a human with the
+   lines printed.
 
 ### A PR that needs a new review
 

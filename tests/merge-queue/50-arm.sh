@@ -174,6 +174,45 @@ test_arm_refuses_a_human_merge_path() {
     assert_exit 2 "$rc" "--base is required"
 }
 
+# #1911: under merge.closing_keywords = "forbid", an arm that would close an issue stops
+# before the forge is asked to merge.
+test_arm_refuses_a_closing_keyword() {
+    local out rc head
+    arm_repo 'schema_version = 1\n[merge]\nclosing_keywords = "forbid"\n'
+    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Closes #12'
+    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states armed
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+    assert_equals "1 closing-keywords" "$rc $(kv "$out" read_back)" "refused by name"
+    assert_contains "$out" "hit=commit ${head:0:12}: Closes #12" "names the commit"
+    assert_contains "$(command cat "$SB/arm.err")" "disarm it now" "reports an earlier arm"
+    assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "the forge is never asked to merge"
+
+    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Refs #12'
+    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states armed
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head")" || rc=$?
+    assert_equals "0 true" "$rc $(kv "$out" armed)" "Refs arms"
+
+    # A PR that cannot be read is not one without keywords.
+    reset_logs
+    printf 'not json\n' >"$SB/gh_pr_json"
+    arm_states unarmed
+    rc=0
+    mq_arm 7 --platform github --head "$head" >/dev/null 2>"$SB/arm.err" || rc=$?
+    assert_exit 3 "$rc" "an unreadable PR"
+    assert_contains "$(command cat "$SB/arm.err")" "cannot tell whether merging #7 closes an issue" "and arm is what stops"
+    assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "nor is the forge asked to merge then"
+    command rm -f "$SB/gh_pr_json"
+    arm_repo
+}
+
 # #1603: asked before pushing to a PR the forge may merge on its own.
 test_armed_reads_queue_and_auto_merge() {
     local s out rc

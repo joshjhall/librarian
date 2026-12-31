@@ -232,7 +232,7 @@ the options that `routes=` lists, and never name one it leaves out:
 **Option 2 (`direct`) — Commit to the default branch + push**:
 
 > Commit and push straight to the default branch. The `Closes #{N}` keyword auto-closes
-> the issue on push.
+> the issue on push, unless the repo forbids closing keywords.
 
 **Option 3 (`commit-only`) — Commit only (no push)**:
 
@@ -300,7 +300,8 @@ for the per-check commands, tables, and per-level rules.
 **Companion file**: `execute-protocol.md` § *Option 1 — Branch + PR: opening the
 PR* carries the mechanical sequence — ensure a feature branch (naming convention
 in `next-issue/state-format.md`), stage and commit with `Closes #{N}` in the
-body, **verify** the trailer landed, push, and open the PR. Load it now; the
+body, **verify** the trailer landed (`Refs #{N}` where the repo forbids closing keywords,
+`closing-keywords.md`), push, and open the PR. Load it now; the
 same file continues straight into the post-PR half below.
 
 1. **After the PR is open — Companion file**: the rest of Option 1 lives in

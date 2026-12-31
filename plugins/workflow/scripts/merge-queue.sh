@@ -28,7 +28,8 @@
 # --platform is github|gitlab; omitted, it is detected by forge-platform.sh's
 # fp_detect (host-only `gitlab.` match); no remote at all is exit 2.
 #
-# `arm` merges with the repo's merge.method (delivery-policy.sh, #1386).
+# `arm` merges with the repo's merge.method (delivery-policy.sh, #1386), and only what
+# its merge.closing_keywords lets through (closing-keywords.sh, #1911).
 #
 # Exit codes: 0 success; 1 the negative answer the caller branches on (lock
 # busy, rebase conflict, release refused, auto-merge not armed); 2 usage error;
@@ -969,6 +970,15 @@ cmd_arm() {
             return 1
             ;;
     esac
+    # So is whether the merge may close an issue (#1911).
+    rc=0
+    policy="$("${BASH:-bash}" "$SCRIPT_DIR/closing-keywords.sh" check --head "$head" --base "$base" --pr "$pr" --platform "$platform")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        arm_refused
+        [ "$rc" -eq 1 ] || die "cannot tell whether merging #$pr closes an issue; this call did not arm it"
+        printf 'armed=%s\nread_back=closing-keywords\nstate=%s\nattempts=0\n%s\n' "$armed" "${read_back:-unreadable}" "$policy"
+        return 1
+    fi
     # How to merge is the repo's choice too (#1386), and the script says why it refuses.
     policy="$("${BASH:-bash}" "$SCRIPT_DIR/delivery-policy.sh" merge-method --base "$base" --pr "$pr" --platform "$platform")" || {
         arm_refused

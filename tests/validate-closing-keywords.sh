@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+# closing-keywords.sh — whether a merge may close an issue (#1911) — and that every
+# protocol which pushes or merges asks it.
+#
+# The gh and glab stubs below serve canned answers; no case reaches the network.
+#
+# Pure bash + git + jq via `command`. bash-3.2 clean, BSD clean.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+CK="$REPO_ROOT/plugins/workflow/scripts/closing-keywords.sh"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "closing keywords policy (#1911)"
+
+SANDBOX="$(command mktemp -d)"
+trap 'command rm -rf "$SANDBOX"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY BASH_ENV
+export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 CLAUDE_CONFIG_DIR="$SANDBOX/no-config"
+command printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' >"$GIT_CONFIG_GLOBAL"
+
+REPO="$SANDBOX/repo"
+ANSWERS="$SANDBOX/answers"
+export ANSWERS
+g() { command git -C "$REPO" "$@"; }
+FORBID='[merge]\nclosing_keywords = "forbid"\n'
+GITLAB=https://gitlab.com/acme/widgets.git
+
+# The stubs print the canned file for what they are asked, or fail when there is none.
+command mkdir -p "$SANDBOX/bin" "$ANSWERS"
+command cat >"$SANDBOX/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$ANSWERS/log"
+case "$*" in
+    */closes_issues) f=closes ;;
+    *) f=pr ;;
+esac
+[ -f "$ANSWERS/$f" ] && cat "$ANSWERS/$f"
+STUB
+command cp "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
+command chmod +x "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
+
+# base BODY [REMOTE_URL] — a new repo whose origin/main holds librarian.toml with BODY
+# (printf %b), or no such file when BODY is empty.
+base() {
+    command rm -rf "$REPO"
+    command git init -q "$REPO"
+    [ -z "$1" ] || command printf "schema_version = 1\n%b" "$1" >"$REPO/librarian.toml"
+    command printf 'x\n' >"$REPO/README"
+    g add -A
+    g commit -q -m base
+    g update-ref refs/remotes/origin/main HEAD
+    g remote add origin "${2:-https://github.com/acme/widgets.git}"
+}
+commit() { g commit -q --allow-empty -m "$1" 2>/dev/null; } # MESSAGE
+only() {                                                    # MESSAGE — the branch has this one commit
+    g reset -q --hard refs/remotes/origin/main
+    commit "$1"
+}
+github() { # TITLE BODY [ISSUE_NUMBER]
+    command jq -n --arg t "$1" --arg b "$2" --argjson l "[${3:+{\"number\":$3\}}]" \
+        '{title: $t, body: $b, closingIssuesReferences: $l}' >"$ANSWERS/pr"
+}
+
+RC=0
+OUT=""
+ERR=""
+ask() {
+    RC=0
+    : >"$ANSWERS/log"
+    OUT="$(cd "$REPO" && PATH="$SANDBOX/bin:$PATH" "$CK" "$@" 2>"$SANDBOX/err")" || RC=$?
+    ERR="$(command cat "$SANDBOX/err")"
+}
+check() { ask check --base origin/main --head "$(g rev-parse HEAD)" "$@"; }
+clean() { # LABEL
+    assert_exit 0 "$RC" "$1"
+    assert_equals $'policy=forbid\nclosing=none' "$OUT" "$1: output"
+}
+found() { # LABEL HIT
+    assert_exit 1 "$RC" "$1"
+    assert_equals $'policy=forbid\nclosing=found\nhit='"$2" "$OUT" "$1: the one hit"
+}
+failed() { # CODE LABEL TEXT
+    assert_exit "$1" "$RC" "$2"
+    assert_not_contains "$OUT" "closing=" "$2: no verdict"
+    assert_contains "$ERR" "$3" "$2: says '$3'"
+}
+
+test_policy() {
+    local toml want
+    while IFS='|' read -r toml want; do
+        base "$toml"
+        ask policy --base origin/main
+        assert_exit 0 "$RC" "policy: '$toml'"
+        assert_equals "$want" "$(command printf '%s' "$OUT" | command tr '\n' ' ')" "policy: '$toml': output"
+    done <<'ROWS'
+|policy=unset trailer=Closes
+[merge]\nmethod = "squash"\n|policy=unset trailer=Closes
+[merge]\nclosing_keywords = "allow"\n|policy=allow trailer=Closes
+[merge]\nclosing_keywords = "forbid"\n|policy=forbid trailer=Refs
+ROWS
+}
+
+test_allowed_is_todays() {
+    local toml
+    command rm -f "$ANSWERS/pr"
+    for toml in "" '[merge]\nclosing_keywords = "allow"\n'; do
+        base "$toml"
+        commit $'change\n\nCloses #12'
+        check --pr 7
+        assert_exit 0 "$RC" "'$toml': a Closes commit may merge"
+        assert_contains "$OUT" "closing=unchecked" "'$toml': and nothing is claimed about it"
+        assert_equals "" "$(command cat "$ANSWERS/log")" "'$toml': the forge is not asked"
+    done
+}
+
+test_the_base_decides() {
+    base "$FORBID"
+    command printf 'schema_version = 1\n[merge]\nclosing_keywords = "allow"\n' >"$REPO/librarian.toml"
+    g commit -q -am $'loosen\n\nCloses #12'
+    check
+    found "a PR that loosens the policy" "commit $(g rev-parse --short=12 HEAD): Closes #12"
+    g branch origin/main
+    check
+    assert_exit 1 "$RC" "a local branch called origin/main is not the base"
+}
+
+test_words() {
+    local text want
+    base "$FORBID"
+    while IFS='|' read -r text want; do
+        only "change"$'\n\n'"$(command printf '%b' "$text")"
+        check
+        if [ -n "$want" ]; then
+            found "'$text'" "commit $(g rev-parse --short=12 HEAD): $want"
+        else
+            clean "'$text'"
+        fi
+    done <<'ROWS'
+Closes #12|Closes #12
+close #12|close #12
+CLOSED: #12|CLOSED: #12
+Fix #12.|Fix #12
+fixes acme/widgets#12|fixes acme/widgets#12
+(fixed #12)|fixed #12
+Resolve GH-12|Resolve GH-12
+resolves\n#12|resolves #12
+resolved https://github.com/acme/widgets/issues/12|resolved https://github.com/acme/widgets/issues/12
+This explains why "Closes #12" is written.|Closes #12
+It never closes #12, honest|closes #12
+\0351 caf\0351 closes #12|closes #12
+Refs #12|
+Contributes to #12|
+discloses #12|
+prefix #12|
+closes the gap in #12|
+closes 12|
+fixes #abc|
+Implements #12|
+Closing #12|
+ROWS
+}
+
+test_gitlab_words() {
+    local text want
+    base "$FORBID" "$GITLAB"
+    while IFS='|' read -r text want; do
+        only "change"$'\n\n'"$text"
+        check
+        if [ -n "$want" ]; then
+            found "GitLab: '$text'" "commit $(g rev-parse --short=12 HEAD): $want"
+        else
+            clean "GitLab: '$text'"
+        fi
+    done <<'ROWS'
+Closes #12|Closes #12
+Implements #12|Implements #12
+Closing issue #12|Closing issue #12
+Fixing https://gitlab.com/acme/widgets/-/work_items/12|Fixing https://gitlab.com/acme/widgets/-/work_items/12
+Related to #12|
+ROWS
+    only $'change\n\nImplements #12'
+    check --platform github
+    clean "--platform github overrides the remote"
+}
+
+test_every_commit_is_read() {
+    local first
+    base "$FORBID"
+    commit $'one\n\nCloses #1'
+    first="$(g rev-parse --short=12 HEAD)"
+    commit $'two\n\nRefs #2'
+    commit $'Fixes #3'
+    check
+    assert_exit 1 "$RC" "two of three commits have a keyword"
+    assert_contains "$OUT" "hit=commit $first: Closes #1" "the first commit is named"
+    assert_contains "$OUT" "hit=commit $(g rev-parse --short=12 HEAD): Fixes #3" "and a subject counts"
+    assert_equals 2 "$(command grep -c '^hit=' <<<"$OUT")" "and only those two"
+    assert_contains "$ERR" "forbids closing keywords" "stderr says why"
+    # A commit that the base has already is not this merge's.
+    g update-ref refs/remotes/origin/main HEAD
+    commit 'four'
+    check
+    clean "the base's own commits do not count"
+    # Settings of the user's git must not add to or hide a message.
+    g config log.showSignature true
+    g config color.ui always
+    commit $'five\n\nCloses #5'
+    check
+    found "with a noisy git config" "commit $(g rev-parse --short=12 HEAD): Closes #5"
+}
+
+test_github_pr() {
+    base "$FORBID"
+    commit $'change\n\nRefs #12'
+    github "feat: x" $'Summary\n\nRefs #12'
+    check --pr 7
+    clean "a PR that only refers to its issue"
+    assert_contains "$(command cat "$ANSWERS/log")" "gh pr view 7" "the PR was read"
+    github "fix #12" ""
+    check --pr 7
+    found "a keyword in the title" "pr-title: fix #12"
+    github "feat: x" $'Summary\n\nCloses #12'
+    check --pr 7
+    found "a keyword in the body" "pr-body: Closes #12"
+    github "feat: x" "Refs #12" 12
+    check --pr 7
+    found "an issue linked by hand" "forge: #12"
+    command printf '{"title":"t","body":null,"closingIssuesReferences":[]}' >"$ANSWERS/pr"
+    check --pr 7
+    clean "a PR with no body"
+}
+
+test_gitlab_mr() {
+    base "$FORBID" "$GITLAB"
+    commit $'change\n\nRefs #12'
+    command printf '{"title":"t","description":"Refs #12"}' >"$ANSWERS/pr"
+    command printf '[]' >"$ANSWERS/closes"
+    check --pr 7
+    clean "an MR that only refers to its issue"
+    command printf '[{"id":900,"iid":12}]' >"$ANSWERS/closes"
+    check --pr 7
+    found "an issue that GitLab would close" "forge: #12"
+    command printf '[]' >"$ANSWERS/closes"
+    command printf '{"title":"t","description":"Implements #12"}' >"$ANSWERS/pr"
+    check --pr 7
+    found "a keyword in the description" "pr-body: Implements #12"
+    command rm -f "$ANSWERS/closes"
+    check --pr 7
+    failed 3 "an unread list of issues" "glab cannot read #7"
+}
+
+test_unreadable_is_no_pass() {
+    local body
+    base "$FORBID"
+    commit change
+    command rm -f "$ANSWERS/pr"
+    check --pr 7
+    failed 3 "a forge that does not answer" "gh cannot read #7"
+    for body in '<html>sign in</html>' '' '[]' '{}' '{"title":"t","closingIssuesReferences":[]}' \
+        '{"title":"t","body":""}' '{"title":"t","body":"","closingIssuesReferences":[{}]}'; do
+        command printf '%s' "$body" >"$ANSWERS/pr"
+        check --pr 7
+        failed 3 "an answer of '$body'" "not usable"
+    done
+    ask check --base origin/main --head 0123456789abcdef0123456789abcdef01234567
+    failed 3 "a head this clone lacks" "git cannot list the commits"
+    ask check --base origin/main --head "$(g rev-parse origin/main)"
+    failed 3 "a head with no commit of its own" "nothing to check"
+    ask check --base origin/gone --head "$(g rev-parse HEAD)"
+    failed 3 "a base this clone lacks" "cannot read origin/gone"
+}
+
+test_unusable_config() {
+    local toml
+    for toml in '[merge]\nclosing_keywords = "sometimes"\n' '[merge]\nclosing_keywords = false\n' 'garbage\n'; do
+        base "$toml"
+        commit change
+        check
+        failed 4 "check: '$toml'" "librarian.toml at origin/main is unusable"
+        ask policy --base origin/main
+        assert_exit 4 "$RC" "policy: '$toml'"
+        assert_equals "" "$OUT" "policy: '$toml': no trailer to write"
+    done
+}
+
+test_usage() {
+    local args sha=0123456789abcdef0123456789abcdef01234567
+    base ""
+    for args in "" "routes" "policy" "policy --base main" "policy --base origin/" "policy --base origin/main --pr 1" \
+        "check --base origin/main" "check --base origin/main --head HEAD" "check --base origin/main --head abc" \
+        "check --base origin/main --head $sha --pr x" "check --base origin/main --head $sha --platform bitbucket" \
+        "check --base origin/main --head $sha extra" "check --base origin/main --head"; do
+        # shellcheck disable=SC2086
+        ask $args
+        failed 2 "usage: '$args'" "Usage:"
+    done
+}
+
+# The policy holds only where it is asked for: each push and merge site must.
+test_every_site_asks() {
+    local skills="$REPO_ROOT/plugins/workflow/skills" f
+    for f in ship-issue/merge-step.md orchestrate/SKILL.md orchestrate/train-protocol.md; do
+        assert_file_contains "$skills/$f" "scripts/closing-keywords.sh check --base .origin/{base}. --head {head} --pr" "$f checks before it merges"
+    done
+    f="$skills/ship-issue/execute-protocol.md"
+    assert_file_contains "$f" "scripts/closing-keywords.sh policy --base" "ship asks for the trailer"
+    assert_file_contains "$f" "scripts/closing-keywords.sh check --head {sha}" "and checks before a direct push"
+    assert_file_contains "$REPO_ROOT/plugins/workflow/scripts/merge-queue.sh" "closing-keywords.sh\" check" "arm checks"
+}
+
+run_test test_policy "each policy's trailer"
+run_test test_allowed_is_todays "unset or allow: today's behaviour"
+run_test test_the_base_decides "the base branch decides, not the checkout"
+run_test test_words "GitHub's keywords, and near misses"
+run_test test_gitlab_words "GitLab's keywords"
+run_test test_every_commit_is_read "every commit of the branch is read"
+run_test test_github_pr "GitHub: title, body and linked issues"
+run_test test_gitlab_mr "GitLab: description and the issues it closes"
+run_test test_unreadable_is_no_pass "what cannot be read is not a pass"
+run_test test_unusable_config "an unusable librarian.toml"
+run_test test_usage "usage errors"
+run_test test_every_site_asks "every push and merge site asks"
+
+generate_report
