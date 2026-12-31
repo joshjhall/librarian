@@ -1,0 +1,1 @@
+2026-12-31	1460	185098	105	3	3 requests: state file + schema, issue/PR/CI state with recorder, protocol and ship-issue reads in one batch, then this write
