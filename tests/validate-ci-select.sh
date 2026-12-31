@@ -476,22 +476,28 @@ while [ $# -gt 0 ]; do
     shift
 done
 cut='def cut: with_entries(select(.key as $k | $f | split(",") | index($k)));'
+seen() { grep -c "^$1" "$LBL/calls"; }
 case "$verb" in
     "run list") jq --arg f "$fields" "$cut map(cut)" "$LBL/list.json" | jq -r "$prog" ;;
-    "run view") jq --arg f "$fields" "$cut cut" "$LBL/view.json" | jq -r "$prog" ;;
+    "run view")
+        edit=.
+        [ "$(seen 'run watch')" -ge "$WATCHES" ] || edit='.status = "in_progress" | .conclusion = ""'
+        if [ "$(seen 'run rerun')" -gt 0 ]; then
+            [ -z "$LOST_VIEW" ] || exit 1
+            [ -z "$RACED_TO" ] || [ "$(seen sleep)" -lt "$RACE_LAG" ] || edit=".attempt = $RACED_TO"
+        fi
+        jq --arg f "$fields" "$cut $edit | cut" "$LBL/view.json" | jq -r "$prog"
+        ;;
     "run watch") exit "$WATCH_RC" ;;
     "run rerun")
         [ "$RERUN_RC" = 0 ] || echo "run cannot be rerun; This workflow is already running" >&2
-        [ -z "$RACED_TO" ] || {
-            jq --argjson a "$RACED_TO" '.attempt = $a' "$LBL/view.json" >"$LBL/view.new"
-            mv "$LBL/view.new" "$LBL/view.json"
-        }
         exit "$RERUN_RC"
         ;;
     *) echo "stub gh: unexpected: $verb" >&2 && exit 64 ;;
 esac
 STUB
-command chmod +x "$LBL/bin/gh"
+command printf '#!/usr/bin/env bash\necho "sleep $*" >>"$LBL/calls"\n' >"$LBL/bin/sleep"
+command chmod +x "$LBL/bin/gh" "$LBL/bin/sleep"
 
 # leg_job <mode text> [conclusion] — one shard leg as `gh run view --json jobs` has it.
 leg_job() {
@@ -500,8 +506,11 @@ leg_job() {
 
 # label_step <status> <conclusion> <attempt> <jobs, comma-joined> — run the REAL
 # step over one run, 22. Prints its output, then `rc=`. Run 11 is older and listed
-# around it. LIST overrides the run list; WATCH_RC, RERUN_RC and RACED_TO (the
-# attempt a refused re-run finds) drive the stub.
+# around it. LIST overrides the run list; these drive the stub:
+#   WATCHES    the run reads in_progress until watched this many times (default 1)
+#   WATCH_RC, RERUN_RC   exit codes of `run watch` and `run rerun`
+#   RACED_TO   the attempt someone else started; shows after RACE_LAG sleeps (0)
+#   LOST_VIEW  non-empty: every read after the re-run call fails
 label_step() {
     local rc=0 o body
     body="$(step_body "$LABEL_YML" "$LABEL_STEP")"
@@ -510,7 +519,8 @@ label_step() {
     command printf '%s\n' "${LIST:-$LABEL_RUNS}" >"$LBL/list.json"
     command printf '{"status":"%s","conclusion":"%s","attempt":%s,"jobs":[%s]}\n' "$1" "$2" "$3" "$4" >"$LBL/view.json"
     o="$(env -uBASH_ENV PATH="$LBL/bin:$PATH" LBL="$LBL" WATCH_RC="${WATCH_RC:-0}" \
-        RERUN_RC="${RERUN_RC:-0}" RACED_TO="${RACED_TO:-}" GH_TOKEN=x REPO=o/r HEAD_SHA=abc123 \
+        WATCHES="${WATCHES:-1}" RERUN_RC="${RERUN_RC:-0}" RACED_TO="${RACED_TO:-}" \
+        RACE_LAG="${RACE_LAG:-0}" LOST_VIEW="${LOST_VIEW:-}" GH_TOKEN=x REPO=o/r HEAD_SHA=abc123 \
         GITHUB_STEP_SUMMARY="$LBL/summary" "$REAL_BASH" -e -c "$body" 2>&1)" || rc=$?
     command printf '%s\nrc=%s\n' "$o" "$rc"
 }
@@ -537,8 +547,9 @@ test_label_step_reruns_a_narrowed_run() {
     full="$(leg_job full)"
     narrowed="$(leg_job narrowed)"
     expect_label "narrowed leg first" 0 1 "Re-ran run 22" "$(label_step completed failure 1 "$narrowed,$full")"
-    assert_contains "$(command cat "$LBL/calls")" "--event pull_request --commit abc123" "it looks for the head's own pull_request run"
+    assert_contains "$(command cat "$LBL/calls")" "--workflow ci.yml --event pull_request --commit abc123" "it looks for the head's own pull_request run"
     assert_contains "$(command cat "$LBL/summary")" "Full CI run started" "the job summary says so"
+    assert_contains "$(command cat "$LBL/calls")" "run watch 22 --repo o/r" "and waits that run out first"
     expect_label "narrowed leg last" 0 1 "Re-ran run 22" "$(label_step completed failure 1 "$full,$narrowed")"
     # On attempt 1 an unknown mode is re-run too, so only attempt 2 shows that the
     # narrowed leg itself was read, wherever it sits.
@@ -593,6 +604,15 @@ test_label_workflow_survives_a_rerun_race() {
     expect_label "lost the race" 0 1 "was already re-run (attempt 2)" \
         "$(RERUN_RC=1 RACED_TO=2 label_step completed failure 1 "$narrowed")"
     assert_contains "$(command cat "$LBL/summary")" "already started" "the job summary says who re-ran it"
+    expect_label "lost the race, attempt lags" 0 1 "was already re-run (attempt 2)" \
+        "$(RERUN_RC=1 RACED_TO=2 RACE_LAG=3 label_step completed failure 1 "$narrowed")"
+    # Someone re-ran it right after the first watch ended: follow that attempt.
+    expect_label "re-run under the watch, passed" 0 0 "already passed" \
+        "$(WATCHES=2 label_step completed success 2 "$(leg_job full success)")"
+    expect_label "re-run under the watch, still narrowed" 0 1 "Re-ran run 22" \
+        "$(WATCHES=2 label_step completed failure 2 "$narrowed")"
+    expect_label "refused, attempt unreadable" 1 1 "Could not re-run run 22" \
+        "$(RERUN_RC=1 LOST_VIEW=1 label_step completed failure 1 "$narrowed")"
     expect_label "refused, attempt unmoved" 1 1 "Could not re-run run 22" \
         "$(RERUN_RC=1 label_step completed failure 1 "$narrowed")"
 }
@@ -711,8 +731,8 @@ test_workflow_wires_the_prepush_mode() {
 label_verdict() {
     local prog
     prog="$(step_body "$LABEL_YML" "$LABEL_STEP" |
-        command awk '/--json jobs,attempt --jq/ { inb = 1; sub(/.*--jq \047/, "") } inb { if (sub(/\047\)".*/, "")) { print; exit } print }')"
-    command printf '{"attempt":2,"jobs":%s}' "$1" | jq -r "$prog"
+        command awk '/--json status,conclusion,attempt,jobs --jq/ { inb = 1; sub(/.*--jq \047/, "") } inb { if (sub(/\047$/, "")) { print; exit } print }')"
+    command printf '{"status":"completed","conclusion":"failure","attempt":2,"jobs":%s}' "$1" | jq -r "$prog"
 }
 
 test_label_workflow_reads_a_prepush_run_as_not_full() {
@@ -721,13 +741,13 @@ test_label_workflow_reads_a_prepush_run_as_not_full() {
         return 0
     }
     local leg='{"name":"Skill/agent quality gates (20-golem, full)","conclusion":"failure"}'
-    assert_equals "narrowed 2" \
+    assert_equals "completed failure narrowed 2" \
         "$(label_verdict '[{"name":"Pre-push pass reused (prepush)","conclusion":"success"},{"name":"Skill/agent quality gates (x, full)","conclusion":"skipped"}]')" \
         "a prepush run is re-run"
-    assert_equals "full 2" \
+    assert_equals "completed failure full 2" \
         "$(label_verdict "[$leg,{\"name\":\"Pre-push pass reused (prepush)\",\"conclusion\":\"skipped\"}]")" \
         "a full failure with that job skipped is not"
-    assert_equals "unknown 2" "$(label_verdict '[{"name":"Merge gate","conclusion":"failure"}]')" "no leg at all is unknown"
+    assert_equals "completed failure unknown 2" "$(label_verdict '[{"name":"Merge gate","conclusion":"failure"}]')" "no leg at all is unknown"
 }
 
 run_test test_pr_touching_one_mapped_script_narrows "range: a one-script PR narrows and lists exactly its path"
