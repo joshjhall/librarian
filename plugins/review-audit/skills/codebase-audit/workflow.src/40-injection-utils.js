@@ -20,6 +20,25 @@ const READONLY =
 // generous rather than lossy.
 const sanitizeList = (xs) => (Array.isArray(xs) ? xs.map((x) => sanitize(x)) : [])
 
+// Labels for an issue-writer. `audit/<category>` comes from a finding, so it is
+// untrusted, and the agent puts each label in a quoted shell argument: a `'` or
+// `$(` would run (#1849). Keep only characters that are safe there. A leading `-`
+// goes too, because `gh label create` would read it as a flag.
+const shellSafeLabels = (xs) =>
+  sanitizeList(xs)
+    .map((x) => x.replace(/[^A-Za-z0-9_.\/:-]+/g, '-').replace(/^-+|-+$/g, ''))
+    .filter(Boolean)
+
+// The search term for the issue-writer's duplicate check. A file name in the audited
+// repo may hold `$(` or a backtick, and the agent puts it in a quoted `--search`
+// argument (#1849). The search splits on words, so a space loses nothing. A leading
+// `-` goes too: the search reads it as "exclude".
+const shellSafeSearch = (path) =>
+  sanitize(path)
+    .replace(/[^A-Za-z0-9_.\/-]+/g, ' ')
+    .replace(/(^| )-+/g, '$1')
+    .trim()
+
 // The reason string for a failed map step, naming WHICH failure fired (#646).
 // A pure function rather than an inline ternary at the call site for the same
 // reason `attempt` is a helper: past ORCH_BOUNDARY only a regex could assert it,

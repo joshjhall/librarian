@@ -39,6 +39,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
+# shellcheck source=tests/lib/md-command-scan.sh
+source "$SCRIPT_DIR/lib/md-command-scan.sh"
 
 GATE="$SCRIPT_DIR/lint-shared-tmp-body.sh"
 
@@ -374,75 +376,6 @@ test_live_protocol_checks_present() {
         "the PR body is published from the checked file"
     assert_equals "yes" "$(has_fixed "$df" 'gh pr comment {pr_number} --body-file .claude/tmp/deferred-report-{pr_number}-c{cycle}.md')" \
         "the PR report is published from a file"
-}
-
-# fence_markers <file>: the distinct code-fence lines, unindented, on one line.
-# fence_placeholders reads only three-backtick fences, so the live test pins this
-# set: a `~~~` or longer fence would otherwise go unscanned.
-fence_markers() {
-    { command grep -E '^[[:space:]]*(```|~~~)' "$1" || true; } |
-        command awk '{ sub(/^[[:space:]]+/, ""); print }' |
-        LC_ALL=C sort -u | command tr '\n' ' '
-}
-
-# fence_placeholders <file>: the distinct `{...}` and `<...>` tokens, `$` and
-# backticks inside its fenced blocks, on one line. Every fence counts as commands
-# unless it is tagged `text`.
-fence_placeholders() {
-    command awk '
-        /^[[:space:]]*```/ {
-            infence = !infence
-            cmd = (infence && $0 !~ /```text[[:space:]]*$/)
-            next
-        }
-        cmd { print }
-    ' "$1" | { command grep -oE '[{][^}]*[}]|<[^>]*>|[$`]' || true; } |
-        LC_ALL=C sort -u | command tr '\n' ' '
-}
-
-# unfenced_commands <file> <span|bare>: text outside every command fence that names
-# `gh` or `glab` as a word. A `text` fence is read here, as prose, because
-# fence_placeholders skips it. `span` prints each such code span; `bare` prints each paragraph
-# that has the word outside a code span, wherever it sits on the line. Paragraphs are
-# joined onto one line first, because a span may wrap.
-unfenced_commands() {
-    command awk -v want="$2" '
-        function flush(    n, i, part, bare) {
-            n = split(para, part, "`")
-            for (i = 1; i <= n; i++) {
-                if (part[i] !~ /(^|[^[:alnum:]_])(gh|glab)([[:space:]]|$)/) continue
-                if (i % 2) bare = 1
-                else if (want == "span") print part[i]
-            }
-            if (bare && want == "bare") print para
-            para = ""
-        }
-        /^[[:space:]]*```/ {
-            flush()
-            infence = !infence
-            cmd = (infence && $0 !~ /```text[[:space:]]*$/)
-            next
-        }
-        cmd { next }
-        /^[[:space:]]*$/ { flush(); next }
-        { para = (para == "" ? $0 : para " " $0) }
-        END { flush() }
-    ' "$1"
-}
-
-# inline_placeholders <file>: the fence scan's tokens, inside inline code spans that
-# run `gh` or `glab`.
-inline_placeholders() {
-    unfenced_commands "$1" span |
-        { command grep -oE '[{][^}]*[}]|<[^>]*>|[$]' || true; } |
-        LC_ALL=C sort -u | command tr '\n' ' '
-}
-
-# bare_commands <file>: paragraphs with `gh` or `glab` outside both command fences and
-# code spans, such as an indented code block or a `text` fence. Neither placeholder scan reads those, so the
-# live file may have none.
-bare_commands() {
-    unfenced_commands "$1" bare
 }
 
 # Numbers and existing label names. Anything else could carry finding text.

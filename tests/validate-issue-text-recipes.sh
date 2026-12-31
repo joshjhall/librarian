@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# Issue titles and bodies stay out of shell commands (#1849).
+#
+# Four instruction files tell an agent how to create or edit an issue. The title
+# and body often come from code, logs or review findings, so a backtick, `$(...)`
+# or quote in them can run as shell. Each file must have the agent write that text
+# to files and pass the paths. Three checks per file, because each has a gap:
+#
+#   inline_text    a flag or field that takes the text itself (`--title "..."`,
+#                  `-b x`, `title=x`), anywhere in the file
+#   placeholders   a `{...}` or `<...>` token in a command that is not on the
+#                  allowlist, so a new spelling such as a heredoc is caught too
+#   pins           the from-file recipe is present, so an empty file cannot pass
+#
+# ship-issue/deferred-findings.md has its own pins in validate-shared-tmp-body.sh.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGINS="$SCRIPT_DIR/../plugins"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+# shellcheck source=tests/lib/md-command-scan.sh
+source "$SCRIPT_DIR/lib/md-command-scan.sh"
+
+test_suite "issue titles and bodies stay out of shell commands (#1849)"
+
+WORKDIR="$(command mktemp -d)"
+trap 'command rm -rf "$WORKDIR"' EXIT
+
+FILES="workflow/skills/file-issue/SKILL.md
+workflow/agents/issue-filer.md
+review-audit/agents/issue-writer.md
+review-audit/skills/codebase-audit/issue-templates.md"
+
+# Paths, numbers and label names. None of them carries issue text. `{search_path}`
+# is a finding's path after shellSafeSearch; a raw path token must not come back.
+ALLOWED='{dir}
+{host}
+{owner}
+{repo}
+{N}
+{label}
+{labels}
+{type}
+{sev}
+{eff}
+{comp}
+{scanner}
+{severity}
+{effort}
+{audit label}
+{search_path}
+<name>
+<label>
+<category-label>'
+
+# inline_text <file>: every command line, with `\` continuations joined, that takes
+# issue text as an argument. A short flag counts only on a gh/glab issue command,
+# because `mktemp -d` is fine.
+inline_text() {
+    command awk '
+        { line = line $0 }
+        /\\$/ { sub(/\\$/, " ", line); next }
+        { print line; line = "" }
+        END { if (line != "") print line }
+    ' "$1" | command awk '
+        /(^|[^[:alnum:]_-])--(title|body|description|message)([^[:alnum:]_-]|$)/ { print; next }
+        /(^|[^[:alnum:]_])(title|body|description|message)=([^@]|$)/ { print; next }
+        /(gh|glab) (issue|pr|mr) / && /[[:space:]]-[tbdm]([^[:alnum:]_-]|$)/ { print }
+    '
+}
+
+# unknown_placeholders <file>: the command tokens that are not on the allowlist.
+# `${CLAUDE_PLUGIN_ROOT}` is dropped first; any other `$` or backtick is listed.
+unknown_placeholders() {
+    local copy="$WORKDIR/scan.md"
+    command sed 's/[$]{CLAUDE_PLUGIN_ROOT}//g' "$1" >"$copy"
+    {
+        fence_placeholders "$copy" 'text|json|markdown' | split_tokens
+        inline_placeholders "$copy" | split_tokens
+    } | command grep -vxF -e "$ALLOWED" | LC_ALL=C sort -u
+}
+
+# split_tokens: one token per line. A token may hold a space (`{audit label}`), so
+# splitting on spaces would cut it.
+split_tokens() {
+    { command grep -oE '[{][^}]*[}]|<[^>]*>|[$`]' || true; }
+}
+
+# data_fence_commands <file>: lines in a `json` or `markdown` fence that name `gh` or
+# `glab` as a word. The placeholder scan skips those fences, so a command may not hide
+# in one. The sample error text "gh api failed: ..." is the one exception.
+data_fence_commands() {
+    command awk '
+        /^[[:space:]]*```/ {
+            infence = !infence
+            data = (infence && $0 ~ /```(json|markdown)[[:space:]]*$/)
+            next
+        }
+        data && !/gh api failed: / && /(^|[^[:alnum:]_])(gh|glab)([[:space:]]|$)/ { print }
+    ' "$1"
+}
+
+# unread_fences <file>: the fence lines that no scan here reads, such as `~~~` or a
+# longer or differently tagged fence. awk, because an empty ERE alternative is an
+# error in BSD grep, and an error here would read as "none".
+unread_fences() {
+    fence_markers "$1" | command tr ' ' '\n' |
+        command awk '$0 != "" && $0 !~ /^```(bash|json|markdown|text)?$/ { print }'
+}
+
+has_fixed() {
+    if command grep -F -- "$2" "$1" >/dev/null 2>&1; then echo yes; else echo no; fi
+}
+
+test_live_files_take_no_inline_text() {
+    local f path
+    while IFS= read -r f; do
+        path="$PLUGINS/$f"
+        assert_equals "yes" "$([ -s "$path" ] && echo yes)" "$f exists"
+        assert_equals "" "$(inline_text "$path")" "$f passes no title or body as an argument"
+        assert_equals "" "$(unknown_placeholders "$path")" \
+            "$f commands take only paths, numbers and label names"
+        assert_equals "" "$(unread_fences "$path")" \
+            "$f uses only the fences the scan reads"
+        assert_equals "" "$(bare_commands "$path")" \
+            "$f has no gh/glab command outside a fence or code span"
+        assert_equals "" "$(data_fence_commands "$path")" \
+            "$f has no gh/glab command in a json or markdown fence"
+    done <<EOF
+$FILES
+EOF
+}
+
+test_live_files_post_from_files() {
+    local f path
+    while IFS= read -r f; do
+        path="$PLUGINS/$f"
+        assert_equals "yes" "$(has_fixed "$path" 'mktemp -d .claude/tmp/issue-text.XXXXXX')" \
+            "$f makes a new directory for each issue"
+        assert_equals "yes" "$(has_fixed "$path" 'gh api repos/{owner}/{repo}/issues --hostname {host} \')" \
+            "$f creates the GitHub issue on the repo's own host"
+        assert_equals "yes" "$(has_fixed "$path" '  -F title=@{dir}/title.txt -F body=@{dir}/body.md \')" \
+            "$f creates the GitHub issue from files"
+        assert_equals "yes" "$(has_fixed "$path" 'glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/body.md')" \
+            "$f creates the GitLab issue from files"
+    done <<EOF
+$FILES
+EOF
+    local si="$PLUGINS/workflow/skills/file-issue/SKILL.md" f
+    assert_equals "yes" "$(has_fixed "$si" 'gh issue edit {N} --add-label "{labels}" --body-file {dir}/body.md')" \
+        "file-issue updates a GitHub body from a file"
+    assert_equals "yes" "$(has_fixed "$si" 'glab api -X PUT projects/:id/issues/{N} -F description=@{dir}/body.md')" \
+        "file-issue updates a GitLab body from a file"
+    assert_equals "yes" "$(has_fixed "$PLUGINS/workflow/agents/issue-filer.md" 'premise-check.sh exists --title-file {dir}/title.txt')" \
+        "issue-filer checks for duplicates from the title file"
+    # A write can fail, so the ignore rule must exist before the text it hides.
+    for f in $FILES; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'write `*` to `{dir}/.gitignore` first')" \
+            "$f writes .gitignore before the title and body"
+    done
+    # The placeholder allowlist trusts label tokens, so each file must state the check
+    # and its action. An action is pinned per source line, because has_fixed is grep -F.
+    local pin
+    while IFS='|' read -r f pin; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" "$pin")" \
+            "$f states the label rule: $pin"
+    done <<'EOF'
+workflow/skills/file-issue/SKILL.md|A label may hold only letters,
+workflow/skills/file-issue/SKILL.md|If one has any other character, run no command with it: ask the
+workflow/skills/file-issue/SKILL.md|This covers the Update workflow too.
+workflow/skills/file-issue/SKILL.md|from the issue body, then check every label as in
+workflow/agents/issue-filer.md|A label may hold only letters, digits and `_./:-`. If one has any other character,
+workflow/agents/issue-filer.md|return `action: "error"` and put it in no command.
+review-audit/skills/codebase-audit/issue-templates.md|A label may hold only letters, digits and `_./:-`. If one has any other character, run
+review-audit/skills/codebase-audit/issue-templates.md|no command here or under § Duplicate Detection for that issue, and report the label as
+review-audit/agents/issue-writer.md|**Check the labels and `search_path`**: each label may hold only letters, digits
+review-audit/agents/issue-writer.md|and `_./:-`, and `search_path` only those and spaces. If one has any other
+review-audit/agents/issue-writer.md|character, return `action: "error"` and put none of them in a command.
+EOF
+    f="$PLUGINS/review-audit/agents/issue-writer.md"
+    assert_equals "yes" "$(has_fixed "$f" 'is the `audit/*` entry of `labels`, never built from `category`')" \
+        "issue-writer creates only the checked label"
+    for f in workflow/agents/issue-filer.md review-audit/agents/issue-writer.md; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'If the issue was created, empty `{dir}/body.md` with')" \
+            "$f empties the body file after a create"
+    done
+    # The agent preloads the skill, whose cleanup step the bash-guard hook denies it.
+    assert_equals "yes" "$(has_fixed "$si" 'A subagent skips')" \
+        "file-issue tells a subagent to skip the rm"
+}
+
+# Without the Write tool the agent could only build the files through the shell.
+test_agents_can_write_the_files() {
+    local f
+    for f in workflow/agents/issue-filer.md review-audit/agents/issue-writer.md; do
+        assert_equals "yes" "$(command awk '/^tools:.*[ ,]Write(,|$)/ { r = "yes" } END { print r }' "$PLUGINS/$f")" \
+            "$f is granted Write"
+    done
+}
+
+# guard_decision <agent> <command>: what the bash-guard hook says to that subagent.
+guard_decision() {
+    command jq -cn --arg t "$1" --arg c "$2" \
+        '{tool_name:"Bash",agent_id:"a1",agent_type:$t,tool_input:{command:$c}}' |
+        "$BASH" "$PLUGINS/workflow/hooks/bash-guard.sh" 2>/dev/null |
+        command jq -rs '.[0].hookSpecificOutput.permissionDecision // "allow"'
+}
+
+# bash_fences <file>: the text of every `bash` fence.
+bash_fences() {
+    command awk '
+        /^[[:space:]]*```/ { on = (!on && $0 ~ /```bash[[:space:]]*$/); next }
+        on { sub(/^[[:space:]]+/, ""); print }
+    ' "$1"
+}
+
+# A recipe the hook denies never runs: both agents were once told to `rm` their
+# files, which the hook blocks for every subagent outside /tmp.
+test_guard_allows_the_agent_recipes() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available"
+        return 0
+    fi
+    local agent f cmds
+    for agent in workflow:issue-filer review-audit:issue-writer; do
+        f="$PLUGINS/${agent%%:*}/agents/${agent#*:}.md"
+        cmds="$(bash_fences "$f")"
+        assert_contains "$cmds" "gh api" "$agent: the recipe commands were read"
+        assert_equals "allow" "$(guard_decision "$agent" "$cmds")" \
+            "$agent: bash-guard allows every recipe command"
+        assert_equals "deny" "$(guard_decision "$agent" "$cmds
+rm -f .claude/tmp/issue-text.AbC123/title.txt")" \
+            "$agent: the check fires on an rm of the files"
+    done
+}
+
+# One planted line per old or likely spelling. Each must be reported on its own.
+test_inline_text_scan_fires() {
+    local f="$WORKDIR/inline.md" line
+    while IFS= read -r line; do
+        command printf '%s\n' "$line" >"$f"
+        assert_not_empty "$(inline_text "$f")" "fires on: $line"
+    done <<'EOF'
+   - GitHub: `gh issue create --title "{title}" --body-file x`
+   - GitLab: `glab issue create --description "..." --label "..."`
+- GitHub: `gh issue edit {N} --body "{new body}"`
+  --title "audit: {category} — {title}" \
+premise-check.sh exists --title "<issue title>"
+gh issue create --title="x"
+gh issue create -t "x" -F body.md
+glab issue note 5 -m "x"
+glab issue create -d "x"
+gh pr create -t "x"
+glab mr create -d "x"
+glab mr note 5 --message "x"
+gh api repos/o/r/issues/5/comments -f message="x"
+gh api repos/o/r/issues -f title="x"
+glab api projects/:id/issues -F 'description={body}'
+EOF
+    command printf '%s\n' 'gh issue create \' '  -b "x"' >"$f"
+    assert_not_empty "$(inline_text "$f")" "fires on a short flag on a continued line"
+
+    command printf '%s\n' 'description: front matter' 'mktemp -d .claude/tmp/x.XXXXXX' \
+        'gh api x -F title=@{dir}/title.txt -F body=@{dir}/body.md' \
+        'gh issue edit 5 --body-file {dir}/body.md' 'exists --title-file {dir}/title.txt' >"$f"
+    assert_equals "" "$(inline_text "$f")" "from-file spellings and mktemp -d pass"
+}
+
+test_placeholder_scan_fires() {
+    local f="$WORKDIR/ph.md"
+    command printf '%s\n' '```bash' "gh api x --input - <<'EOF'" '{issue body from template}' 'EOF' \
+        'gh label create "{labels}"' 'gh issue list --search "{primary_file}"' '```' 'run `gh issue comment {N} {audit label} <finding text>`' \
+        '```json' '{"title": "<issue title>"}' '```' >"$f"
+    assert_equals '<finding text>|{issue body from template}|{primary_file}|' \
+        "$(unknown_placeholders "$f" | command tr '\n' '|')" \
+        "issue text or a raw file path is listed; labels and json output are not"
+    command printf '%s\n' '```bash' '${CLAUDE_PLUGIN_ROOT}/x.sh' 'gh issue create "$(cat f)"' '```' >"$f"
+    assert_equals '$' "$(unknown_placeholders "$f")" \
+        "the plugin root is allowed; any other expansion is not"
+}
+
+test_data_fence_scan_fires() {
+    local f="$WORKDIR/data.md" tag
+    for tag in json markdown; do
+        command printf '%s\n' "\`\`\`$tag" 'gh issue comment {N} "<finding text>"' '```' >"$f"
+        assert_not_empty "$(data_fence_commands "$f")" "fires on a command in a $tag fence"
+    done
+    command printf '%s\n' '```json' '"reason": "gh api failed: <error message>"' '```' \
+        '```bash' 'gh label list' '```' >"$f"
+    assert_equals "" "$(data_fence_commands "$f")" "the sample error and command fences pass"
+}
+
+test_unread_fence_scan_fires() {
+    local f="$WORKDIR/fence.md" fence
+    for fence in '~~~' '````' '```sh'; do
+        command printf '%s\n' '```bash' 'x' '```' "$fence" 'x' >"$f"
+        assert_equals "$fence" "$(unread_fences "$f")" "reports a $fence fence"
+    done
+    command printf '%s\n' '```bash' '```' '   ```json' '```' '```markdown' '```' '```text' '```' >"$f"
+    assert_equals "" "$(unread_fences "$f")" "the fences the scans read pass"
+}
+
+run_test test_live_files_take_no_inline_text "the four files take no inline title or body"
+run_test test_live_files_post_from_files "the four files create and edit issues from files"
+run_test test_agents_can_write_the_files "both agents have the Write tool"
+run_test test_guard_allows_the_agent_recipes "bash-guard allows both agents' recipes"
+run_test test_inline_text_scan_fires "the inline-text scan fires on each old spelling"
+run_test test_placeholder_scan_fires "the placeholder scan fires on issue text"
+run_test test_data_fence_scan_fires "the data-fence scan fires on a hidden command"
+run_test test_unread_fence_scan_fires "the fence check fires on a fence no scan reads"
+
+generate_report

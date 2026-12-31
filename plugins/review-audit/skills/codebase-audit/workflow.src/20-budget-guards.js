@@ -26,7 +26,7 @@ const MAX_FINDINGS_PER_ISSUE = 10
 
 // The issue body template, passed verbatim to each issue-writer so rendering
 // stays identical to the model-driven path. The issue-writer agent has no Read
-// tool (file I/O is denied by its definition) and no install-independent path to
+// tool (reading files is denied by its definition) and no install-independent path to
 // the skill dir, so it CANNOT source this itself — it must be handed the literal
 // here. That makes this a DELIBERATE DUPLICATE of `issue-templates.md`
 // § Issue Template (the canonical copy). SYNC POINT: any edit to that section

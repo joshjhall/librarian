@@ -288,7 +288,7 @@ const MAX_FINDINGS_PER_ISSUE = 10
 
 // The issue body template, passed verbatim to each issue-writer so rendering
 // stays identical to the model-driven path. The issue-writer agent has no Read
-// tool (file I/O is denied by its definition) and no install-independent path to
+// tool (reading files is denied by its definition) and no install-independent path to
 // the skill dir, so it CANNOT source this itself — it must be handed the literal
 // here. That makes this a DELIBERATE DUPLICATE of `issue-templates.md`
 // § Issue Template (the canonical copy). SYNC POINT: any edit to that section
@@ -554,6 +554,25 @@ const READONLY =
 // values are short identifiers / paths, never prose, so the 200-char clamp is
 // generous rather than lossy.
 const sanitizeList = (xs) => (Array.isArray(xs) ? xs.map((x) => sanitize(x)) : [])
+
+// Labels for an issue-writer. `audit/<category>` comes from a finding, so it is
+// untrusted, and the agent puts each label in a quoted shell argument: a `'` or
+// `$(` would run (#1849). Keep only characters that are safe there. A leading `-`
+// goes too, because `gh label create` would read it as a flag.
+const shellSafeLabels = (xs) =>
+  sanitizeList(xs)
+    .map((x) => x.replace(/[^A-Za-z0-9_.\/:-]+/g, '-').replace(/^-+|-+$/g, ''))
+    .filter(Boolean)
+
+// The search term for the issue-writer's duplicate check. A file name in the audited
+// repo may hold `$(` or a backtick, and the agent puts it in a quoted `--search`
+// argument (#1849). The search splits on words, so a space loses nothing. A leading
+// `-` goes too: the search reads it as "exclude".
+const shellSafeSearch = (path) =>
+  sanitize(path)
+    .replace(/[^A-Za-z0-9_.\/-]+/g, ' ')
+    .replace(/(^| )-+/g, '$1')
+    .trim()
 
 // The reason string for a failed map step, naming WHICH failure fired (#646).
 // A pure function rather than an inline ternary at the call site for the same
@@ -966,7 +985,8 @@ const issueWriterPrompt = (platform, group, findings) =>
       findings: findings.map(({ ref, ...rest }) => rest),
     },
     issue_template: ISSUE_TEMPLATE,
-    labels: group.labels,
+    labels: shellSafeLabels(group.labels),
+    search_path: shellSafeSearch(findings[0] && findings[0].file),
     create_label: group.create_label,
   }) + '\n'
 

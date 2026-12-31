@@ -116,11 +116,10 @@ Denied:
 | Edit | Writes fresh artifact files; never edits existing project files |
 | Grep | No search surface — the orchestrator supplies the full payload  |
 
-> **Note the divergence from `issue-writer`**, which explicitly *denies* Write
-> ("creates issues only — never writes files"). This agent is the inverse: it
-> writes files and never touches the tracker. The two agents split the audit's
-> terminal phase along the objective dimension (`files` vs `issues`), so their
-> tool grants are deliberately mirror images.
+> **Note the divergence from `issue-writer`**, which may `Write` only the title and
+> body files it posts from, which git ignores. This agent is the inverse:
+> its files are the output, and it never touches the tracker. The two agents split
+> the audit's terminal phase along the objective dimension (`files` vs `issues`).
 
 ## Output Format
 

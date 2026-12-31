@@ -126,28 +126,53 @@ in the artifact objective's local files under `./audit/{timestamp}/`. See
 
 ## Platform Commands
 
-### GitHub
+**Never put the title or body in a command, even in quotes or a HEREDOC.** They
+hold finding text, and a backtick, `$(...)` or quote in it can run as shell. Make a
+new directory first. The command prints its path, which is `{dir}` below:
 
 ```bash
-gh issue create \
-  --title "audit: {category} — {title}" \
-  --body "$(cat <<'EOF'
-{issue body from template}
-EOF
-)" \
-  --label "audit/{scanner},severity/{severity},effort/{effort}"
+mkdir -p .claude/tmp && mktemp -d .claude/tmp/issue-text.XXXXXX
+```
+
+`Write` needs an absolute path, so put the current directory in front of `{dir}` there.
+
+With the `Write` tool, write `*` to `{dir}/.gitignore` first, which keeps git from
+picking the files up. Then write the title, `audit: {category} — {title}`, to
+`{dir}/title.txt` (one line, no newline at the end) and the rendered template to
+`{dir}/body.md`.
+
+A label may hold only letters, digits and `_./:-`. If one has any other character, run
+no command here or under § Duplicate Detection for that issue, and report the label as
+an error.
+
+### GitHub
+
+`gh` fills in `{owner}/{repo}` itself, so leave that as it is, but it posts to
+github.com unless told otherwise: `{host}` is the host in the URL
+`gh repo view --json url` prints.
+
+```bash
+gh api repos/{owner}/{repo}/issues --hostname {host} \
+  -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+  -f 'labels[]=audit/{scanner}' -f 'labels[]=severity/{severity}' \
+  -f 'labels[]=effort/{effort}' --jq '.html_url, .labels[].name'
 ```
 
 ### GitLab
 
 ```bash
-glab issue create \
-  --title "audit: {category} — {title}" \
-  --description "$(cat <<'EOF'
-{issue body from template}
-EOF
-)" \
-  --label "audit/{scanner},severity/{severity},effort/{effort}"
+glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/body.md \
+  -F labels='audit/{scanner},severity/{severity},effort/{effort}'
+```
+
+### Clean up
+
+Compare the labels in the output with the ones you sent: the API can create or drop
+an unknown label without an error. Once the issue exists, remove the files. A subagent
+skips this, because it may not run `rm` in the working tree:
+
+```bash
+rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
 ```
 
 ---
@@ -157,17 +182,20 @@ EOF
 Before creating each issue, search for existing open issues. `{audit label}` is
 the `audit/*` entry of the group's `labels`, never built from the category: the
 two differ (`repo-baseline` findings carry `audit/missing-baseline`).
+`{search_path}` is the first finding's file path with every character except letters,
+digits and `_./-` changed to a space, because a file name can hold `$(...)`. The
+harness sends it ready to use. If it is empty, leave out `--search`.
 
 ### GitHub
 
 ```bash
-gh issue list --state open --label "{audit label}" --search "{file path}" --json number,title
+gh issue list --state open --label "{audit label}" --search "{search_path}" --json number,title
 ```
 
 ### GitLab
 
 ```bash
-glab issue list --opened --label "{audit label}" --search "{file path}"
+glab issue list --opened --label "{audit label}" --search "{search_path}"
 ```
 
 If a matching issue exists (same label + overlapping files):
@@ -213,6 +241,7 @@ prompt:
   },
   "issue_template": "<full Markdown template from Issue Template section>",
   "labels": ["audit/code-health", "severity/high", "effort/small"],
+  "search_path": "src/handlers/user.py",
   "create_label": false
 }
 ```
@@ -232,7 +261,7 @@ Each issue-writer returns:
   "action": "created | skipped | error",
   "url": "https://github.com/owner/repo/issues/123",
   "title": "audit: category — title",
-  "reason": "Created new issue | Duplicate of #42 | gh issue create failed: ..."
+  "reason": "Created new issue | Duplicate of #42 | gh api failed: ..."
 }
 ```
 

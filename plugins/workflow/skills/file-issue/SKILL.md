@@ -37,7 +37,10 @@ Detect from `git remote get-url origin` (no origin: the first `git remote -v` li
 
 ### Step 2 — Auto-Label
 
-Apply labels using the rules in `label-guide.md`:
+Apply labels using the rules in `label-guide.md`. A label may hold only letters,
+digits and `_./:-`, because a path or an existing issue body can suggest one that
+would run as shell. If one has any other character, run no command with it: ask the
+user for another label. This covers the Update workflow too.
 
 - **`type/*`**: From user's type answer
 - **`severity/*`**: From user's severity answer
@@ -65,11 +68,64 @@ This is advisory — the user can proceed with a large issue.
 
 1. Build the issue body from `templates.md` (base template + type-specific
    sections)
-1. Create the issue with all labels applied:
-   - GitHub: `gh issue create --title "{title}" --body "{body}" --label "type/{type},severity/{sev},effort/{eff},component/{comp}"`
-   - GitLab: `glab issue create --title "{title}" --description "{body}" --label "type/{type},severity/{sev},effort/{eff},component/{comp}"`
-   - Use a HEREDOC for the body to avoid shell quoting issues
-1. Show the issue URL to the user
+
+1. Put the title and body in files (see § Title and Body Files)
+
+1. Create the issue with all labels applied. Each label must already exist.
+
+   GitHub. `gh` fills in `{owner}/{repo}` itself, so leave that as it is, but it
+   posts to github.com unless told otherwise: `{host}` is the host in the URL
+   `gh repo view --json url` prints.
+
+   ```bash
+   gh api repos/{owner}/{repo}/issues --hostname {host} \
+     -F title=@{dir}/title.txt -F body=@{dir}/body.md \
+     -f 'labels[]=type/{type}' -f 'labels[]=severity/{sev}' \
+     -f 'labels[]=effort/{eff}' -f 'labels[]=component/{comp}' \
+     --jq '.html_url, .labels[].name'
+   ```
+
+   GitLab (`:id` is also filled in for you; the URL is `web_url` in the output):
+
+   ```bash
+   glab api projects/:id/issues -F title=@{dir}/title.txt -F description=@{dir}/body.md \
+     -F labels='type/{type},severity/{sev},effort/{eff},component/{comp}'
+   ```
+
+1. Compare the labels in the output with the ones you sent. The API can create or drop
+   an unknown label without an error, so tell the user about any difference
+
+1. Remove the files, then show the issue URL to the user
+
+## Title and Body Files
+
+**Never put a title or body in a command, even in quotes or a HEREDOC.** The text
+often comes from code, logs or review findings, and a backtick, `$(...)` or quote
+in it can run as shell. `gh issue create` and `glab issue create` take the title
+only as an argument, so use the `api` commands here instead.
+
+1. Make a new directory for this issue. The command prints its path, which is
+   `{dir}` in every command here:
+
+   ```bash
+   mkdir -p .claude/tmp && mktemp -d .claude/tmp/issue-text.XXXXXX
+   ```
+
+   `Write` needs an absolute path, so put the current directory in front of `{dir}` there.
+
+1. With the `Write` tool, write `*` to `{dir}/.gitignore` first, which keeps git from
+   picking the files up. Then write the title to `{dir}/title.txt` (one line, no
+   newline at the end) and the body to `{dir}/body.md`. If a write fails, stop and report it.
+
+1. After the issue is created or updated, remove what you wrote. A subagent skips
+   this, because it may not run `rm` in the working tree:
+
+   ```bash
+   rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
+   ```
+
+If the create command fails, keep the files and check the tracker before you
+retry: the issue may exist already.
 
 ## Update Workflow
 
@@ -82,15 +138,20 @@ This is advisory — the user can proceed with a large issue.
 
 - Identify missing label namespaces (type, severity, effort, component)
 - Ask user for any missing required labels (type, severity)
-- Auto-detect effort and component from the issue body
+- Auto-detect effort and component from the issue body, then check every label as in
+  Create Step 2
 - Reformat body into the structured template if not already formatted —
   preserve existing content as the "Context" section
 
 ### Step 3 — Apply
 
-- GitHub: `gh issue edit {N} --add-label "{labels}" --body "{new body}"`
-- GitLab: `glab issue update {N} --label "{labels}" --description "{new body}"`
-- Show what changed (labels added, sections restructured)
+Add the `.gitignore`, then write the new body to `{dir}/body.md` (see § Title and Body Files), then:
+
+- GitHub: `gh issue edit {N} --add-label "{labels}" --body-file {dir}/body.md`
+- GitLab: `glab issue update {N} --label "{labels}"`, then
+  `glab api -X PUT projects/:id/issues/{N} -F description=@{dir}/body.md`
+
+Remove the files and show what changed (labels added, sections restructured)
 
 ## When to Use
 
