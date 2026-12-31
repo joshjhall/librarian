@@ -187,6 +187,7 @@ cw_load_config() {
     local rc=0 names="" allow="" has_names=false names_yaml=false
     cw_base_ref
     [ -n "$BASE_REF" ] || return 0
+    CR_TIMEOUT_SECS="$POLL_TIMEOUT_SECS"
     cr_read "$BASE_REF" "$CW_YAML" || rc=$?
     [ "$rc" -eq 0 ] || die_config "$CR_WHY"
     [ -z "$CR_NOTE" ] || command printf 'ci-wait: %s\n' "$CR_NOTE" >&2

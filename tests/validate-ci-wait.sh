@@ -145,6 +145,7 @@ run_fragment_test test_base_toml_declares "librarian.toml alone declares, with n
 run_fragment_test test_base_toml_wins_per_key "librarian.toml wins over ci-wait.yml for each key it sets"
 run_fragment_test test_base_toml_opt_in "the opt-in and the refusal name the file that holds the setting"
 run_fragment_test test_base_unusable_toml "an unusable librarian.toml is exit 3, a bad name exit 2"
+run_fragment_test test_base_relative_config_dir "a relative CLAUDE_CONFIG_DIR does not hide the base's librarian.toml"
 run_fragment_test test_base_same_named_refs_are_not_read "a tag or local branch named like the base is not read"
 run_fragment_test test_base_other_names "the PR's own base and a remote that is not origin"
 run_fragment_test test_base_missing_is_fetched "a base that is not in the clone is fetched once"

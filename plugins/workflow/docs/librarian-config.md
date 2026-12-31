@@ -251,7 +251,10 @@ wait until it merges.
   remote if there is no `origin`. A base that is not in the clone is fetched once. If
   that fails, or the file is unusable, the wait stops with exit 3.
 - That lookup also runs in a repo that declares nothing, because only the base can say
-  so. There a base that cannot be named or fetched stops the wait too.
+  so. There a base that cannot be named or fetched stops the wait too. So does a base
+  with no `librarian.toml` whose `.claude` is a submodule, or a symlink to no directory
+  in the repo: a `.claude/ci-wait.yml` could be in it. See
+  [below](#moving-from-the-yaml-files).
 - The names are added to those of `--require-check` and
   `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`. A name that the caller ignores with
   `--ignore-check` is dropped, with a note on stderr.

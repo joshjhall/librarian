@@ -212,6 +212,18 @@ STUB
     done
 }
 
+# The host's own librarian.toml is not a repo's, but a relative config directory must
+# not make the repo's file look like it.
+test_base_relative_config_dir() {
+    need_jq || return 0
+    mk_base_repo librarian.toml "$GATE_TOML" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" CLAUDE_CONFIG_DIR=. -- 7 --level 3
+    assert_exit 3 "$RC" "a relative CLAUDE_CONFIG_DIR hides nothing"
+    assert_contains "$OUT" "not an absolute path" "and is named"
+    assert_equals "0" "$(polls)" "and the wait stops before polling"
+}
+
 test_base_same_named_refs_are_not_read() {
     need_jq || return 0
     local empty rc=0
@@ -326,6 +338,12 @@ test_base_linked_claude_dir() {
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "a link inside the repo is followed"
     assert_contains "$OUT" "$YML requires: Merge gate" "and its file announced"
+    # A .claude that is a file can hold no settings.
+    mk_base_repo .claude x || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "a .claude that is a regular file: nothing declared"
+    assert_equals "-" "$(val required_verified "$OUT")" "and no check is required"
     # The same link without the file: the base declares nothing, whatever the PR adds.
     mk_base_repo cfg/other x || return 0
     link_base inside
@@ -395,6 +413,14 @@ test_base_git_failures_fail_closed() {
     assert_exit 3 "$RC" "librarian.toml is listed at the base but cannot be read"
     assert_contains "$OUT" "cannot read librarian.toml at origin/main" "says so"
     assert_equals "0" "$(polls)" "and stops before polling"
+    mk_base_repo "$YML" 'required_checks: Merge gate' || return 0
+    blob="$(command git -C "$CFG_MAIN" rev-parse HEAD:.claude)"
+    command rm -f "${CFG_MAIN:?}/.git/objects/${blob:0:2}/${blob:2}"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 3 "$RC" "the directory .claude is listed at the base but cannot be read"
+    assert_contains "$OUT" "cannot read .claude at origin/main" "says so"
+    assert_equals "0" "$(polls)" "and stops before polling"
 }
 
 test_base_lookup_is_bounded() {
@@ -411,6 +437,12 @@ test_base_lookup_is_bounded() {
     run_cfg "$CFG_WT" PATH="$(git_stub fetch "exec sleep 600"):$STUB_BIN:$PATH" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 -- 7 --level 3
     assert_exit 3 "$RC" "the fetch of the base hangs"
     assert_contains "$OUT" "fetching it failed (exit 124" "it was timed out"
+    assert_equals "0" "$(polls)" "and the wait stops before polling"
+    cfg_base librarian.toml "$GATE_TOML"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" PATH="$(git_stub show "exec sleep 600"):$STUB_BIN:$PATH" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 -- 7 --level 3
+    assert_exit 3 "$RC" "reading the base's file hangs"
+    assert_contains "$OUT" "cannot read librarian.toml at origin/main" "says so"
     assert_equals "0" "$(polls)" "and the wait stops before polling"
 }
 
