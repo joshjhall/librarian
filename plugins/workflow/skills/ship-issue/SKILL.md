@@ -323,7 +323,8 @@ same file continues straight into the post-PR half below.
    linked worktree — **L1–L2** stop for a human
    merge) → **clear the in-flight labels** (remove `status/in-progress` **and**
    `status/pr-pending`; the merge has landed, so adding pr-pending here would
-   stamp a closing issue, #654) → **comment**, **checkout main** (skipped in a
+   stamp a closing issue, #654; under `trailer=Refs` the issue stays open and keeps
+   `status/pr-pending`, `closing-keywords.md`) → **comment**, **checkout main** (skipped in a
    linked worktree), **delete state file**, **show the PR URL** → the **L2
    completion summary** block. Squash unless the repo sets `merge.method`.
 
@@ -334,7 +335,8 @@ the default branch + push** and **Option 3 — Commit only (no push)** in full. 
 `Closes #{N}` in the body; Option 2 pushes to that branch (auto-closes the issue) and
 removes `status/in-progress`; Option 3 does not push, labels
 `status/commit-pending`, and comments the commit SHA (agent-mode vs normal-mode
-wording). Both delete the state file. Load it when the chosen mode is 2 or 3.
+wording). Under `trailer=Refs` both write `Refs #{N}` and nothing auto-closes
+(`closing-keywords.md`). Both delete the state file. Load it when the chosen mode is 2 or 3.
 
 ## Step 5 — Context Reset & Continue
 

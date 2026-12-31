@@ -156,7 +156,6 @@ resolves\n#12|resolves #12
 resolved https://github.com/acme/widgets/issues/12|resolved https://github.com/acme/widgets/issues/12
 This explains why "Closes #12" is written.|Closes #12
 It never closes #12, honest|closes #12
-\0351 caf\0351 closes #12|closes #12
 Refs #12|
 Contributes to #12|
 discloses #12|
@@ -167,6 +166,29 @@ fixes #abc|
 Implements #12|
 Closing #12|
 ROWS
+}
+
+# In a UTF-8 locale, bash does not match a keyword that touches a byte that is not UTF-8,
+# so the script has to match bytes.
+test_invalid_bytes() {
+    local loc utf8="" text=$'\351closes #12'
+    for loc in C.UTF-8 en_US.UTF-8; do
+        # The control: a locale where the plain match fails is one that can catch a slip.
+        # shellcheck disable=SC2016
+        if LC_ALL="$loc" "${BASH:-bash}" -c '[[ "$1" =~ (^|[^[:alnum:]])closes ]]' _ "$text" 2>/dev/null; then
+            continue
+        fi
+        utf8="$loc"
+        break
+    done
+    if [ -z "$utf8" ]; then
+        skip_test "no locale here makes bash refuse an invalid byte"
+        return
+    fi
+    base "$FORBID"
+    commit "change"$'\n\n'"$text"
+    LC_ALL="$utf8" check
+    found "an invalid byte before the keyword, in $utf8" "commit $(g rev-parse --short=12 HEAD): closes #12"
 }
 
 test_gitlab_words() {
@@ -291,6 +313,9 @@ test_gitlab_mr() {
     command printf '[{"id":900,"iid":12}]' >"$ANSWERS/closes"
     check --pr 7
     found "an issue that GitLab would close" "forge: #12"
+    command printf '[{"id":"PROJ-7"}]' >"$ANSWERS/closes"
+    check --pr 7
+    found "an issue of another tracker, which has no iid" "forge: #PROJ-7"
     command printf '[]' >"$ANSWERS/closes"
     command printf '{"title":"t","description":"Implements #12"}' >"$ANSWERS/pr"
     check --pr 7
@@ -372,6 +397,7 @@ run_test test_policy "each policy's trailer"
 run_test test_allowed_is_todays "unset or allow: today's behaviour"
 run_test test_the_base_decides "the base branch decides, not the checkout"
 run_test test_words "GitHub's keywords, and near misses"
+run_test test_invalid_bytes "text that is not UTF-8"
 run_test test_gitlab_words "GitLab's keywords"
 run_test test_unknown_host_words "a host that may be a self-hosted GitLab"
 run_test test_every_commit_is_read "every commit of the branch is read"

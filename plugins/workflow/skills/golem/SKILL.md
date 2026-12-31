@@ -338,6 +338,7 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   **Where `closing-keywords.sh policy --base 'origin/{base}'` prints `trailer=Refs`**
   (#1911), a merged issue is still open: keep its label, and do
   `ship-issue/closing-keywords.md` § *After a merge under `Refs`* instead of this sweep.
+  On any exit but `0` the policy is unknown: keep the label, and report the message.
 
   **A batch golem** (`tracks.sh batch-scope N` names several members) needs the
   sweep on every member, then the check that each one closed:

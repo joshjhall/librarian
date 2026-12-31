@@ -140,7 +140,7 @@ CLOSING="(^|[^[:alnum:]])(($words)([[:space:]]*:[[:space:]]*|[[:space:]]+)$fille
 hits=""
 # scan SOURCE TEXT — add a hit when TEXT holds a closing keyword. bash's own matcher, so
 # there is no child whose failure could read as "no match". LC_ALL=C: in a UTF-8 locale a
-# byte that is not UTF-8 can make the whole match fail.
+# byte that is not UTF-8 makes the match fail when it touches the keyword.
 scan() {
     local LC_ALL=C found
     shopt -s nocasematch
