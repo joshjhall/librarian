@@ -46,6 +46,8 @@ case "$1 $2" in
             [ ! -f "$PR_SB/pr.merge" ] || merge="{\"oid\":\"$(cat "$PR_SB/pr.merge")\"}"
             rows="$rows,{\"number\":7,\"state\":\"$(cat "$PR_SB/pr.state")\",\"headRefOid\":\"$(cat "$PR_SB/pr.head")\",\"mergeCommit\":$merge,\"url\":\"https://x/7\",\"isCrossRepository\":false}"
         fi
+        [ ! -f "$PR_SB/merged_too" ] ||
+            rows="{\"number\":5,\"state\":\"MERGED\",\"headRefOid\":\"e\",\"mergeCommit\":{\"oid\":\"e\"},\"url\":\"https://x/5\",\"isCrossRepository\":false},$rows"
         printf '[%s]\n' "$rows" | jq -r "$q"
         ;;
     "pr create")
@@ -92,16 +94,18 @@ STUB
     command rm -f "$s/pushed"
     printf -v "$__pr_out" '%s' "$dir"
 }
+# Both helpers below refuse an empty SANDBOX: `cd ""` stays where it is, which is this repo,
+# and a release would then run on it for real. scrubbed_git keeps git off the network too.
 pr_git() { # SANDBOX ARGS…
-    local sb="$1"
+    local sb="${1:?no sandbox}"
     shift
     (cd "$sb" && scrubbed_git env GIT_CONFIG_GLOBAL="$sb.d/gitconfig" GIT_CONFIG_NOSYSTEM=1 git "$@")
 }
-scrubbed_git() { env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE -uGIT_COMMON_DIR -uGIT_PREFIX -uBASH_ENV "$@"; }
+scrubbed_git() { env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE -uGIT_COMMON_DIR -uGIT_PREFIX -uBASH_ENV GIT_ALLOW_PROTOCOL=file "$@"; }
 
 # pr_release SANDBOX ARGS… — run release.sh there; sets RC and OUT.
 pr_release() {
-    local sb="$1"
+    local sb="${1:?no sandbox}"
     shift
     RC=0
     OUT="$(cd "$sb" && scrubbed_git env PR_SB="$sb.d" PATH="$sb.d/bin:$PATH" GIT_CONFIG_GLOBAL="$sb.d/gitconfig" \
@@ -380,7 +384,7 @@ test_finish_asks_first() {
     local sb
     make_pr_sandbox sb pr-only
     RC=0
-    OUT="$(cd "$sb" && command printf 'n' | scrubbed_git env PR_SB="$sb.d" PATH="$sb.d/bin:$PATH" ./bin/release.sh --finish 1.2.4 2>&1)" || RC=$?
+    OUT="$(cd "${sb:?}" && command printf 'n' | scrubbed_git env PR_SB="$sb.d" PATH="$sb.d/bin:$PATH" ./bin/release.sh --finish 1.2.4 2>&1)" || RC=$?
     assert_exit 1 "$RC" "'n' stops --finish"
     assert_contains "$OUT" "Cancelled" "says so"
     assert_true "[ ! -e '$sb.d/gh.log' ]" "and the forge is not asked"
@@ -402,12 +406,10 @@ test_commits_missing_from_the_changelog_are_named() {
     assert_contains "$OUT" "not in its changelog" "a warning"
     assert_contains "$OUT" "feat: came in between" "names the commit"
 
-    # The PR's head got a commit on the forge, which this clone has never seen. The merge
-    # deleted the branch.
+    # The PR's head got a commit on the forge, which this clone has never seen.
     merged_release sb
     foreign="$(pr_git "$sb" -C "$sb.d/origin.git" commit-tree 'refs/heads/main^{tree}' -p refs/heads/release/v1.2.4 -m "added on the forge")"
     command printf '%s\n' "$foreign" >"$sb.d/pr.head"
-    pr_git "$sb" -C "$sb.d/origin.git" update-ref -d refs/heads/release/v1.2.4
     pr_release "$sb" --finish 1.2.4
     assert_contains "$OUT" "cannot tell whether commits" "a head that cannot be read is not 'nothing missed'"
     pr_git "$sb" -C "$sb.d/origin.git" update-ref refs/pull/7/head "$foreign"
@@ -525,25 +527,81 @@ test_a_closed_pr_is_replaced() {
     assert_contains "$OUT" "Pushed tag: v1.2.4" "the new one is merged"
 }
 
-# v1.2.4 was merged, then reverted before it was tagged. It is released again.
+# reverted_release VAR — v1.2.4 was merged, then reverted before it was tagged.
+reverted_release() {
+    local __rr_out="$1" rr_sb=""
+    make_pr_sandbox rr_sb pr-only
+    pr_release "$rr_sb" --auto-commit --auto-push patch
+    pr_git "$rr_sb" checkout -q main
+    pr_git "$rr_sb" pull -q --ff-only origin main
+    pr_git "$rr_sb" revert --no-edit HEAD >/dev/null
+    pr_git "$rr_sb" push -q origin main
+    pr_git "$rr_sb" branch -q -D release/v1.2.4
+    pr_git "$rr_sb" push -q origin --delete release/v1.2.4 2>/dev/null
+    command rm -f "$rr_sb.d/gh.log" "$rr_sb.d/pushed"
+    printf -v "$__rr_out" '%s' "$rr_sb"
+}
+
 test_an_old_merge_is_not_the_new_release() {
     pr_runnable || return 0
     local sb old
-    make_pr_sandbox sb pr-only
-    pr_release "$sb" --auto-commit --auto-push patch
+    reverted_release sb
     old="$(command cat "$sb.d/pr.merge")"
-    pr_git "$sb" checkout -q main
-    pr_git "$sb" pull -q --ff-only origin main
-    pr_git "$sb" revert --no-edit HEAD >/dev/null
-    pr_git "$sb" push -q origin main
-    pr_git "$sb" branch -q -D release/v1.2.4
-    pr_git "$sb" push -q origin --delete release/v1.2.4 2>/dev/null || true
-    command rm -f "$sb.d/gh.log"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "the reverted merge is not finished: $OUT"
+    assert_contains "$OUT" "is at version '1.2.3' now" "says why"
+    assert_equals "" "$(pushed "$sb")" "and nothing is pushed"
+
     pr_auto "$sb" patch
     assert_exit 0 "$RC" "the version is released again: $OUT"
     assert_contains "$(command cat "$sb.d/gh.log")" "pr create" "through a PR of its own"
     assert_not_contains "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "$old" "the old merge is not tagged"
     assert_equals "$(command cat "$sb.d/pr.merge")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "the new one is"
+
+    # Merged and not reverted, then cut again; the new branch is only in this clone.
+    merged_release sb
+    pr_git "$sb" fetch -q origin main
+    pr_git "$sb" push -q origin --delete release/v1.2.4 2>/dev/null
+    pr_git "$sb" checkout -q -B release/v1.2.4 origin/main
+    pr_git "$sb" commit -q --allow-empty -m "chore(release): release version 1.2.4"
+    command rm -f "$sb.d/pushed"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "a new release that is not pushed: $OUT"
+    assert_contains "$OUT" "is it pushed?" "says so"
+    assert_equals "" "$(pushed "$sb")" "and the old merge is not tagged"
+}
+
+test_an_open_pr_comes_first() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    command rm -f "$sb.d/merge_refused"
+    : >"$sb.d/merged_too"
+    # What is listed first after the merge does not matter to this case.
+    command printf 'rm -f "$PR_SB/merged_too"\n' >"$sb.d/on_ci.sh"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Release PR: https://x/7" "the open PR, not the merged one: $OUT"
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "is the one released"
+}
+
+test_a_failed_commit_says_how_to_go_on() {
+    pr_runnable || return 0
+    local sb base
+    make_pr_sandbox sb pr-only
+    base="$(pr_git "$sb" rev-parse HEAD)"
+    command printf '#!/bin/sh\nexit 1\n' >"$sb/.git/hooks/pre-commit"
+    command chmod +x "$sb/.git/hooks/pre-commit"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "a refused commit: $OUT"
+    assert_contains "$OUT" "-m \"Changelog-Base: $base\"" "the commit to make"
+    assert_contains "$OUT" "git checkout -f main && git branch -D release/v1.2.4" "or how to start over"
+    pr_git "$sb" checkout -q -f main
+    pr_git "$sb" branch -q -D release/v1.2.4
+    command rm -f "$sb/.git/hooks/pre-commit"
+    pr_auto "$sb" patch
+    assert_exit 0 "$RC" "which works: $OUT"
 }
 
 test_the_policy_is_read_after_ci() {

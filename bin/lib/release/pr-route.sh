@@ -99,7 +99,7 @@ pr_route_preflight() {
             "git checkout $RELEASE_BASE_BRANCH && git pull --ff-only"
     ! git show-ref --verify --quiet "refs/heads/$branch" ||
         _pr_die 1 "the branch $branch exists already" \
-            "To continue that release: bin/release.sh --finish $version" "To start over: git branch -D $branch"
+            "To continue that release: bin/release.sh --finish $version" "To start over: git checkout $RELEASE_BASE_BRANCH && git branch -D $branch"
     ! git show-ref --verify --quiet "refs/tags/v$version" || _pr_die 1 "the tag v$version exists already"
     refs="$(git ls-remote origin "refs/heads/$branch" "refs/tags/v$version")" || _pr_die 1 "cannot list origin's branches and tags"
     [ -z "$refs" ] || _pr_die 1 "origin already has $branch or the tag v$version" \
@@ -114,7 +114,12 @@ pr_route_release() { # VERSION — the working tree holds the prepared release
     base="$(git rev-parse HEAD)"
     git checkout -q -b "$branch" || _pr_die 1 "cannot create the branch $branch"
     git add -A
-    git commit -m "chore(release): release version $version" -m "Changelog-Base: $base" || _pr_die 1 "cannot commit the release"
+    git commit -m "chore(release): release version $version" -m "Changelog-Base: $base" ||
+        _pr_die 1 "cannot commit the release, which is staged on $branch" \
+            "To continue, fix the cause, then:" \
+            "  git commit -m \"chore(release): release version $version\" -m \"Changelog-Base: $base\"" \
+            "  git push origin $branch && bin/release.sh --finish $version" \
+            "To start over: git checkout -f $RELEASE_BASE_BRANCH && git branch -D $branch"
     command echo "Pushing branch $branch..."
     git push origin "refs/heads/$branch:refs/heads/$branch" ||
         _pr_die 1 "cannot push $branch — fix the issues, push it, then: bin/release.sh --finish $version"
@@ -134,10 +139,10 @@ pr_route_steps() {
 
 # _pr_find BRANCH — set PR_NUM, PR_STATE, PR_HEAD, PR_MERGE and PR_URL, or PR_NUM="" when
 # there is no such PR. A fork may use the same branch name, so its PRs do not count. Nor
-# does a merged PR once the branch is back with another head: that is a new release of the
-# same version, and the old merge must not be tagged as it.
+# does a merged PR when the branch, here or on origin, contains its merge: that branch is a
+# newer release of the same version, and the old merge must not be tagged as it.
 _pr_find() {
-    local row at
+    local row at here
     row="$(bounded_run "$RELEASE_CALL_BOUND" gh pr list --head "$1" --base "$RELEASE_BASE_BRANCH" --state all \
         --json number,state,headRefOid,mergeCommit,url,isCrossRepository \
         --jq '[.[] | select(.isCrossRepository == false and .state != "CLOSED")] | sort_by(.state != "OPEN")[0] // empty | "\(.number) \(.state) \(.headRefOid) \(.mergeCommit.oid // "-") \(.url)"')" ||
@@ -147,7 +152,15 @@ _pr_find() {
     [ "$PR_STATE" = MERGED ] || return 0
     at="$(git ls-remote origin "refs/heads/$1")" || _pr_die 1 "cannot read $1 on origin"
     at="${at%%[[:space:]]*}"
-    [ -z "$at" ] || [ "$at" = "$PR_HEAD" ] || PR_NUM="" PR_STATE="" PR_HEAD="" PR_MERGE="" PR_URL=""
+    [ -z "$at" ] || git fetch --quiet origin "refs/heads/$1" || _pr_die 1 "cannot fetch $1"
+    here="$(git rev-parse --verify --quiet "refs/heads/$1")" || here=""
+    for at in $at $here; do
+        # A fast-forward makes the PR's own head the merge.
+        if [ "$at" != "$PR_HEAD" ] && git merge-base --is-ancestor "$PR_MERGE" "$at" 2>/dev/null; then
+            PR_NUM="" PR_STATE="" PR_HEAD="" PR_MERGE="" PR_URL=""
+            return 0
+        fi
+    done
 }
 
 # _pr_wait_for_ci — on the PR's head. A repo that narrows its CI needs the full run.
@@ -238,6 +251,11 @@ _pr_tag() {
     remote="$(git ls-remote origin "refs/tags/$tag")" || _pr_die 1 "cannot list origin's tags"
     if [ -n "$remote" ] && ! git show-ref --verify --quiet "refs/tags/$tag"; then
         git fetch --quiet origin "refs/tags/$tag:refs/tags/$tag" || _pr_die 1 "cannot fetch the tag $tag"
+    fi
+    if [ -z "$remote" ]; then
+        at="$(git show "refs/remotes/origin/$RELEASE_BASE_BRANCH:VERSION" 2>/dev/null)" || at=""
+        [ "$at" = "$version" ] || _pr_die 1 "origin/$RELEASE_BASE_BRANCH is at version '$at' now, so the merge of $version was not tagged" \
+            "Was it reverted? Then release again. If it is still wanted: git tag -a $tag $PR_MERGE && git push origin $tag"
     fi
     if git show-ref --verify --quiet "refs/tags/$tag"; then
         [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$PR_MERGE" ] ||
