@@ -35,6 +35,8 @@ export BIN_DIR
 . "${BIN_DIR}/lib/release/changelog.sh"
 # shellcheck source=lib/release/git-automation.sh
 . "${BIN_DIR}/lib/release/git-automation.sh"
+# shellcheck source=lib/release/pr-route.sh
+. "${BIN_DIR}/lib/release/pr-route.sh"
 
 cd "$PROJECT_ROOT"
 
@@ -51,12 +53,24 @@ Options:
   --auto-push             Push the branch (then the tag, if --auto-tag)
   --auto-github-release   Publish a GitHub Release
   --full-auto             All of the above, non-interactive
+  --pr                    Release through a PR: release branch, CI, merge, then tag
+                          the merge commit. Always so where librarian.toml sets
+                          commit.default_branch = "pr-only". Needs --full-auto, or
+                          --auto-commit --auto-push
+  --finish                Continue the release PR of X.Y.Z: open or merge it if that
+                          is left to do, then tag, push the tag and verify the
+                          release. Safe to repeat
 
 Examples:
   $0 patch                     # 0.1.0 -> 0.1.1
   $0 minor                     # 0.1.0 -> 0.2.0
   $0 1.2.3                     # set an explicit version
   $0 --non-interactive patch   # no prompt (CI)
+  $0 --full-auto --pr patch    # through a PR
+  $0 --finish 1.2.3            # after a human merged that PR
+
+Exit codes: 0 done; 1 failed; 2 the outcome of the publish is unknown;
+3 the release PR waits for a human to merge it (then use --finish)
 
 Current version: $(command cat VERSION 2>/dev/null || command echo "<no VERSION file>")
 EOF
@@ -77,6 +91,8 @@ fi
 FORCE_UPDATE=false
 SKIP_CHANGELOG=false
 NON_INTERACTIVE=false
+WANT_PR=false
+FINISH=false
 VERSION_ARG=""
 
 [ $# -eq 0 ] && usage
@@ -97,6 +113,8 @@ while [ $# -gt 0 ]; do
             AUTO_GITHUB_RELEASE=true
             NON_INTERACTIVE=true
             ;;
+        --pr) WANT_PR=true ;;
+        --finish) FINISH=true ;;
         -h | --help) usage ;;
         -*)
             command echo "Error: unknown option '$1'" >&2
@@ -127,12 +145,41 @@ else
     fi
 fi
 
+if [ "$FINISH" = "true" ]; then
+    if [ "$NEW_VERSION" != "$VERSION_ARG" ]; then
+        command echo "Error: --finish needs the version of the release PR, X.Y.Z, not '$VERSION_ARG'" >&2
+        exit 1
+    fi
+    if [ "$NON_INTERACTIVE" = "false" ]; then
+        read -r -p "Merge the release PR of v$NEW_VERSION if it is open, then tag and publish? (y/n) " -n 1 reply
+        command echo ""
+        case "$reply" in
+            [Yy]) ;;
+            *)
+                command echo "Cancelled. For automation: $0 --non-interactive --finish $NEW_VERSION" >&2
+                exit 1
+                ;;
+        esac
+    fi
+    AUTO_TAG=true
+    AUTO_GITHUB_RELEASE=true
+    pr_route_finish "$NEW_VERSION"
+    exit 0
+fi
+
 command echo "Current version: $CURRENT_VERSION"
 command echo "New version:     $NEW_VERSION"
 
 if [ "$CURRENT_VERSION" = "$NEW_VERSION" ] && [ "$FORCE_UPDATE" = "false" ]; then
     command echo "Version is already $NEW_VERSION. Use --force to re-stamp anyway." >&2
     exit 1
+fi
+
+# How the release may reach the default branch (#1386), before any file changes.
+resolve_release_route "$WANT_PR"
+if [ "$RELEASE_ROUTE" = "pr" ]; then
+    command echo "Route:           a PR to $RELEASE_BASE_BRANCH"
+    [ "$AUTO_PUSH" = "false" ] || pr_route_preflight "$NEW_VERSION"
 fi
 
 if [ "$NON_INTERACTIVE" = "false" ]; then
@@ -189,4 +236,10 @@ command echo "Updated: VERSION, marketplace.json, plugins/*/plugin.json$([ "$SKI
 command echo ""
 
 # 4. Optional git automation (commit / tag / push / GitHub release).
-perform_git_automation "$NEW_VERSION"
+if [ "$RELEASE_ROUTE" = "direct" ]; then
+    perform_git_automation "$NEW_VERSION"
+elif [ "$AUTO_PUSH" = "true" ]; then
+    pr_route_release "$NEW_VERSION"
+else
+    pr_route_steps "$NEW_VERSION"
+fi

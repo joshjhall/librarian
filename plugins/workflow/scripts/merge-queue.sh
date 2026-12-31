@@ -28,6 +28,8 @@
 # --platform is github|gitlab; omitted, it is detected by forge-platform.sh's
 # fp_detect (host-only `gitlab.` match); no remote at all is exit 2.
 #
+# `arm` merges with the repo's merge.method (delivery-policy.sh, #1386).
+#
 # Exit codes: 0 success; 1 the negative answer the caller branches on (lock
 # busy, rebase conflict, release refused, auto-merge not armed); 2 usage error;
 # 3 environment/forge failure — fail loud, NEVER read as success; 4 push refused
@@ -908,8 +910,19 @@ armed_gitlab() {
     esac
 }
 
+# arm_refused — for cmd_arm, whose variables it reads and sets: an earlier arm can still
+# be on, so read the state back and warn unless it is known to be off.
+arm_refused() {
+    read_back="$("armed_$platform" "$pr")" || read_back=""
+    case "$read_back" in
+        unarmed | merged) return 0 ;;
+        armed | queued) armed=true ;;
+    esac
+    printf 'merge-queue: #%s may not be merged here, and its auto-merge is %s: disarm it now\n' "$pr" "${read_back:-unreadable}" >&2
+}
+
 cmd_arm() {
-    local pr="" head="" base="" platform="" attempt=0 read_back policy rc=0 armed=false
+    local pr="" head="" base="" platform="" attempt=0 read_back policy flag rc=0 armed=false
     while [ $# -gt 0 ]; do
         case "$1" in
             --head)
@@ -947,12 +960,7 @@ cmd_arm() {
     case "$rc:$policy" in
         0:human_merge=false*) ;;
         *)
-            read_back="$("armed_$platform" "$pr")" || read_back=""
-            case "$read_back" in armed | queued) armed=true ;; esac
-            case "$read_back" in
-                unarmed | merged) ;;
-                *) printf 'merge-queue: #%s may not be merged here, and its auto-merge is %s: disarm it now\n' "$pr" "${read_back:-unreadable}" >&2 ;;
-            esac
+            arm_refused
             case "$rc:$policy" in
                 1:human_merge=true*) ;;
                 *) die "cannot tell whether a human must merge #$pr; this call did not arm it" ;;
@@ -961,13 +969,20 @@ cmd_arm() {
             return 1
             ;;
     esac
+    # How to merge is the repo's choice too (#1386), and the script says why it refuses.
+    policy="$("${BASH:-bash}" "$SCRIPT_DIR/delivery-policy.sh" merge-method --base "$base" --pr "$pr" --platform "$platform")" || {
+        arm_refused
+        die "cannot use the repo's merge method for #$pr; this call did not arm it"
+    }
+    flag="${policy#*flag=}"
+    flag="${flag%%$'\n'*}"
     while [ "$attempt" -lt 2 ]; do
         attempt=$((attempt + 1))
         if [ "$platform" = github ]; then
-            command gh pr merge "$pr" --auto --squash --match-head-commit "$head" >/dev/null 2>&1 || true
+            command gh pr merge "$pr" --auto "$flag" --match-head-commit "$head" >/dev/null 2>&1 || true
             read_back="$(armed_github "$pr")" || read_back=""
         else
-            command glab mr merge "$pr" --auto-merge --yes --sha "$head" >/dev/null 2>&1 || true
+            command glab mr merge "$pr" --auto-merge --yes ${flag:+"$flag"} --sha "$head" >/dev/null 2>&1 || true
             read_back="$(armed_gitlab "$pr")" || read_back=""
         fi
         case "$read_back" in

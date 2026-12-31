@@ -255,9 +255,11 @@ At any point during monitor/watch, the live session accepts:
   `gh pr view N --json headRefOid,baseRefName`, and run
   `${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base 'origin/{base}'`.
   Keep the quotes: git allows `;` and `$(…)` in a branch name. If the name holds a `'`,
-  report it instead. On exit `0`, run `gh pr merge N --squash --match-head-commit {head}`. If it says the
-  head moved, start over; report any other error. On any other exit of the check,
-  report its paths or message and leave the merge to the human (#1387).
+  report it instead. On exit `0`, run
+  `${CLAUDE_PLUGIN_ROOT}/scripts/delivery-policy.sh merge-method --base 'origin/{base}' --pr N`,
+  then `gh pr merge N {flag} --match-head-commit {head}` with its `flag=`. If it says the
+  head moved, start over; report any other error. On any other exit of either script,
+  report its paths or message and leave the merge to the human (#1386, #1387).
 - **`rebase #N`** — run Phase R scoped to PR #N.
 - **`train [#N…]`** — run Phase T to land a batch of green, approved PRs
   (merge → rebase → merge) with one up-front approval.
@@ -297,7 +299,8 @@ Load `mode-protocol.md` before starting.
 report access commands) or `/workflow:orchestrate teardown <agent>` (Mode 2 worktree golem
 via `worktree-rm.sh`, which removes worktree + branch + tmux session in one step;
 Mode 3 container golem via `docker compose stop`/`rm` + worktree removal + cache
-clean). Tear down only after the golem's PR is merged or abandoned.
+clean). Tear down only after the golem's PR is merged or abandoned
+(no PR, direct pushes only: the evidence in `golem/SKILL.md` Phase D, #1386).
 
 ## Local-Merge (OPT-IN, Legacy)
 

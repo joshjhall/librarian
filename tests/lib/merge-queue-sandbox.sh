@@ -110,6 +110,9 @@ case "$1 $2" in
         esac
         printf '%s' "$src" | jq -r "$jqexpr"
         ;;
+    # delivery-policy.sh's two reads (#1386); without the file, gh fails
+    "api --paginate") cat "$sb/rules_api" 2>/dev/null || exit 1 ;;
+    "api repos/{owner}/{repo}") cat "$sb/repo_api" 2>/dev/null || exit 1 ;;
     *) exit 1 ;;
 esac
 STUB

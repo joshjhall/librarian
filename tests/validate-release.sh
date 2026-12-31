@@ -53,6 +53,7 @@ source_fragments "$SCRIPT_DIR/release" \
     45-release-verify.sh \
     46-release-verify-cosign.sh \
     50-changelog.sh \
+    55-pr-route.sh \
     60-git-cliff-install.sh \
     70-stamp-versions.sh \
     80-archive-modes.sh \
@@ -145,6 +146,44 @@ run_fragment_test test_changelog_success_trims_trailing_blanks "changelog: a val
 run_fragment_test test_release_changelog_failure_aborts_under_auto_commit "release.sh: a changelog failure aborts under --auto-commit"
 run_fragment_test test_release_changelog_failure_aborts_under_auto_tag "release.sh: a changelog failure aborts under --auto-tag (second OR leg)"
 run_fragment_test test_release_changelog_failure_tolerated_without_auto "release.sh: a changelog failure is tolerated without auto flags"
+
+run_fragment_test test_pr_only_never_pushes_the_default_branch "release PR: pr-only never pushes the default branch, and tags the merge"
+run_fragment_test test_direct_route_is_unchanged "release PR: without pr-only, today's direct route"
+run_fragment_test test_pr_route_refusals_change_nothing "release PR: a refusal changes and pushes nothing"
+run_fragment_test test_human_merge_then_finish "release PR: a human merge, then --finish, twice"
+run_fragment_test test_forge_refuses_the_merge "release PR: the forge refuses the merge"
+run_fragment_test test_red_ci_stops_the_release "release PR: red or endless CI"
+run_fragment_test test_tiered_ci_gets_the_full_run "release PR: a repo that narrows its CI gets the full run"
+run_fragment_test test_finish_checks_what_it_tags "release PR: --finish checks what it tags"
+run_fragment_test test_commits_missing_from_the_changelog_are_named "release PR: commits merged in between are named"
+run_fragment_test test_the_repos_merge_method_is_used "release PR: merged by the repo's merge.method"
+run_fragment_test test_the_merge_method_is_checked_after_ci "release PR: the merge method is checked again after CI"
+run_fragment_test test_another_head_is_not_this_release "release PR: a head that this run did not push is not merged"
+run_fragment_test test_finish_refuses_a_wrong_tag "release PR: --finish refuses a wrong tag"
+run_fragment_test test_finish_verifies_from_the_tags_date "release PR: --finish verifies from the tag's date"
+run_fragment_test test_finish_asks_first "release PR: --finish asks first"
+run_fragment_test test_more_than_a_release_needs_a_human "release PR: a PR with more than the release files waits for a human"
+run_fragment_test test_a_closed_pr_is_replaced "release PR: a closed PR is replaced"
+run_fragment_test test_an_old_merge_is_not_the_new_release "release PR: an old merge of the same version is not the new release"
+run_fragment_test test_a_new_release_on_origin_is_seen "release PR: a new release branch that is only on origin is seen"
+run_fragment_test test_a_fast_forward_is_a_merge "release PR: a fast-forward is a merge"
+run_fragment_test test_finish_again_after_a_later_release "release PR: --finish again after a later release"
+run_fragment_test test_a_late_commit_keeps_its_branch "release PR: a commit pushed after the merge keeps its branch"
+run_fragment_test test_the_changelog_trailer_is_not_an_option "release PR: the changelog trailer is not a git option"
+run_fragment_test test_a_release_that_cannot_be_rebuilt_is_not_merged "release PR: a release that cannot be rebuilt is not merged"
+run_fragment_test test_a_pr_release_needs_gh "release PR: gh is needed before anything changes"
+run_fragment_test test_a_pr_that_is_not_listed_yet "release PR: a new PR that is not listed yet stops the run"
+run_fragment_test test_an_unreachable_origin_stops_a_release "release PR: an unreachable origin stops a release"
+run_fragment_test test_two_merge_bases_need_a_human "release PR: two merge bases need a human"
+run_fragment_test test_unknown_tiering_stops_the_release "release PR: a tiering that cannot be read stops the release"
+run_fragment_test test_a_refused_tag_can_be_pushed_later "release PR: a refused tag can be pushed later"
+run_fragment_test test_a_refused_branch_can_be_pushed_later "release PR: a refused branch can be pushed later"
+run_fragment_test test_an_open_pr_comes_first "release PR: an open PR comes before a merged one"
+run_fragment_test test_an_unread_pr_list_is_not_no_pr "release PR: an unread PR list is not 'no PR'"
+run_fragment_test test_a_failed_commit_says_how_to_go_on "release PR: a failed commit says how to go on"
+run_fragment_test test_the_policy_is_read_after_ci "release PR: the merge policy is read after CI"
+run_fragment_test test_an_untracked_file_is_not_clean "release PR: a hidden untracked file is not a clean tree"
+run_fragment_test test_prepare_prints_the_routes_steps "release PR: a prepare-only run prints its route's steps"
 
 run_fragment_test test_ensure_git_cliff_short_circuits_when_present "git-cliff: ensure_git_cliff short-circuits when git-cliff is already on PATH"
 run_fragment_test test_verify_sha512_download_failure_refuses "git-cliff: verify refuses when the .sha512 cannot be downloaded"

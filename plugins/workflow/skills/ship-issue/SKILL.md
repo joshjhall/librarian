@@ -52,7 +52,7 @@ removed in #215 (and GitHub's `gh pr merge --auto` / the harness's
 
 | Level | Shipping mode (Step 3) | CI | Merge (Step 4) |
 | ----- | ---------------------- | -- | -------------- |
-| **L3–L4** | no prompt — always Branch + PR (Option 1) | always wait + auto-fix | **auto-merge** squash pinned to the CI-judged head (+`--delete-branch` unless a worktree holds the branch); a base that moved under a green PR is rebased + retried (`merge-step.md`, #1277); prune remote, then prune. A PR on a `human-merge-path` stops for a human instead (#1387) |
+| **L3–L4** | no prompt — `auto_route`: Branch + PR (Option 1), or Option 2 where the repo allows only `direct` | always wait + auto-fix | **auto-merge** pinned to the CI-judged head (+`--delete-branch` unless a worktree holds the branch); a base that moved under a green PR is rebased + retried (`merge-step.md`, #1277); prune remote, then prune. A PR on a `human-merge-path` stops for a human instead (#1387) |
 | **L1–L2** | prompt for mode | wait | **stop** at green+clean with the completion summary — human merges |
 
 <!-- contract: ship-merge-invariant -->
@@ -193,43 +193,48 @@ Use the `platform` field from the state file. If missing, detect from
 
 ## Step 2.5 — Agent Worktree Detection
 
-Check if the current branch is an agent worktree:
+Check if the current branch (`git branch --show-current`) is an agent worktree, and ask
+which routes the repo allows (#1386). `{base}` is the default branch, usually `main`:
 
 ```bash
-CURRENT_BRANCH=$(git branch --show-current)
+git fetch origin '{base}'
+<skill-base-dir>/../../scripts/delivery-policy.sh routes --base 'origin/{base}'
 ```
+
+On any exit but `0`, such as with no `origin`, push nothing and report its message. At
+L1–L2 Option 3 (commit only) is the one route left; at L3–L4 stop for a human.
 
 Apply this precedence (first match wins):
 
-1. **If L3–L4**: skip Step 3, go to Option 1 (Branch + PR) regardless of
+1. **If L3–L4**: skip Step 3, take the option that `auto_route=` names, whatever the
    branch name (including `^agent`).
-1. **Else if `$CURRENT_BRANCH` matches `^agent`** (e.g., `agent01`, `agent02`):
+1. **Else if the branch matches `^agent`** (e.g., `agent01`, `agent02`):
    - **Skip Step 3** (do not ask the user for shipping mode)
    - **Go directly to Option 3** (commit only, no push)
    - Agents never create PRs or push — the orchestrator owns delivery
 1. **Else** (L1–L2 and branch does not match `^agent`): proceed to Step 3 as
    normal.
 
-An **L3–L4** run decouples commit-only from `^agent` detection — it pushes and
-opens a PR; commit-only remains the default for `^agent` branches only in an
+An **L3–L4** run decouples commit-only from `^agent` detection — it always
+delivers; commit-only remains the default for `^agent` branches only in an
 **L1–L2** (legacy local-merge) run.
 
 ## Step 3 — Choose Shipping Mode
 
-At **L3–L4**, skip the prompt and select Option 1 (Branch + PR). At **L1–L2**,
-use `AskUserQuestion` to present three options:
+At **L3–L4**, skip the prompt. At **L1–L2**, use `AskUserQuestion` to present exactly
+the options that `routes=` lists, and never name one it leaves out:
 
-**Option 1 — Branch + PR** (recommended for feature work):
+**Option 1 (`pr`) — Branch + PR** (recommended for feature work):
 
 > Create a feature branch (if not already on one), commit, push, and open a
 > pull request. Adds `status/pr-pending` label to the issue.
 
-**Option 2 — Commit to main + push**:
+**Option 2 (`direct`) — Commit to the default branch + push**:
 
-> Commit directly to main and push. The `Closes #{N}` keyword auto-closes
+> Commit and push straight to the default branch. The `Closes #{N}` keyword auto-closes
 > the issue on push.
 
-**Option 3 — Commit only (no push)**:
+**Option 3 (`commit-only`) — Commit only (no push)**:
 
 > Commit on the current branch but do not push. Adds `status/commit-pending`
 > label so the issue is not re-selected.
@@ -266,7 +271,7 @@ mode, run these safety checks in order:
    (`phase: "pre-pr"`) on the committed diff regardless of shipping mode; fix
    `blocking` findings in a loop that stops on the convergence predicate and is
    capped by `REVIEW_MAX_CYCLES` (#596), collect `deferrable`
-   for filing after delivery. Option 2 runs it **before the push to main** (the
+   for filing after delivery. Option 2 runs it **before the push** (the
    three-dot diff empties post-push). **Register the harness as background
    work** (#890) — it outlives its turn, so an unregistered run reads as an idle
    golem: `golem/background-work.md`.
@@ -306,7 +311,7 @@ same file continues straight into the post-PR half below.
    → the **level-aware merge gate** (the merge invariant is
    checked first at every level incl. L4 — a not-green-and-clean loop is a
    **dead-end** that parks the PR and waits for a human; with the invariant
-   satisfied, **L3–L4** load `merge-step.md`: head-pinned squash, rebase-retry
+   satisfied, **L3–L4** load `merge-step.md`: head-pinned, rebase-retry
    on a moved base (#1277), then prune —
    **worktree-aware**: `--delete-branch` is withheld when **any worktree holds
    the PR branch** (not merely when the session sits in one, #653); the PR's real
@@ -319,14 +324,13 @@ same file continues straight into the post-PR half below.
    `status/pr-pending`; the merge has landed, so adding pr-pending here would
    stamp a closing issue, #654) → **comment**, **checkout main** (skipped in a
    linked worktree), **delete state file**, **show the PR URL** → the **L2
-   completion summary** block. Squash by default: single-issue PRs keep history
-   linear.
+   completion summary** block. Squash unless the repo sets `merge.method`.
 
 ### Options 2 & 3
 
 **Companion file**: `execute-protocol.md` also carries **Option 2 — Commit to
-main + push** and **Option 3 — Commit only (no push)** in full. Both commit with
-`Closes #{N}` in the body; Option 2 pushes to `main` (auto-closes the issue) and
+the default branch + push** and **Option 3 — Commit only (no push)** in full. Both commit with
+`Closes #{N}` in the body; Option 2 pushes to that branch (auto-closes the issue) and
 removes `status/in-progress`; Option 3 does not push, labels
 `status/commit-pending`, and comments the commit SHA (agent-mode vs normal-mode
 wording). Both delete the state file. Load it when the chosen mode is 2 or 3.

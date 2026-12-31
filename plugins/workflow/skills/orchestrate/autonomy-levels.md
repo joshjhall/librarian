@@ -99,7 +99,7 @@ the refactor, not a claim that the level logic exists yet.
 
 | Gate                         | Where it lives today                                                         |
 | ---------------------------- | ---------------------------------------------------------------------------- |
-| `git push`                   | `ship-issue/SKILL.md` (`git push -u origin HEAD`); rebase force-push in Phase R |
+| `git push`                   | `ship-issue/SKILL.md` (`git push -u origin HEAD`, or to the default branch after a clean review where the repo allows only that, #1386); rebase force-push in Phase R |
 | Open a PR                    | `ship-issue/SKILL.md` (`gh pr create`)                                       |
 | **Merge a green+clean PR**   | `ship-issue` auto-merge fast path; `orchestrate` integration train (Phase T) |
 | Each mechanical rebase resolution | `rebase-agent`; `merge-protocol.md` conflict classification (union/lockfile/generated/imports/version) |

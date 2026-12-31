@@ -97,7 +97,7 @@ docker exec -it project-agent01-1 tmux attach -t claude
 ## Golem Dispatch Modes
 
 A **golem** is a per-issue sub-orchestrator: a PROCESS that owns one issue →
-branch → worktree → PR and runs the autonomous pipeline (`/workflow:next-issue <N>
+branch → worktree → PR (or the repo's only route, #1386) and runs the autonomous pipeline (`/workflow:next-issue <N>
 --level 4`, which invokes `/workflow:ship-issue` in-turn → Branch + PR) unattended to
 a green, review-clean PR. Golems are not a new isolation mechanism — they are
 the **existing Mode 2 or Mode 3** with an autonomous payload and a PR exit.
@@ -240,7 +240,7 @@ earns its place.
 
 | Realization        | Built on | Payload (process)                         | Exit                            |
 | ------------------ | -------- | ----------------------------------------- | ------------------------------- |
-| **Worktree golem** | Mode 2   | `claude --permission-mode auto "/workflow:next-issue <N> --level 4" ; claude --permission-mode auto "/workflow:ship-issue"` in a worktree shell | autonomous ship → Branch + PR (plan-gated golems block at plan first — see below) |
+| **Worktree golem** | Mode 2   | `claude --permission-mode auto "/workflow:next-issue <N> --level 4" ; claude --permission-mode auto "/workflow:ship-issue"` in a worktree shell | autonomous ship → Branch + PR, or the repo's only route (plan-gated golems block at plan first — see below) |
 | **Container golem** | Mode 3  | same chained pipeline in the container's tmux Claude | same → PR (merge is the level-aware routine gate: auto at L3–L4 after green CI + clean review) |
 
 > **Hard constraint — golems are processes, never Workflow subagents.** Each

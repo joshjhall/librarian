@@ -337,7 +337,7 @@ test_train_checks_before_its_only_merge() {
         'scripts/ci-tiering.sh --ref origin/{base}` prints' 'add `--ignore-check` with the value of its' \
         'first `merge_gate_check:` line here' 'then run `ci-full-run.sh`' 'as a second `--ci-out`' \
         'scripts/merge-ready.sh check --head {head}' '--rebased origin/{base}`. Merge only on exit `0`' \
-        'gh pr merge {pr} --squash --match-head-commit {head}'; do
+        'scripts/delivery-policy.sh merge-method --base' 'gh pr merge {pr} {flag} --match-head-commit {head}'; do
         at="$(line_of "$TRAIN" "$step")"
         # -ge: a wrapped sentence can hold two steps on one line.
         assert_true "[ '${at:-0}' -ge '$prev' ] && [ '${at:-0}' -gt 0 ]" "in order: $step"

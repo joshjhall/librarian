@@ -4,7 +4,7 @@ Companion to `ship-issue/SKILL.md`. Load this during Step 4. SKILL.md keeps
 **Option 1's create → commit → push → open-PR** happy path inline; this file
 carries the rest: Option 1's post-PR loop (CI → review → merge gate → labeling →
 completion summary) and the two alternate shipping modes (Option 2 — commit to
-main + push; Option 3 — commit only). The merge invariant and the level-aware
+the default branch + push; Option 3 — commit only). The merge invariant and the level-aware
 merge dispatch are authoritative in `orchestrate/autonomy-levels.md` and
 summarized in SKILL.md `## Autonomy Level`.
 
@@ -238,7 +238,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      b. Comment on the issue:
 
         ```bash
-        gh issue comment {N} --body "Fix merged in PR #{pr_number} (squash) after green CI + clean review."
+        gh issue comment {N} --body "Fix merged in PR #{pr_number} after green CI + clean review."
         ```
 
      c. **Primary checkout only:** `git checkout main` (then `git pull` to
@@ -263,9 +263,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      `ci-full-run.sh` command (`merge-step.md` § *Full run first*) to run before
      merging. Continue to the labeling + comment steps below, then Step 5.
 
-   **Squash-by-default rationale**: `/workflow:next-issue` PRs are single-issue,
-   single-deliverable units; squash keeps history linear and the merged commit
-   still references the issue.
+   **Merge method**: the repo's `merge.method`, else squash (`merge-step.md`), which
+   keeps history linear: these PRs are single-issue units.
 
 1. **Label the issue** `status/pr-pending` and remove `status/in-progress`
    (L1–L2 path; the L3–L4 path already did this inline above). Use the shared
@@ -346,7 +345,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
 
    Then STOP — do not proceed to Step 5.
 
-## Option 2 — Commit to main + push
+## Option 2 — Commit to the default branch + push
+
+`{base}` is the default branch that Step 2.5 asked about.
 
 **Review gate — check BEFORE the push (#637).** The adversarial review — the
 **Workflow tool** with `ship-issue/workflow.js`, `args` keys and full block in
@@ -354,18 +355,22 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
 Options 1, 2 and 3 alike (`pre-ship-validation.md` Step 3.5 item 6), so the
 "a skipped review is not a clean review" invariant binds here too — and binds
 *harder*, because this option has no PR to park: an ungated push puts unreviewed
-code directly on `main`, where the only remedy is a revert. So if the review
+code directly on `{base}`, where the only remedy is a revert. So if the review
 ended `skipped: {reason}` or `stopped-with-blocking`:
 
-- **Do NOT `git push origin main`.**
+- **Do NOT `git push` to `{base}`.**
 - **Fall back to Option 3** (commit only, no push): the commit is already made,
   so keep it local, label the issue `status/commit-pending`, and STOP for a
   human with the reason. Nothing is lost — a human can push or open a PR once
   the review has actually run.
 
-Proceed with the steps below only when the review ran and came back `clean`.
+Proceed with the steps below only when the review ran and came back `clean`, and at
+**L3–L4** only when the targeted tests passed too: no CI gate stands behind this push.
 
-1. Ensure on `main` (or warn if on a different branch and confirm)
+1. The commit may be on any branch: the push below names its target. Every commit that
+   `{base}` lacks goes with it, so read `git log --oneline 'origin/{base}..HEAD'`. One
+   that is not this issue's (or batch's): at L1–L2 confirm first, at L3–L4 do the
+   fallback above
 
 1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
    — for a batch, in the state file's `batch`, one such line and each label change
@@ -373,11 +378,32 @@ Proceed with the steps below only when the review ran and came back `clean`.
 
 1. **Verify** the commit message includes `Closes #{N}`
 
-1. **Push**:
+1. **Is this route still open?** `{base}` can have changed since Step 2.5. On any exit but
+   `0`, or when `routes=` no longer lists `direct`, do the fallback above:
 
    ```bash
-   git push origin main
+   git fetch origin
+   <skill-base-dir>/../../scripts/delivery-policy.sh routes --base 'origin/{base}'
    ```
+
+1. **L3–L4: is a human needed?** (#1387) `{sha}` is the literal `git rev-parse HEAD`.
+   On any exit but `0`, do the fallback above with its message as the reason:
+
+   ```bash
+   <skill-base-dir>/../../scripts/merge-policy.sh check --head {sha} --base 'origin/{base}'
+   ```
+
+1. **Push** the commit just checked, never with force. It must be the one that the clean
+   review judged: after any later commit, such as a fix for the pre-push hook, repeat
+   Step 3.5 first:
+
+   ```bash
+   git push origin '{sha}:refs/heads/{base}'
+   ```
+
+   Refused because `{base}` moved: `git fetch origin`, rebase onto `origin/{base}`, then
+   repeat Step 3.5 and both checks above with the new `{sha}`. Refused by a rule of the
+   forge: do the fallback.
 
    Same pre-push suite as Option 1's push, so the same rule: backgrounded, it is
    `golem-work.sh register bash "pre-push suite" --pid {pid}` then `finish {id}`

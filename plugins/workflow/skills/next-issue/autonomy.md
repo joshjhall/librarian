@@ -156,7 +156,7 @@ The harness-perm-mode row (L1 `acceptEdits` vs L2–L4 `auto`) is surfaced in th
   `claude '/workflow:next-issue <N> --level 4'` prompt must reach a pushed PR on its own,
   because the model ending its turn after `/workflow:next-issue` does not start a second
   skill. `/workflow:ship-issue` then detects the level independently (from the persisted
-  `autonomy_level`) and continues to Branch + PR. See the autonomous planning
+  `autonomy_level`) and continues to the route the repo allows (`auto_route`, #1386). See the autonomous planning
   path in Phase 2 for the exact point at which the invocation happens.
 
 - **Mid-flight escalation gate (all levels).** The plan gate is not the only
