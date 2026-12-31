@@ -1029,9 +1029,9 @@ cmd_list() {
 # well-formed `0` that renders as `idle`. Fail-soft covers "I looked and found
 # nothing"; it must not cover "I was asked the wrong question". Note an explicit
 # empty STRING (`--worktree ""`) is an argument, not a dangling flag, and stays
-# on the fail-soft path.
+# on the fail-soft path: it names no golem, so it counts 0.
 cmd_count() {
-    local golem="" status_dir="" worktree="" n
+    local golem="" status_dir="" worktree="" observing="" n
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --golem)
@@ -1048,18 +1048,25 @@ cmd_count() {
                 shift
                 require_flag_value count --worktree "$#" || return 2
                 worktree="$1"
+                observing=1
                 ;;
             *) ;;
         esac
         shift
     done
     # Observer mode (issue #949). Unlike `list`, a failure here is NOT an error:
-    # count's contract is that it always prints an integer and always exits 0, so
-    # an unresolvable worktree falls through to the ambient resolution below and,
-    # failing that, to the `0` that means "no signal". An explicit flag still wins.
-    if [ -n "$worktree" ] && work_observe_target "$worktree"; then
-        [ -n "$golem" ] || golem="$WORK_OBS_GOLEM"
-        [ -n "$status_dir" ] || status_dir="$WORK_OBS_STATUS_DIR"
+    # count's contract is that it always prints an integer and always exits 0, so a
+    # worktree that cannot be resolved prints the `0` that means "no signal". It
+    # must never reach the ambient resolution below, which describes the CALLER and
+    # would answer with the caller's own jobs (#1853). An explicit flag still wins,
+    # so each half is derived from the worktree only when the caller left it out.
+    if [ -n "$observing" ]; then
+        [ -n "$golem" ] || golem="$(work_golem_for_worktree "$worktree")" || golem=""
+        [ -n "$status_dir" ] || status_dir="$(work_status_dir_for_worktree "$worktree")" || status_dir=""
+        if [ -z "$golem" ] || [ -z "$status_dir" ]; then
+            command echo 0
+            return 0
+        fi
     fi
     golem="$(work_resolve_golem_arg "$golem" 2>/dev/null || true)"
     if [ -z "$golem" ]; then

@@ -754,6 +754,7 @@ run_fragment_test test_work_observer_reads_subject_across_both_knobs "golem-work
 run_fragment_test test_work_observer_rejects_git_without_path_format "golem-work: the observer names a git without --path-format (#1551)"
 run_fragment_test test_work_writer_and_observer_agree_on_the_same_file "golem-work: writer and observer resolve the same registry file (#949)"
 run_fragment_test test_work_observer_ignores_ambient_golem_id "golem-work: a --worktree read ignores an ambient \$GOLEM_ID (#949)"
+run_fragment_test test_work_count_unresolvable_worktree_is_not_the_caller "golem-work: count --worktree never answers with the caller's own jobs (#1853)"
 run_fragment_test test_work_rejects_invalid_kind "golem-work: an unknown kind is rejected (#949)"
 run_fragment_test test_work_rejects_traversal_golem_id "golem-work: a traversal golem id is rejected before it becomes a path (#949)"
 run_fragment_test test_work_unknown_subcommand_fails_loud "golem-work: an unknown subcommand fails loud (#949)"
