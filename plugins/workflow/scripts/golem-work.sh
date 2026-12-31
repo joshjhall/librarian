@@ -143,9 +143,10 @@
 # different (empty) registry, which the fail-soft contract renders as "0 open",
 # which renders as `idle`: the exact false verdict this whole feature exists to
 # remove. So an observer passes `--worktree <subject>`, and BOTH the golem id and
-# the status dir are derived from that one argument together
-# (work_observe_target) rather than from two independent guesses that can
-# silently disagree.
+# the status dir are derived from that one argument rather than from two
+# independent guesses that can silently disagree. `list` resolves the pair at once
+# (work_observe_target) and exits 2 when it cannot. `count` resolves only the
+# halves no explicit flag states, and prints 0 when one is missing (#1853).
 #
 # Runtime policy: bash-3.2 clean (no declare -A / mapfile / namerefs / ${v,,} /
 # ;;&), coreutils via the `command` builtin and the `_bin` resolver (never a

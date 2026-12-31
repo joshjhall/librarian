@@ -894,8 +894,8 @@ test_work_count_stays_fail_soft_on_runtime_conditions() {
 }
 
 # cmd_list's observer flags exercised DIRECTLY (#949 review). Every other
-# observer test drives `count`; `list` shares work_observe_target but has its own
-# argument loop and its own error arm, so a break there would be invisible.
+# observer test drives `count`; `list` resolves through work_observe_target, and has
+# its own argument loop and error arm, so a break there would be invisible.
 test_work_list_observer_flags() {
     local sb wt now
     new_sandbox sb
