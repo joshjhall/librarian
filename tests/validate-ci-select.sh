@@ -579,6 +579,24 @@ test_label_step_leaves_other_runs_alone() {
     expect_label "watch errors, run finished" 0 1 "Re-ran run 22" "$(WATCH_RC=1 label_step completed failure 1 "$narrowed")"
 }
 
+# Two label events, or the merge step's ci-full-run.sh, can ask for the same
+# re-run (#1462). The group serialises the first pair; the step tolerates the second.
+test_label_workflow_survives_a_rerun_race() {
+    local job
+    job="$(command grep -v '^[[:space:]]*#' "$LABEL_YML" | command awk '/^  rerun-full:/ { inb = 1 } inb { print } inb && /^    steps:/ { exit }')"
+    assert_contains "$job" "    concurrency:
+      group: ci-full-label-\${{ github.event.pull_request.number }}-\${{ github.event.label.name }}
+      cancel-in-progress: false" "one job per PR and label, never cancelled mid-call"
+    need_jq || return 0
+    local narrowed
+    narrowed="$(leg_job narrowed)"
+    expect_label "lost the race" 0 1 "was already re-run (attempt 2)" \
+        "$(RERUN_RC=1 RACED_TO=2 label_step completed failure 1 "$narrowed")"
+    assert_contains "$(command cat "$LBL/summary")" "already started" "the job summary says who re-ran it"
+    expect_label "refused, attempt unmoved" 1 1 "Could not re-run run 22" \
+        "$(RERUN_RC=1 label_step completed failure 1 "$narrowed")"
+}
+
 # --- A pre-push pass stands in for the narrowed legs (#1606) ----------------------
 
 BARE="$SANDBOX/remote.git"
@@ -739,6 +757,7 @@ run_test test_label_step_reruns_a_narrowed_run "label step: any narrowed leg is 
 run_test test_label_step_refuses_a_real_full_failure "label step: a full failure is never re-run"
 run_test test_label_step_reruns_an_unknown_mode_once "label step: an unknown mode is re-run on attempt 1 only"
 run_test test_label_step_leaves_other_runs_alone "label step: a green, missing or unfinished run is not re-run"
+run_test test_label_workflow_survives_a_rerun_race "label step: a concurrent re-run is one re-run and no red job (#1462)"
 run_test test_usage_errors_exit_2 "usage: a malformed invocation exits 2"
 
 run_test test_covering_record_is_prepush "record (#1606): a pre-push pass on this head skips the legs"

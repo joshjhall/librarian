@@ -46,9 +46,19 @@ jobs:
       github.event.label.name == 'ci::full-tests' &&
       vars.CI_TIERING == 'on' &&
       github.event.pull_request.head.repo.full_name == github.repository
+    # One job at a time per PR, so two quick label events cannot both re-run the
+    # same run (#1462). The second starts after the first has re-run it, and takes
+    # that attempt's result. Never cancel in progress: the first may be mid-call.
+    # The label name is in the key so an unrelated label can never replace a
+    # pending job here. The merge step's ci-full-run.sh is outside any group; the
+    # step handles losing that race itself.
+    concurrency:
+      group: ci-full-label-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # Bounds the wait on an in-flight narrowed run (a few minutes) plus the
-    # re-run call. The full re-run itself is NOT waited on here.
+    # re-run call. The job that starts the full re-run does NOT wait on it; one
+    # queued behind it does, and a leg is capped below this.
     timeout-minutes: 30
     permissions:
       actions: write
@@ -108,7 +118,19 @@ jobs:
             echo "::error::Run ${run_id} on ${HEAD_SHA} (attempt ${attempt}) was not narrowed and failed; that is a real failure, not re-run."
             exit 1
           fi
-          gh run rerun "$run_id" --repo "$REPO"
+          # A refused re-run is fine ONLY when someone else (ci-full-run.sh, a
+          # human) re-ran it first: the attempt has then moved (#1462).
+          if ! gh run rerun "$run_id" --repo "$REPO"; then
+            now="$(gh run view "$run_id" --repo "$REPO" --json attempt --jq .attempt)" || now=""
+            if [ "${now:-0}" -gt "$attempt" ]; then
+              echo "Run ${run_id} on ${HEAD_SHA} was already re-run (attempt ${now}); nothing more to do."
+              echo "### Full CI run already started" >>"$GITHUB_STEP_SUMMARY"
+              echo "Someone else re-ran run ${run_id} on \`${HEAD_SHA}\` first (attempt ${now})." >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::Could not re-run run ${run_id} on ${HEAD_SHA}, and no one else has (still attempt ${attempt}). Re-add the label to try again."
+            exit 1
+          fi
           echo "Re-ran run ${run_id} (all jobs) on ${HEAD_SHA}; the new attempt runs full."
           echo "### Full CI run started" >>"$GITHUB_STEP_SUMMARY"
           echo "\`ci::full-tests\` was added, so pull_request run ${run_id} on \`${HEAD_SHA}\` was re-run. Any attempt after the first runs the full matrix (#1456)." >>"$GITHUB_STEP_SUMMARY"
