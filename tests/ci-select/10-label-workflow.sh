@@ -233,6 +233,11 @@ test_label_step_follows_an_attempt_that_started_mid_read() {
         "$(BAD_REREADS=1 label_step completed failure 1 "$full")"
     expect_label "second read always fails" 1 0 "could not be read again to confirm that" \
         "$(BAD_REREADS=9 label_step completed failure 1 "$full")"
+    # A pass or a narrowed run is not a real failure, so it never needs that read.
+    expect_label "full pass, second read would fail" 0 0 "already passed" \
+        "$(BAD_REREADS=9 label_step completed success 1 "$(leg_job full success)")"
+    expect_label "narrowed, second read would fail" 0 1 "Re-ran run 22" \
+        "$(BAD_REREADS=9 label_step completed failure 1 "$(leg_job narrowed)")"
 }
 
 # label_verdict <jobs JSON array> — the label workflow's OWN jq over a payload.
