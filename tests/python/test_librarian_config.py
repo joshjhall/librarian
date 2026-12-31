@@ -17,6 +17,7 @@ lc = load_tool("plugins/workflow/scripts/librarian-config.py")
 STRING = lc.Key("t.s", "string", "both", "T_S", "-")
 LIST = lc.Key("t.l", "list", "both", "T_L", "a b")
 INT = lc.Key("t.i", "int:1-4", "both", "T_I", "4")
+BOOL = lc.Key("t.b", "bool", "both", "T_B", "-")
 SYSTEM_ONLY = lc.Key("h.d", "string", "system", "H_D", "x")
 KEYS = {k.name: k for k in (STRING, LIST, INT, SYSTEM_ONLY)}
 
@@ -72,6 +73,8 @@ def test_missing_registry_is_refused(tmp_path):
         (LIST, ["a b"], ["a b"]),
         (INT, 1, "1"),
         (INT, 4, "4"),
+        (BOOL, True, "true"),
+        (BOOL, False, "false"),
     ],
 )
 def test_from_toml_accepts(key, raw, expected):
@@ -98,6 +101,8 @@ def test_from_toml_accepts(key, raw, expected):
         (INT, True),  # a bool is an int in Python, not in TOML
         (INT, 0),
         (INT, 5),
+        (BOOL, "true"),
+        (BOOL, 1),
     ],
 )
 def test_from_toml_refuses(key, raw):
@@ -133,6 +138,8 @@ def test_refused_set_is_exact():
         (LIST, " a\n\tb ", ["a", "b"]),
         (LIST, " ", []),
         (INT, "3", "3"),
+        (BOOL, "true", "true"),
+        (BOOL, "false", "false"),
     ],
 )
 def test_from_text_accepts(key, raw, expected):
@@ -145,6 +152,12 @@ def test_from_text_accepts(key, raw, expected):
 def test_from_text_refuses_int(raw):
     with pytest.raises(lc.ConfigError):
         lc.from_text(raw, INT, "w")
+
+
+@pytest.mark.parametrize("raw", ["True", "1", "yes", " true", ""])
+def test_from_text_refuses_bool(raw):
+    with pytest.raises(lc.ConfigError, match="must be true or false"):
+        lc.from_text(raw, BOOL, "w")
 
 
 @pytest.mark.parametrize(

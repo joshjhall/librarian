@@ -14,7 +14,7 @@
 DISP_DIR="$SB/disp"
 DISP_CW="$DISP_DIR/ci-wait.sh"
 command mkdir -p "$DISP_DIR"
-command cp "$(command dirname "$CW")"/{ci-wait.sh,ci-wait-platform.sh,forge-platform.sh,ci-wait-timeout.sh,bounded-run.sh,pr-conflict.sh,librarian-config-env.sh} "$DISP_DIR/"
+command cp "$(command dirname "$CW")"/{ci-wait.sh,ci-wait-platform.sh,forge-platform.sh,ci-wait-timeout.sh,bounded-run.sh,pr-conflict.sh,ci-wait-config.sh,librarian-config-ref.sh,librarian-config-env.sh,librarian-config.sh,librarian-config.py,librarian-config.keys.tsv,hidden_text.py} "$DISP_DIR/"
 command cat >"$DISP_DIR/ci-wait-gitlab.sh" <<'STUB'
 #!/usr/bin/env bash
 : >"${CIW_SB:?}/glab-waiter.argv"
@@ -24,12 +24,16 @@ exit "${STUB_RC:-0}"
 STUB
 command chmod +x "$DISP_DIR/ci-wait-gitlab.sh"
 
-# mk_forge_repo <origin-url> — a sandbox git repo with that origin; prints its path.
+# mk_forge_repo <origin-url> — a sandbox git repo with that origin; prints its path. It
+# holds an empty origin/main, so a GitHub wait does not fetch its base over the network.
 mk_forge_repo() {
-    local d
+    local d g
     d="$(command mktemp -d "$SB/forge.XXXXXX")"
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" init -q &&
-        command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" remote add origin "$1" &&
+    g=(command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" -c user.name=t -c user.email=t@t)
+    "${g[@]}" init -q &&
+        "${g[@]}" remote add origin "$1" &&
+        "${g[@]}" commit -q --allow-empty -m base &&
+        "${g[@]}" update-ref refs/remotes/origin/main HEAD &&
         command printf '%s' "$d"
 }
 
@@ -277,8 +281,32 @@ test_repo_config_required_checks_refused_on_gitlab() {
     command chmod 644 "$repo/.claude/ci-wait.yml"
 }
 
-# The GitLab check shares ci-wait.sh's locator (cw_locate_config), so the
-# layouts that locator reads or refuses are read or refused here too — a
+# The librarian.toml key (#1870), read from the checkout by the loader.
+test_toml_required_checks_refused_on_gitlab() {
+    local repo
+    repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
+    command mkdir -p "$repo/.claude" "$repo/sub"
+    command printf 'schema_version = 1\n[ci_wait]\nrequired_checks = ["Merge gate"]\n' >"$repo/librarian.toml"
+    run_disp "$repo/sub" HOME="$SB" -- 7 --level 3
+    assert_exit 2 "$RC" "GitLab + librarian.toml required_checks -> exit 2, never dropped"
+    assert_contains "$ERR" "librarian.toml declares ci_wait.required_checks, which has no GitLab meaning" "the refusal names the file and key"
+    assert_equals "<not called>" "$(waiter_argv)" "librarian.toml: refused before the waiter runs"
+    # It decides for the key it sets, and the YAML file for one it does not.
+    command printf 'schema_version = 1\n[ci_wait]\nrequired_checks = []\n' >"$repo/librarian.toml"
+    command printf 'required_checks: Merge gate\n' >"$repo/.claude/ci-wait.yml"
+    run_disp "$repo" HOME="$SB" -- 7 --level 3
+    assert_exit 0 "$RC" "an empty list in librarian.toml declares nothing"
+    command printf 'schema_version = 1\n[ci_wait]\nallow_unverified_required = true\n' >"$repo/librarian.toml"
+    run_disp "$repo" HOME="$SB" -- 7 --level 3
+    assert_exit 2 "$RC" "a librarian.toml without the key leaves the YAML file's declaration"
+    assert_contains "$ERR" ".claude/ci-wait.yml declares required_checks" "and that file is named"
+    command printf 'schema_version = 1\n[ci_wait]\nrequired_checks = "x"\n' >"$repo/librarian.toml"
+    run_disp "$repo" HOME="$SB" -- 7 --level 3
+    assert_exit 3 "$RC" "an unusable librarian.toml on GitLab is exit 3"
+    assert_equals "<not called>" "$(waiter_argv)" "unusable librarian.toml: refused before the waiter runs"
+}
+
+# The layouts that cw_locate_config reads or refuses are read or refused here too — a
 # separate, weaker copy failed open on them (#1450 review, cycle 3).
 test_repo_config_layouts_on_gitlab() {
     local repo
@@ -302,6 +330,15 @@ test_repo_config_layouts_on_gitlab() {
     assert_exit 3 "$RC" "a dangling ci-wait.yml symlink on GitLab is exit 3, never 'none declared'"
     assert_contains "$ERR" "not a readable file" "the dangling symlink is named"
     assert_equals "<not called>" "$(waiter_argv)" "dangling symlink: refused before the waiter runs"
+
+    # git succeeding with a toplevel that is not a directory.
+    local gitstub="$SB/gitstub-top"
+    command mkdir -p "$gitstub"
+    command printf '#!/usr/bin/env bash\necho "%s/no-such-dir"\n' "$SB" >"$gitstub/git"
+    command chmod +x "$gitstub/git"
+    run_disp "$repo" PATH="$gitstub:$STUB_BIN:$PATH" -- 7 --level 3 --platform glab
+    assert_exit 3 "$RC" "a non-directory toplevel fails closed"
+    assert_contains "$ERR" "not a directory" "the error says why"
 }
 
 test_flag_shaped_value_is_not_a_flag() {

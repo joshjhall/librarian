@@ -55,6 +55,16 @@ done
 # the SCRIPT'S OWN --jq, for the same reason the checks arrays are.
 case "$1 $2" in
     "pr view")
+        # The base branch's name (#1870): $sb/base, or main. BASEERR fails. Logged apart.
+        case "$*" in *baseRefName*)
+            echo "base $repo" >>"$sb/base.log"
+            b=main
+            [ -f "$sb/base" ] && b="$(cat "$sb/base")"
+            [ "$b" = BASEERR ] && { printf 'HTTP 502: bad \033gateway\n' >&2; exit 1; }
+            printf '%s\n' "$b"
+            exit 0
+            ;;
+        esac
         # Mergeability read (#1642): the next line of $sb/merge (last repeats),
         # "<mergeable> <mergeStateStatus> [sha]"; the head defaults to the one the
         # last head read answered. MERGEERR fails, MERGEHANG never answers. A HINT: prefix prints gh's hint
@@ -182,7 +192,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 # reset <state-line>... — fresh gh log, clock, and scripted state sequence.
 reset() {
-    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid" "$SB/merge" "$SB/merge.log" "$SB/order.log"
+    command rm -f "$SB/gh.log" "$SB/clock" "$SB/view.log" "$SB/runs.log" "$SB"/runs.* "$SB"/checks.* "$SB/hint" "$SB/hang.pid" "$SB/merge" "$SB/merge.log" "$SB/order.log" "$SB/base" "$SB/base.log"
     : >"$SB/gh.log"
     : >"$SB/view.log"
     : >"$SB/runs.log"
@@ -196,9 +206,9 @@ reset() {
 # PATH, which silently drops $STUB_BIN and lets the REAL gh answer — every case
 # then reads a live PR (same reason as tests/lib/golem-sandbox.sh).
 #
-# It runs from CIW_CWD (default $SB, not a git repo): ci-wait.sh reads
-# <git toplevel of cwd>/.claude/ci-wait.yml (#1342), so inheriting the runner's
-# cwd would apply THIS repo's declaration to every case.
+# It runs from CIW_CWD (default $SB, not a git repo): ci-wait.sh reads the settings
+# of the repo it runs in (#1342), so inheriting the runner's cwd would apply THIS
+# repo's declaration to every case.
 # The GIT_* scrub matters for the same reason: a hook-exported GIT_DIR would
 # point that lookup at the repo running the suite, whatever the cwd.
 CIW_CWD=""
@@ -264,3 +274,66 @@ assert_refused() {
 # A green check list — head pinning (#1271) and the rerun cross-check (#1338)
 # both script it per head.
 GREEN='[{"bucket":"pass"}]'
+
+# --- Repo config (50-repo-config.sh, 55-base-config.sh) ---------------------------
+
+ONLY_BUILD='[{"bucket":"pass","name":"build"}]'
+WITH_GATE='[{"bucket":"pass","name":"build"},{"bucket":"pass","name":"Merge gate"}]'
+
+cfg_git() {
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$CFG_MAIN" \
+        -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1
+}
+
+# cfg_base [FILE BODY]... — commit these files, and no others, to the main checkout and
+# make that commit the base, origin/main. The linked worktree, the PR's checkout, stays
+# as it was.
+cfg_base() {
+    command rm -rf "${CFG_MAIN:?}/.claude" "${CFG_MAIN:?}/librarian.toml" "${CFG_MAIN:?}/.librarian.toml"
+    while [ "$#" -gt 0 ]; do
+        command mkdir -p "$CFG_MAIN/$(command dirname "$1")"
+        command printf '%s\n' "$2" >"$CFG_MAIN/$1"
+        shift 2
+    done
+    cfg_git add -A && cfg_git commit -q --allow-empty -m base &&
+        cfg_git update-ref refs/remotes/origin/main HEAD
+}
+
+# mk_base_repo [FILE BODY]... — a sandbox repo whose base branch holds these files, with
+# a linked worktree of the same commit. Its remote does not exist, so a case that
+# fetches by mistake fails. Sets CFG_MAIN and CFG_WT. Asserts that it worked: a sandbox
+# that could not be built must FAIL the case, never return early as a silent pass.
+mk_base_repo() {
+    local rc=0
+    CFG_MAIN="$(command mktemp -d "$SB/cfg.XXXXXX")"
+    CFG_WT="$CFG_MAIN.wt"
+    { cfg_git init -q && cfg_git remote add origin "$SB/no-such-remote" &&
+        cfg_base "$@" && cfg_git worktree add -q -b wt "$CFG_WT"; } || rc=$?
+    assert_exit 0 "$rc" "sandbox repo + linked worktree built"
+    return "$rc"
+}
+
+# mk_cfg <yml-body> — mk_base_repo with that .claude/ci-wait.yml.
+mk_cfg() { mk_base_repo .claude/ci-wait.yml "$1"; }
+
+# run_cfg <cwd> <env-assignments>... -- <args>... — run_cw from <cwd>, with the
+# opt-in and declaration envs scrubbed so an operator's exports cannot decide, and a
+# HOME of its own, so that the operator's librarian.toml cannot either.
+run_cfg() {
+    local cwd="$1" envs=()
+    shift
+    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+        envs+=("$1")
+        shift
+    done
+    [ "$#" -gt 0 ] || {
+        command printf 'run_cfg: missing the -- separator\n' >&2
+        return 2
+    }
+    shift
+    RC=0
+    OUT="$(CIW_CWD="$cwd" cw_env env -uLIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED \
+        -uLIBRARIAN_CI_WAIT_REQUIRED_CHECKS -uLIBRARIAN_CI_WAIT_IGNORED_CHECKS \
+        -uCLAUDE_CONFIG_DIR HOME="$SB" \
+        ${envs[@]+"${envs[@]}"} "$CW" "$@" --interval 0 2>&1)" || RC=$?
+}

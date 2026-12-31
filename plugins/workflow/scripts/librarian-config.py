@@ -149,6 +149,10 @@ def from_toml(raw: object, key: Key, where: str) -> Value:
         if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
             raise ConfigError(f"{where}: must be an array of strings")
         return [check_text(item, f"{where}: item") for item in raw]
+    if key.type == "bool":
+        if not isinstance(raw, bool):
+            raise ConfigError(f"{where}: must be true or false")
+        return str(raw).lower()
     if not isinstance(raw, int) or isinstance(raw, bool):
         raise ConfigError(f"{where}: must be an integer")
     return check_int(raw, key, where)
@@ -160,6 +164,10 @@ def from_text(raw: str, key: Key, where: str) -> Value:
         return check_text(raw, where)
     if key.type == "list":
         return [check_text(item, f"{where}: item") for item in split_items(raw)]
+    if key.type == "bool":
+        if raw not in ("true", "false"):
+            raise ConfigError(f"{where}: must be true or false")
+        return raw
     if not re.fullmatch(r"0|-?[1-9][0-9]{0,8}", raw):
         raise ConfigError(f"{where}: must be an integer")
     return check_int(int(raw), key, where)
