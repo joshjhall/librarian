@@ -187,6 +187,7 @@ run_fragment_test test_launch_bad_subcommand_exits_2 "golem-launch: unknown subc
 run_fragment_test test_launch_print_emits_new_session "golem-launch: print <N> emits a tmux new-session line"
 run_fragment_test test_launch_print_quotes_status_dir "golem-launch print: the status-dir stamp is one single-quoted word, never expanded (#1360)"
 run_fragment_test test_launch_print_quotes_worktree_path "golem-launch print: the worktree path is one single-quoted word, never expanded (#1850)"
+run_fragment_test test_launch_escapes_tmux_formats_in_worktree_path "golem-launch: # in the worktree path reaches tmux escaped, from print and launch (#1893)"
 run_fragment_test test_launch_print_payload_is_argv_sh_c "golem-launch: the printed line hands tmux argv sh -c, never a one-string command (#1159)"
 run_fragment_test test_launch_print_non_numeric_exits_2 "golem-launch: print with a non-numeric issue exits 2"
 run_fragment_test test_launch_session_subcommand "golem-launch: session <N> prints the scoped name; a bad N exits 2 (#1357)"
@@ -762,6 +763,7 @@ run_fragment_test test_work_unknown_subcommand_fails_loud "golem-work: an unknow
 run_fragment_test test_work_dangling_flag_refuses "golem-work: a dangling flag refuses instead of collapsing to a default (#949)"
 run_fragment_test test_work_count_stays_fail_soft_on_runtime_conditions "golem-work: count stays fail-soft on RUNTIME conditions (#949)"
 run_fragment_test test_work_list_observer_flags "golem-work: list's observer flags are exercised directly (#949)"
+run_fragment_test test_work_list_empty_worktree_is_not_the_caller "golem-work: list refuses an empty --worktree, never lists the caller's jobs (#1897)"
 run_fragment_test test_work_complete_rejects_malformed_id "golem-work: complete rejects a malformed / traversal / duplicate id (#949)"
 run_fragment_test test_work_list_rejects_positional_argument "golem-work: list rejects a stray positional argument (#949)"
 run_fragment_test test_work_compact_truncates_when_empty "golem-work: the registry FILE is truncated once nothing is open (#949)"
@@ -979,6 +981,7 @@ run_fragment_test test_session_real_tmux_two_repos_same_issue "session names (#1
 run_fragment_test test_session_real_tmux_decoy_legacy_survives_teardown "session names (#1357): worktree-rm 7 never kills another directory's legacy golem-7, and warns"
 run_fragment_test test_session_real_tmux_owned_legacy_is_recognised_and_killed "session names (#1357): this worktree's own legacy golem-7 is resolved, blocks a relaunch, and is killed"
 run_fragment_test test_session_real_tmux_teardown_kills_only_own_scoped_session "session names (#1357): one repo's teardown leaves the other repo's golem #7 running"
+run_fragment_test test_session_real_tmux_hash_in_repo_path_opens_worktree "session names (#1893): on a real tmux, a # in the repo path still opens the worktree"
 
 # 119-owner-fail-open.sh (#1373)
 run_fragment_test test_owner_absent_tmux_still_refuses_cached_peer "ownership (#1373): tmux off PATH plus a peer-owned cache entry refuses the write"

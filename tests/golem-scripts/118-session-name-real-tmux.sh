@@ -160,3 +160,49 @@ test_session_real_tmux_teardown_kills_only_own_scoped_session() {
     assert_true "_sn_alive '$srv' '$sb_'" "repo B's golem #7 survives repo A's teardown"
     _rt_tmux "$a" kill-server >/dev/null 2>&1 || true
 }
+
+# _sn_pane_dir <sandbox> <session> <want> — the pane's directory, polled (bounded)
+# until it is <want>, since tmux reports it only once the child has started.
+_sn_pane_dir() {
+    local got="" i=0
+    while [ "$i" -lt 30 ]; do
+        got="$(_rt_tmux "$1" display-message -p -t "=$2:" '#{pane_current_path}' 2>/dev/null || true)"
+        [ "$got" = "$3" ] && break
+        command sleep 0.1
+        i=$((i + 1))
+    done
+    command printf '%s' "$got"
+}
+
+# A `#` in the repo path must not send the golem to another directory (#1893). tmux
+# opens $HOME when the expanded directory does not exist, so this needs a real one.
+# `#[` is its own repo: there tmux leaves the run alone, and doubling it would break.
+# No `:` in a name: it would split the stub dir on PATH and start the real claude.
+test_session_real_tmux_hash_in_repo_path_opens_worktree() {
+    local sb name repo want sess line
+    _rt_need_tmux || return 0
+    new_sandbox sb
+    _sn_server "$sb"
+    for name in 'a#Sb' 'a#{pid}b' 'a##b' 'a#[b##[c'; do
+        repo="$sb/$name"
+        want="$repo/.worktrees/issue-7"
+        command mkdir -p "$repo"
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$repo" init -q 2>/dev/null || return 1
+        sess="$(sb_session "$repo" 7)"
+
+        _rt_launch_real "$repo" 7 "$sb/.tmux"
+        assert_exit 0 "$RUN_RC" "launch dispatches in $name"
+        assert_equals "$want" "$(_sn_pane_dir "$sb" "$sess" "$want")" "launch opens the worktree in $name"
+        _rt_tmux "$sb" kill-session -t "=$sess" >/dev/null 2>&1 || true
+        # Otherwise the pasted line fails as a duplicate and the check below reads this one.
+        assert_true "! _sn_alive '$sb/.tmux' '$sess'" "control: launch's session is gone in $name"
+
+        run_in "$repo" "$LAUNCH" print 7
+        line="$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')"
+        /usr/bin/env -uBASH_ENV TMUX= TMUX_TMPDIR="$sb/.tmux" PATH="$repo/bin:$PATH" \
+            sh -c "$line" >/dev/null 2>&1 || true
+        assert_equals "$want" "$(_sn_pane_dir "$sb" "$sess" "$want")" "the pasted line opens the worktree in $name"
+        _rt_tmux "$sb" kill-session -t "=$sess" >/dev/null 2>&1 || true
+    done
+    _rt_tmux "$sb" kill-server >/dev/null 2>&1 || true
+}

@@ -689,6 +689,30 @@ parse_level_flag() {
     command echo "$2"
 }
 
+# _tmux_literal_path <path> — print <path> escaped so tmux's `-c` opens exactly it
+# (#1893). tmux expands formats in the start directory, so `#S` or `#{…}` in a repo
+# path names another directory, whatever the shell quoting. `##` is a literal `#`,
+# except directly before `[`: there tmux keeps the whole run as it is (a style), so
+# doubling that run would add a `#` to the path. Measured on tmux 3.5a.
+_tmux_literal_path() {
+    local rest="$1" out="" run
+    while :; do
+        case "$rest" in
+            *'#'*) ;;
+            *) break ;;
+        esac
+        out="$out${rest%%#*}"
+        rest="#${rest#*#}"
+        run="${rest%%[!#]*}"
+        rest="${rest#"$run"}"
+        case "$rest" in
+            '['*) out="$out$run" ;;
+            *) out="$out$run$run" ;;
+        esac
+    done
+    command printf '%s' "$out$rest"
+}
+
 # launch_line <N> <level> — print the single bare `tmux new-session` command for
 # golem N at autonomy <level>. Kept as a function so `launch` and `print` share
 # one definition (one source of truth for the launch shape).
@@ -728,9 +752,10 @@ launch_line() {
     else
         payload="\"$payload\""
     fi
-    # The worktree is a repo path too, so it is quoted like the status dir (#1850).
+    # The worktree is a repo path too, so it is quoted like the status dir (#1850),
+    # after the escaping tmux itself needs (#1893).
     command printf '%s' \
-        "tmux new-session -d -s $sess -c $(_sh_quote "$wt") -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c $payload$stamps"
+        "tmux new-session -d -s $sess -c $(_sh_quote "$(_tmux_literal_path "$wt")") -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c $payload$stamps"
 }
 
 # require_relative_worktree_dir — refuse an absolute GOLEM_WORKTREE_DIR (#1356).
@@ -1030,7 +1055,7 @@ case "$cmd" in
         # the session drops them itself too. Unquoted echo puts the list on one line.
         # shellcheck disable=SC2086 # a word-split list of NAMES, deliberately
         forget="unset $(command echo $SESSION_IDENTITY_VARS); "
-        if ! tmux new-session -d -s "$SESS" -c "$wt" "${env_args[@]}" sh -c \
+        if ! tmux new-session -d -s "$SESS" -c "$(_tmux_literal_path "$wt")" "${env_args[@]}" sh -c \
             "${forget}${auth_prefix}claude$MODEL_FLAG --permission-mode auto '/workflow:next-issue $N --level $LEVEL' ; claude$MODEL_FLAG --permission-mode auto '/workflow:ship-issue'"; then
             # The session never ran, so nothing will source-and-delete the file.
             [ -n "$auth_file" ] && command rm -f "$auth_file"

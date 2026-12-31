@@ -964,7 +964,7 @@ work_observe_target() {
 }
 
 cmd_list() {
-    local golem="" status_dir="" worktree=""
+    local golem="" status_dir="" worktree="" observing=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --golem)
@@ -981,6 +981,7 @@ cmd_list() {
                 shift
                 require_flag_value list --worktree "$#" || return 2
                 worktree="$1"
+                observing=1
                 ;;
             *)
                 command echo "golem-work list: unexpected argument '$1'" >&2
@@ -991,8 +992,13 @@ cmd_list() {
     done
     # An explicit --golem / --status-dir still wins: --worktree only FILLS what
     # the caller did not state, so the observer flag composes with the manual
-    # overrides rather than overriding them.
-    if [ -n "$worktree" ]; then
+    # overrides rather than overriding them. An empty value is still an observer's
+    # question, so it is refused, never answered with the caller's jobs (#1897).
+    if [ -n "$observing" ]; then
+        if [ -z "$worktree" ]; then
+            command echo "golem-work list: --worktree is empty; pass the subject's worktree path" >&2
+            return 2
+        fi
         work_observe_target "$worktree" || {
             command echo "golem-work list: '$worktree' is not a golem worktree in a git repository, or git is older than 2.31" >&2
             return 2
