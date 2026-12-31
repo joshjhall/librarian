@@ -1450,10 +1450,9 @@ EOF
 # ADVANCES every sweep — but nothing exercised the fallback across a multi-sweep
 # --watch run, so the claim was prose. This is the regression test for it.
 #
-# Armed, not vacuous: the fallback age was measured advancing ~0s -> ~1s -> ~2s
-# across the two sweeps, so folding ELAPSED into cp_sig makes every sweep's
-# signature differ and the full table re-renders each time — failing the
-# exactly-once assertion below.
+# Armed, not vacuous: the worktree is aged between the two sweeps, so folding
+# ELAPSED into cp_sig makes their signatures differ and the full table renders
+# twice, failing the exactly-once assertion below (checked by mutation).
 #
 # The "no change since" assertion is load-bearing twice over: it proves >=2 sweeps
 # actually ran (a single-sweep run would satisfy the exactly-once count vacuously)
