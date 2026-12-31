@@ -57,7 +57,7 @@ comment:
   require_changes: false
   behavior: default
 
-# Never let a Codecov-side hiccup (missing token, upload retry) turn a check
+# Never let a Codecov-side hiccup (failed login, upload retry) turn a check
 # red — reinforces fail_ci_if_error: false on the action side.
 github_checks:
   annotations: true
