@@ -30,7 +30,10 @@ local `origin/main` only widens the list, never narrows it.
 
 **Narrowing is a text-match approximation, not a coverage guarantee.** A stage
 is selected when its gate (or a fragment dir it names) mentions a changed path,
-its basename, or its owning skill directory. It cannot follow indirect
+its basename, or its owning skill directory. A handoff record
+(`docs/verification/handoff-r-tally-1058/*.tsv`) has a unique name that no gate
+can mention, so its directory selects `validate-handoff-r.sh`, the gate that reads
+every record (#1896). Narrowing cannot follow indirect
 dependencies: change a sourced helper `lib/foo.sh` whose consumer is the only
 file a gate names, and the gate that really exercises `foo.sh` is narrowed out —
 and if `foo.sh`'s basename appears in some unrelated gate, the path even reads as
