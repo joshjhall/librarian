@@ -264,9 +264,15 @@ test_print_orders_and_rejects() {
 }
 
 test_committed_rows_are_complete() {
+    # Naming this directory, slash included, is what selects this gate for a push
+    # that adds a record (narrow_tokens in tests/lib/narrow.sh, #1896).
+    local rows="$REPO_ROOT/docs/verification/handoff-r-tally-1058/" files
     RUN_RC=0
-    RUN_OUT="$("$REAL_BASH" "$HANDOFF_R" print 2>&1)" || RUN_RC=$?
+    RUN_OUT="$(command env -uHANDOFF_R_DIR "$REAL_BASH" "$HANDOFF_R" print 2>&1)" || RUN_RC=$?
     assert_exit 0 "$RUN_RC" "every committed row is well formed"
+    files="$(command find "$rows" -name '*.tsv' | command grep -c .)"
+    assert_equals "$files" "$(command printf '%s\n' "$RUN_OUT" | command grep -c '^| [0-9]')" \
+        "print reads every record in the committed directory"
     assert_contains "$RUN_OUT" "| 2026-09-16 | #1056 | — | — | 3 | read state file, plan, and corpus |" \
         "the withheld-figures row kept its dashes"
     assert_contains "$RUN_OUT" "| 2026-12-23 | #1651 | 232987 | 133 | 3 |" "the row missing from the old table is present"

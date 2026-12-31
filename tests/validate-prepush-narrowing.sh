@@ -136,6 +136,32 @@ test_changed_gate_selects_itself() {
         "an edited gate runs itself"
 }
 
+# A record's directory (#1896). Never write it here with its trailing slash: that
+# is the token, so this suite would then be selected for every record too, and
+# would keep records mapped after validate-handoff-r.sh stopped reading them.
+RECORDS=docs/verification/handoff-r-tally-1058
+
+test_handoff_record_selects_its_reader() {
+    local rec="$RECORDS/1-2026-01-01T000000Z.tsv" p out
+    assert_full "$(narrow_fx plugins/p/scripts/alpha.sh "$rec")" \
+        "$rec is mapped by no stage" "a record whose directory no gate names"
+    fx_gate validate-unrelated.sh "D=\"$RECORDS/\""
+    out="$(narrow_fx plugins/p/scripts/alpha.sh "$rec")"
+    assert_contains "$out" "ACTIVE=1" "a mapped path plus a record narrows"
+    assert_contains "$out" "RUN:Unrelated	covers: $rec" "the gate naming the directory runs"
+    assert_contains "$out" "RUN:Alpha	covers: plugins/p/scripts/alpha.sh" "the other path keeps its gate"
+    assert_contains "$out" "SKIP:Beta" "an unrelated gate is still narrowed out"
+    # The gate now names every neighbour's directory too, so a rule widened to
+    # emit one would map it: only the rule's own scope can refuse these.
+    fx_gate validate-unrelated.sh \
+        "D=\"$RECORDS/ $RECORDS/sub/ $RECORDS-old/ docs/verification/other-tally/ docs/verification/\""
+    for p in docs/verification/new-e2e-1.md docs/verification/other-tally/1.tsv \
+        "$RECORDS/notes.md" "$RECORDS/sub/1.tsv" "$RECORDS-old/1.tsv"; do
+        assert_full "$(narrow_fx plugins/p/scripts/alpha.sh "$p")" "$p is mapped by no stage" "$p"
+    done
+    fx_gate validate-unrelated.sh '# names nothing'
+}
+
 # --- The always-run set ------------------------------------------------------
 
 test_lint_gates_always_run() {
@@ -408,6 +434,22 @@ test_real_template_maps_through_its_skill_dir() {
         "a template edit selects the templates gate"
 }
 
+test_real_record_adds_only_its_gate() {
+    # A test change plus a record (#1877's shape): the record adds exactly the
+    # gate that reads it, never the full suite.
+    local t=tests/golem-scripts/102-mode-check-watch.sh rec="$RECORDS/1-2026-01-01T000000Z.tsv" label out
+    label="$(label_of validate-handoff-r.sh)"
+    assert_not_empty "$label" "validate-handoff-r.sh is still dispatched by a shard"
+    out="$(narrow_real "$t" "$rec")"
+    assert_contains "$out" "ACTIVE=1" "a test change plus a record narrows on the real tree"
+    assert_contains "$out" "RUN:$(label_of validate-golem-scripts.sh)	covers: $t" "the test change keeps its suite"
+    assert_equals "RUN:$label	covers: $rec" \
+        "$(command printf '%s\n' "$out" | command grep -F "covers: $rec")" \
+        "the record selects its own gate"
+    # A gate matching both paths names only the first, as `covers: $t (+1 more)`.
+    assert_not_contains "$out" " more)" "and no gate the test change selects also matches the record"
+}
+
 # --- The per-file lint scope -------------------------------------------------
 
 test_lint_scope_filters_to_changed_scripts() {
@@ -592,6 +634,7 @@ run_test test_fragment_text_selects_its_entry_gate "mapping: a path named in a f
 run_test test_fragment_file_selects_its_entry_gate "mapping: an edited fragment selects its suite"
 run_test test_skill_dir_selects_its_gate "mapping: a file under a named skill dir selects the gate"
 run_test test_changed_gate_selects_itself "mapping: an edited gate selects itself"
+run_test test_handoff_record_selects_its_reader "mapping: a handoff record selects the gate that reads its directory; its neighbours still force the full suite (#1896)"
 run_test test_lint_gates_always_run "always-run: lint-* gates"
 run_test test_tree_walking_gates_always_run "always-run: tree-walking gates"
 run_test test_unmapped_path_forces_full_suite "fail-open: an UNMAPPED path forces the full suite (negative fixture)"
@@ -613,6 +656,7 @@ run_test test_real_walkers_always_run "real tree: every surveyed tree-walking ga
 run_test test_real_golem_suite_is_path_mapped "real tree: the golem helper suite maps by path, not always-run (#1330)"
 run_test test_real_repo_wide_gates_always_run "real tree: manifest, exec-bit and portability gates always run"
 run_test test_real_template_maps_through_its_skill_dir "real tree: a template edit maps through its skill dir"
+run_test test_real_record_adds_only_its_gate "real tree: a test change plus a handoff record narrows (#1896)"
 run_test test_lint_scope_filters_to_changed_scripts "lint scope: only changed scripts are scanned"
 run_test test_lint_scope_is_a_noop_without_the_list "lint scope: unset or unreadable list scans the full corpus"
 run_test test_lint_scope_note_is_loud "lint scope: a scoped lint says so"

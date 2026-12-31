@@ -110,11 +110,19 @@ narrow_always_reason() {
 #     `<kind>/<name>` pair (skills/repo-baseline). A gate that walks a skill's
 #     own directory through a variable (`find "$TEMPLATES"`) names that
 #     directory somewhere — the walk-idiom test cannot see a variable's value.
-#     Depth 4 is the floor because plugins/<p>/skills is named by most gates.
+#     Depth 4 is the floor because plugins/<p>/skills is named by most gates;
+#   - for a handoff record, its directory with the trailing slash (#1896). Every
+#     record has a unique name, so no gate can name one, but
+#     validate-handoff-r.sh reads them all. This is one directory with a known
+#     reader, not a rule that docs are safe: only the *.tsv files that
+#     `handoff-r.sh print` reads get the token, and if that gate stops naming the
+#     directory, a record is unmapped again and forces the full suite.
 narrow_tokens() {
     local p="$1" rest d acc depth comp
     command printf '%s\n%s\n' "$p" "${p##*/}"
     case "$p" in
+        docs/verification/handoff-r-tally-1058/*/*) ;; # print does not recurse
+        docs/verification/handoff-r-tally-1058/*.tsv) command printf '%s/\n' "${p%/*}" ;;
         tests/*/*)
             rest="${p#tests/}"
             d="${rest%%/*}"
