@@ -593,7 +593,7 @@ test_rebased_does_not_excuse_a_new_commit() {
     review true false "$OLD"
     run_in_repo --head "$NEW" --verdict stop --rebased origin/main
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a commit added on top of the rebase is unreviewed"
-    run_in_repo --head "$NEW" --verdict stop --rebased no-such-ref
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/no-such-ref
     assert_exit 3 "$RC" "a base git cannot resolve is unreadable evidence, not a match"
 }
 
@@ -664,8 +664,10 @@ test_rebased_onto_the_branch_itself_is_exit_3() {
     NEW="$(sha work)"
     ci pass "$NEW"
     review true false "$OLD"
+    g update-ref refs/remotes/origin/work work
     run_in_repo --head "$NEW" --verdict stop --rebased origin/work
     assert_exit 3 "$RC" "a base that already contains the head compares two empty diffs"
+    assert_contains "$OUT" "must be the PR's base branch" "and says so"
 }
 
 # --- The protocol runs the check --------------------------------------------
