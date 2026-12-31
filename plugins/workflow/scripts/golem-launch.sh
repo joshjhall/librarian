@@ -728,8 +728,9 @@ launch_line() {
     else
         payload="\"$payload\""
     fi
+    # The worktree is a repo path too, so it is quoted like the status dir (#1850).
     command printf '%s' \
-        "tmux new-session -d -s $sess -c \"$wt\" -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c $payload$stamps"
+        "tmux new-session -d -s $sess -c $(_sh_quote "$wt") -e GOLEM_ID=golem-$n -e GOLEM_REPO=$repo$orch_env sh -c $payload$stamps"
 }
 
 # require_relative_worktree_dir — refuse an absolute GOLEM_WORKTREE_DIR (#1356).

@@ -687,6 +687,78 @@ test_work_observer_ignores_ambient_golem_id() {
         "a --worktree read answers about the SUBJECT even when \$GOLEM_ID names another golem"
 }
 
+# count_as_golem_9 <sandbox> [count args...] — count from inside a repo where the
+# caller, GOLEM_ID=golem-9, has one open job of its own.
+count_as_golem_9() {
+    local sb="$1"
+    shift
+    RUN_RC=0
+    RUN_OUT="$(cd "$sb" &&
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" "${WORK_ID_SCRUB[@]/#/-u}" -uBASH_ENV \
+            HOME="$sb" GOLEM_ID=golem-9 \
+            GOLEM_WORKTREE_DIR=.worktrees GOLEM_STATUS_DIR=.worktrees/.status \
+            "$REAL_BASH" "$WORK" count "$@" 2>&1)" || RUN_RC=$?
+}
+
+# A --worktree that cannot be resolved must count 0, never the CALLER's own jobs
+# (#1853). Every other fail-soft case runs with no ambient golem, so the fallback to
+# the caller printed 0 there too and went unseen. Here the caller has an open job.
+test_work_count_unresolvable_worktree_is_not_the_caller() {
+    local sb now outside explicit
+    new_sandbox sb
+    now="$(_work_now)"
+    plant_work_registry "$sb" golem-9 \
+        "$(work_register_line work-1-aaaa bash "the caller's job" "$now")"
+    # golem-7 has jobs in the CALLER's status dir, so an id taken from the path but
+    # joined to the caller's dir is caught as well.
+    plant_work_registry "$sb" golem-7 \
+        "$(work_register_line work-2-bbbb bash "same name, other repo" "$now")"
+    outside="$(command mktemp -d "$WORKDIR/outside.XXXXXX")" || return 1
+    command mkdir -p "$outside/issue-7" "$outside/plain"
+
+    count_as_golem_9 "$sb"
+    assert_equals "1" "$RUN_OUT" "control: the caller has one open job"
+
+    count_as_golem_9 "$sb" --worktree "$outside/issue-7"
+    assert_exit 0 "$RUN_RC" "a path outside any git repository stays fail-soft"
+    assert_equals "0" "$RUN_OUT" "and counts 0, not the caller's job"
+    count_as_golem_9 "$sb" --worktree "$outside/no-such/issue-7"
+    assert_equals "0" "$RUN_OUT" "a path that does not exist counts 0"
+    count_as_golem_9 "$sb" --worktree "$sb"
+    assert_equals "0" "$RUN_OUT" "a repo path that names no golem counts 0"
+    count_as_golem_9 "$sb" --worktree ""
+    assert_exit 0 "$RUN_RC" "an empty --worktree stays fail-soft"
+    assert_equals "0" "$RUN_OUT" "and counts 0, not the caller's job"
+
+    # Explicit flags still win. One alone fills only its own half: the other comes
+    # from the worktree, never from the caller.
+    explicit="$sb/explicit"
+    command mkdir -p "$explicit"
+    command printf '%s\n%s\n' \
+        "$(work_register_line work-3-cccc bash "one" "$now")" \
+        "$(work_register_line work-4-dddd bash "two" "$now")" \
+        >"$explicit/golem-7.work.jsonl"
+    count_as_golem_9 "$sb" --worktree "$outside/plain" --golem golem-7 --status-dir "$explicit"
+    assert_equals "2" "$RUN_OUT" "--golem with --status-dir wins over an unresolvable worktree"
+    count_as_golem_9 "$sb" --worktree "$outside/issue-7" --status-dir "$explicit"
+    assert_equals "2" "$RUN_OUT" "--status-dir alone takes the id from the worktree name"
+    count_as_golem_9 "$sb" --worktree "$outside/issue-7" --golem golem-9
+    assert_equals "0" "$RUN_OUT" "--golem alone does not borrow the caller's status dir"
+
+    # With a worktree that does resolve, --golem alone reads that repo's status dir.
+    # golem-8 has no jobs in the caller's, so a skipped derivation would count 0.
+    local other wt
+    new_sandbox other
+    wt="$(make_golem_worktree "$other" 42)" || {
+        skip_test "git worktree add unavailable"
+        return 0
+    }
+    plant_work_registry "$other" golem-8 \
+        "$(work_register_line work-5-eeee bash "in the subject repo" "$now")"
+    count_as_golem_9 "$sb" --worktree "$wt" --golem golem-8
+    assert_equals "1" "$RUN_OUT" "--golem alone takes the status dir from the worktree"
+}
+
 # --- the writer's identity ladder (work_default_golem) ----------------------
 #
 # Salvaged from #890's unlanded cycle-3 stash, re-measured against today's code:
@@ -822,8 +894,8 @@ test_work_count_stays_fail_soft_on_runtime_conditions() {
 }
 
 # cmd_list's observer flags exercised DIRECTLY (#949 review). Every other
-# observer test drives `count`; `list` shares work_observe_target but has its own
-# argument loop and its own error arm, so a break there would be invisible.
+# observer test drives `count`; `list` resolves through work_observe_target, and has
+# its own argument loop and error arm, so a break there would be invisible.
 test_work_list_observer_flags() {
     local sb wt now
     new_sandbox sb
