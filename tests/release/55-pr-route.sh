@@ -23,6 +23,7 @@ make_pr_sandbox() {
         command cat >"$dir/plugins/workflow/scripts/$f" <<'STUB'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$PR_SB/ci.log"
+[ ! -f "$PR_SB/on_ci.sh" ] || bash "$PR_SB/on_ci.sh"
 exit "$(cat "$PR_SB/ci.rc" 2>/dev/null || echo 0)"
 STUB
     done
@@ -407,7 +408,70 @@ test_commits_missing_from_the_changelog_are_named() {
     assert_contains "$OUT" "cannot tell whether commits" "a head that cannot be read is not 'nothing missed'"
     pr_git "$sb" -C "$sb.d/origin.git" update-ref refs/pull/7/head "$foreign"
     pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "is on origin already" "--finish gets past the check"
     assert_not_contains "$OUT" "changelog" "a head that the forge still has is fetched"
+
+    # GitHub's "Update branch" puts the new commits below the PR's head.
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    pr_git "$sb" checkout -q main
+    command printf 'x\n' >"$sb/other"
+    pr_git "$sb" add other
+    pr_git "$sb" commit -q -m "feat: taken into the branch"
+    pr_git "$sb" push -q origin main
+    pr_git "$sb" checkout -q release/v1.2.4
+    pr_git "$sb" merge -q --no-edit main
+    pr_git "$sb" push -q origin release/v1.2.4
+    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
+    command rm -f "$sb.d/merge_refused"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "an updated branch is merged: $OUT"
+    assert_contains "$OUT" "feat: taken into the branch" "and the commit it took in is named"
+    assert_not_contains "$OUT" "Merge branch" "without the merge commit itself"
+}
+
+test_more_than_a_release_needs_a_human() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    command printf 'x\n' >"$sb/payload"
+    pr_git "$sb" add payload
+    pr_git "$sb" commit -q -m "added to the release branch"
+    pr_git "$sb" push -q origin release/v1.2.4
+    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
+    command rm -f "$sb.d/merge_refused" "$sb.d/gh.log"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 3 "$RC" "another file on the release branch: $OUT"
+    assert_contains "$OUT" "Not a release file: payload" "is named"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and not merged"
+}
+
+test_the_policy_is_read_after_ci() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    pr_git "$sb" clone -q "$sb.d/origin.git" "$sb.d/peer"
+    command cat >"$sb.d/on_ci.sh" <<'STUB'
+cd "$PR_SB/peer" || exit 1
+printf '[review]\nhuman_merge_paths = ["/VERSION"]\n' >>librarian.toml
+git commit -q -am reserve && git push -q origin main
+STUB
+    pr_auto "$sb" patch
+    assert_exit 3 "$RC" "a path reserved while CI ran stops the release: $OUT"
+    assert_contains "$OUT" "review.human_merge_paths" "says why"
+}
+
+test_an_untracked_file_is_not_clean() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    pr_git "$sb" config status.showUntrackedFiles no
+    command printf 'x\n' >"$sb/notes"
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "working tree is not clean" "an untracked file that git is told to hide"
 }
 
 test_prepare_prints_the_routes_steps() {

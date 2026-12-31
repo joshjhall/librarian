@@ -195,8 +195,8 @@ Skill(next-issue)  with args:  N [--level M]
 `/workflow:next-issue` then owns everything: it prompts L1–L4 if no level was given, builds
 the plan (human gate at L1–L3, auto at L4), implements, tests, and:
 
-- **L3–L4** — chains `/workflow:ship-issue` **in the same turn** → Branch + PR → wait for
-  CI + adversarial review (the **Workflow tool** with `ship-issue/workflow.js`) →
+- **L3–L4** — chains `/workflow:ship-issue` **in the same turn** → Branch + PR (or the repo's
+  only route, #1386) → wait for CI + adversarial review (the **Workflow tool** with `ship-issue/workflow.js`) →
   **auto-merge** on green + clean. Control returns here for Phase D.
 - **L1–L2** — stops at the routine ship gates. The human runs `/workflow:ship-issue` (now
   or later); it stops again for the human to merge. `/workflow:golem` does not force it.

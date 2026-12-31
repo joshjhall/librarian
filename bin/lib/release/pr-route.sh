@@ -92,7 +92,7 @@ resolve_release_route() {
 pr_route_preflight() {
     local version="$1" branch="release/v$1" refs
     command -v gh >/dev/null 2>&1 || _pr_die 1 "gh is needed to release through a PR"
-    [ -z "$(git status --porcelain)" ] ||
+    [ -z "$(git status --porcelain --untracked-files=normal)" ] ||
         _pr_die 1 "the working tree is not clean, and a release commits everything in it"
     [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/remotes/origin/$RELEASE_BASE_BRANCH")" ] ||
         _pr_die 1 "HEAD is not origin/$RELEASE_BASE_BRANCH, which a release PR starts from" \
@@ -162,10 +162,30 @@ _pr_wait_for_ci() {
         "When it has: bin/release.sh --finish $1"
 }
 
+# _pr_only_release_files BASE — succeed if the PR changes nothing but what a release
+# writes. Its merge starts the signed publish, so anything else is a human's to merge.
+_pr_only_release_files() {
+    local files file
+    files="$(git diff --no-renames --name-only "$1...$PR_HEAD")" || _pr_die 1 "cannot tell what $PR_URL changes"
+    [ -n "$files" ] || _pr_die 1 "$PR_URL changes nothing"
+    while IFS= read -r file; do
+        case "$file" in
+            VERSION | CHANGELOG.md | .claude-plugin/marketplace.json | plugins/*/.claude-plugin/plugin.json) ;;
+            *)
+                command echo "Not a release file: $file" >&2
+                return 1
+                ;;
+        esac
+    done <<<"$files"
+}
+
 # _pr_merge VERSION — merge the open PR at PR_HEAD.
 _pr_merge() {
     local version="$1" base="origin/$RELEASE_BASE_BRANCH" answer flag rc=0
     local resume="Once it is merged: bin/release.sh --finish $version"
+    # CI took a while: the policy may have changed.
+    git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/$base" || _pr_die 1 "cannot fetch $base"
+    _pr_only_release_files "$base" || _pr_die 3 "a human must merge this release PR, which changes more than the release files: $PR_URL" "$resume"
     answer="$(_pr_script merge-policy.sh check --head "$PR_HEAD" --base "$base")" || rc=$?
     case "$rc:$answer" in
         0:human_merge=false*) ;;
@@ -211,13 +231,16 @@ _pr_tag() {
     command echo "✓ Pushed tag: $tag ($PR_MERGE)"
 }
 
-# _pr_warn_missed — the next changelog starts at the tag, so a commit that came in while
-# the PR was open is in neither. A clone that never had the PR's head fetches it.
+# _pr_warn_missed VERSION — the next changelog starts at the tag, so a commit that came in
+# while the PR was open is in neither. This counts from the release commit, not the PR's
+# head, which may have taken in the base since. A clone without that head fetches it.
 _pr_warn_missed() {
-    local missed
+    local missed="" release subject="chore(release): release version $1"
     git cat-file -e "$PR_HEAD^{commit}" 2>/dev/null ||
         git fetch --quiet origin "refs/pull/$PR_NUM/head" 2>/dev/null || true
-    if ! missed="$(git log --format='  %h %s' "$PR_HEAD..$PR_MERGE^" 2>/dev/null)"; then
+    release="$(git log -1 --format=%H --fixed-strings --grep="$subject" "$PR_HEAD" 2>/dev/null)" || release=""
+    # --invert-grep: a rebase merge puts a copy of the release commit in the range.
+    if [ -z "$release" ] || ! missed="$(git log --format='  %h %s' --invert-grep --fixed-strings --grep="$subject" "$release..$PR_MERGE^" 2>/dev/null)"; then
         command echo "Warning: cannot tell whether commits merged while this release was open are missing from its changelog" >&2
     elif [ -n "$missed" ]; then
         command printf 'Warning: merged while this release was open, so not in its changelog:\n%s\n' "$missed" >&2
@@ -252,7 +275,7 @@ pr_route_finish() {
     command echo "✓ Merged: $PR_MERGE"
     git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/origin/$RELEASE_BASE_BRANCH" ||
         _pr_die 1 "cannot fetch origin/$RELEASE_BASE_BRANCH"
-    _pr_warn_missed
+    _pr_warn_missed "$version"
     if [ "$AUTO_TAG" = false ]; then
         command echo "Not tagged (no --auto-tag). To tag it: bin/release.sh --finish $version"
         return 0

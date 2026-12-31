@@ -161,6 +161,9 @@ run_fragment_test test_another_head_is_not_this_release "release PR: a head that
 run_fragment_test test_finish_refuses_a_wrong_tag "release PR: --finish refuses a wrong tag"
 run_fragment_test test_finish_verifies_from_the_tags_date "release PR: --finish verifies from the tag's date"
 run_fragment_test test_finish_asks_first "release PR: --finish asks first"
+run_fragment_test test_more_than_a_release_needs_a_human "release PR: a PR with more than the release files waits for a human"
+run_fragment_test test_the_policy_is_read_after_ci "release PR: the merge policy is read after CI"
+run_fragment_test test_an_untracked_file_is_not_clean "release PR: a hidden untracked file is not a clean tree"
 run_fragment_test test_prepare_prints_the_routes_steps "release PR: a prepare-only run prints its route's steps"
 
 run_fragment_test test_ensure_git_cliff_short_circuits_when_present "git-cliff: ensure_git_cliff short-circuits when git-cliff is already on PATH"

@@ -390,8 +390,9 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    git push origin '{sha}:refs/heads/{base}'
    ```
 
-   Refused because `{base}` moved: rebase onto `origin/{base}`, then repeat Step 3.5 and
-   the check above with the new `{sha}`. Refused by a rule of the forge: do the fallback.
+   Refused because `{base}` moved: `git fetch origin`, rebase onto `origin/{base}`, then
+   repeat Step 3.5 and the check above with the new `{sha}`. Refused by a rule of the
+   forge: do the fallback.
 
    Same pre-push suite as Option 1's push, so the same rule: backgrounded, it is
    `golem-work.sh register bash "pre-push suite" --pid {pid}` then `finish {id}`

@@ -137,7 +137,7 @@ dispatch is sequential and cheap — **not** workflow-driven.
    # `--permission-mode auto` is distinct from the `/workflow:next-issue` `--level {N}`
    # skill flag (the autonomy dial) — both are needed.
    # An L4 /workflow:next-issue invokes /workflow:ship-issue in-turn, so the first prompt
-   # reaches Branch + PR on its own. The `;`-chained second prompt is a resume
+   # delivers on its own. The `;`-chained second prompt is a resume
    # backstop, NOT `&&`: it must run even if the first exits non-zero before
    # shipping. If the first already shipped (state file deleted), the second is a
    # near no-op ("No in-progress issue found" → stop):
