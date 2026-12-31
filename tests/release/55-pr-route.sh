@@ -89,8 +89,8 @@ STUB
     command chmod +x "$s/bin/gh" "$s/merge.sh"
     command printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' >"$s/gitconfig"
     pr_git "$dir" init -q --bare "$s/origin.git"
-    command printf '#!/usr/bin/env bash\ncase "$1" in refs/tags/*) [ ! -f "%s/tag_refused" ] || exit 1 ;; esac\necho "$1" >>"%s/pushed"\n' \
-        "$s" "$s" >"$s/origin.git/hooks/update"
+    command printf '#!/usr/bin/env bash\ncase "$1" in refs/tags/*) [ ! -f "%s/tag_refused" ] || exit 1 ;; refs/heads/release/*) [ ! -f "%s/branch_refused" ] || exit 1 ;; esac\necho "$1" >>"%s/pushed"\n' \
+        "$s" "$s" "$s" >"$s/origin.git/hooks/update"
     command chmod +x "$s/origin.git/hooks/update"
     pr_git "$dir" init -q "$dir"
     pr_git "$dir" add -A
@@ -172,6 +172,21 @@ test_the_repos_merge_method_is_used() {
     assert_contains "$(command cat "$sb.d/gh.log")" "pr merge 7 --merge --match-head-commit" "is the one used"
 }
 
+test_the_merge_method_is_checked_after_ci() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    command printf '[merge]\nmethod = "merge"\n' >>"$sb/librarian.toml"
+    pr_git "$sb" commit -q -am method
+    pr_git "$sb" push -q origin main
+    : >"$sb.d/forge_answers"
+    command echo 'command rm -f "$PR_SB/forge_answers"' >"$sb.d/on_ci.sh"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "the forge stops confirming the method while CI runs: $OUT"
+    assert_contains "$OUT" "cannot merge https://x/7 with the repo's merge method" "says so"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+}
+
 test_another_head_is_not_this_release() {
     pr_runnable || return 0
     local sb
@@ -227,6 +242,13 @@ test_pr_route_refusals_change_nothing() {
     pr_auto "$sb" patch
     refused_untouched "$sb" "branch release/v1.2.4 exists already" "a local release branch"
     pr_git "$sb" branch -q -D release/v1.2.4
+    # On a commit that this clone lacks, or the fetch would bring the tag along.
+    pr_git "$sb" -C "$sb.d/origin.git" update-ref refs/tags/v1.2.4 "$(pr_git "$sb" -C "$sb.d/origin.git" commit-tree -m other 'main^{tree}')"
+    command rm -f "$sb.d/pushed"
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "origin already has release/v1.2.4 or the tag v1.2.4" "a tag that only origin has"
+    pr_git "$sb" push -q origin :refs/tags/v1.2.4
+    command rm -f "$sb.d/pushed"
     pr_git "$sb" tag v1.2.4
     pr_auto "$sb" patch
     refused_untouched "$sb" "tag v1.2.4 exists already" "a local tag"
@@ -715,6 +737,22 @@ test_a_refused_tag_can_be_pushed_later() {
     command rm -f "$sb.d/tag_refused"
     pr_release "$sb" --finish 1.2.4
     assert_equals "$(command cat "$sb.d/pr.merge")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "then the tag is pushed: $OUT"
+}
+
+test_a_refused_branch_can_be_pushed_later() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/branch_refused"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "origin refuses the release branch: $OUT"
+    assert_contains "$OUT" "push it, then: bin/release.sh --finish 1.2.4" "says how to go on"
+    assert_not_contains "$(command cat "$sb.d/gh.log" 2>/dev/null)" "pr create" "opens no PR"
+    assert_equals "" "$(pushed "$sb")" "and pushes nothing"
+    command rm -f "$sb.d/branch_refused"
+    pr_git "$sb" push -q origin release/v1.2.4
+    pr_release "$sb" --finish 1.2.4
+    assert_equals "$(command cat "$sb.d/pr.merge")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "which completes the release: $OUT"
 }
 
 test_an_unreachable_origin_stops_a_release() {
