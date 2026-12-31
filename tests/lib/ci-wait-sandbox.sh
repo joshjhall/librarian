@@ -55,12 +55,13 @@ done
 # the SCRIPT'S OWN --jq, for the same reason the checks arrays are.
 case "$1 $2" in
     "pr view")
-        # The base branch's name (#1870): $sb/base, or main. BASEERR fails. Logged apart.
+        # The base branch's name (#1870): $sb/base, or main. BASEERR fails, BASEHANG never answers. Logged apart.
         case "$*" in *baseRefName*)
             echo "base $repo" >>"$sb/base.log"
             b=main
             [ -f "$sb/base" ] && b="$(cat "$sb/base")"
             [ "$b" = BASEERR ] && { printf 'HTTP 502: bad \033gateway\n' >&2; exit 1; }
+            [ "$b" = BASEHANG ] && exec sleep 600
             printf '%s\n' "$b"
             exit 0
             ;;
@@ -312,9 +313,6 @@ mk_base_repo() {
     assert_exit 0 "$rc" "sandbox repo + linked worktree built"
     return "$rc"
 }
-
-# mk_cfg <yml-body> — mk_base_repo with that .claude/ci-wait.yml.
-mk_cfg() { mk_base_repo .claude/ci-wait.yml "$1"; }
 
 # run_cfg <cwd> <env-assignments>... -- <args>... — run_cw from <cwd>, with the
 # opt-in and declaration envs scrubbed so an operator's exports cannot decide, and a

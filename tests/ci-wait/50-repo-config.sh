@@ -9,6 +9,9 @@
 # linked worktree (where a golem runs), so mk_cfg commits the file to a sandbox
 # repo's base branch and the cases run from a `git worktree add` of it.
 
+# mk_cfg <yml-body> — mk_base_repo with that .claude/ci-wait.yml.
+mk_cfg() { mk_base_repo .claude/ci-wait.yml "$1"; }
+
 # AC3: the committed file reaches the waiter from inside a linked worktree.
 test_repo_config_reaches_worktree() {
     need_jq || return 0

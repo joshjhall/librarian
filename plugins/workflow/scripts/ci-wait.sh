@@ -625,7 +625,8 @@ EOF
 # flags/env, so it can see what the caller ignored; before the JQ_* strings below,
 # which embed the names.
 cli_required_n=$required_n
-[ -n "$repo" ] || cw_load_config
+# `if`, not `||`: that would switch errexit off inside the loader.
+if [ -z "$repo" ]; then cw_load_config; fi
 [ -n "$ignored_gen" ] || ignored_gen="empty"
 
 # --- One poll --------------------------------------------------------------------

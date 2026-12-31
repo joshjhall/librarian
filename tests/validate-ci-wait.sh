@@ -149,6 +149,7 @@ run_fragment_test test_base_same_named_refs_are_not_read "a tag or local branch 
 run_fragment_test test_base_other_names "the PR's own base and a remote that is not origin"
 run_fragment_test test_base_missing_is_fetched "a base that is not in the clone is fetched once"
 run_fragment_test test_base_unknown_fails_closed "a base that cannot be looked up or fetched is exit 3"
+run_fragment_test test_base_lookup_is_bounded "a gh or git that hangs on the base is cut off, exit 3"
 run_fragment_test test_base_no_remotes "no remotes: nothing declared, unless the checkout has a settings file"
 run_fragment_test test_gitlab_remote_dispatches_verbatim "GitLab remote -> ci-wait-gitlab.sh, args/stdout/exit verbatim (#1450)"
 run_fragment_test test_platform_override "--platform gh|glab overrides detection; bad value -> exit 2"

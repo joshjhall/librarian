@@ -304,6 +304,11 @@ test_toml_required_checks_refused_on_gitlab() {
     run_disp "$repo" HOME="$SB" -- 7 --level 3
     assert_exit 3 "$RC" "an unusable librarian.toml on GitLab is exit 3"
     assert_equals "<not called>" "$(waiter_argv)" "unusable librarian.toml: refused before the waiter runs"
+    command rm "${repo:?}/librarian.toml" "${repo:?}/.claude/ci-wait.yml"
+    command printf 'schema_version = 1\n[ci_wait]\nrequired_checks = ["Merge gate"]\n' >"$repo/.librarian.toml"
+    run_disp "$repo" HOME="$SB" -- 7 --level 3
+    assert_exit 3 "$RC" "a .librarian.toml on GitLab is refused, not ignored"
+    assert_equals "<not called>" "$(waiter_argv)" ".librarian.toml: refused before the waiter runs"
 }
 
 # The layouts that cw_locate_config reads or refuses are read or refused here too — a

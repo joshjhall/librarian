@@ -26,7 +26,8 @@
 # fetched once. What cannot be read is exit 3, because it could hide a declaration: a
 # git or gh failure, a failed fetch, an unusable librarian.toml. A YAML file that was
 # read and is wrong is exit 2. Outside a repo, in a bare one, or with no remote and no
-# settings file, nothing is declared.
+# settings file, nothing is declared. Everywhere else the base is looked up even if
+# nothing is declared, because only the base can say so.
 #
 # Needs ci-wait.sh's helpers (die_usage, excerpt, add_required, gh_bounded, gh_diag),
 # ci-wait-platform.sh and bounded-run.sh. bash-3.2 clean; coreutils via `command`.
@@ -200,7 +201,8 @@ cw_load_config() {
         command printf 'ci-wait: %s is deprecated; move required_checks and allow_unverified_required to the [ci_wait] table of %s\n' \
             "$CW_YAML" "$CR_TOML" >&2
         # Checked even when librarian.toml sets both keys: a broken file is a mistake.
-        cw_yaml_check_keys /dev/stdin <<<"$CR_YAML"
+        # First, so that a here-string bash cannot make is exit 3, not two absent keys.
+        cw_yaml_check_keys /dev/stdin <<<"$CR_YAML" || die_config "cannot read $CW_YAML"
         if [ -z "$allow" ] && allow="$(yaml_scalar allow_unverified_required /dev/stdin <<<"$CR_YAML")"; then
             case "$allow" in
                 true | false) ;;

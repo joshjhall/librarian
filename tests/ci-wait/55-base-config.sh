@@ -201,6 +201,14 @@ test_base_other_names() {
     command printf 'release/2\n' >"$SB/base"
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "a PR into release/2 reads that branch"
+    # origin is read, wherever it sorts among the remotes.
+    cfg_git remote add aaa "$SB/no-such-remote"
+    cfg_git update-ref refs/remotes/aaa/release/2 HEAD
+    reset "$ONLY_BUILD"
+    command printf 'release/2\n' >"$SB/base"
+    run_cfg "$CFG_WT" -- 7 --level 2
+    assert_exit 8 "$RC" "a remote that sorts before origin is not read"
+    cfg_git remote remove aaa
     cfg_git remote rename origin upstream
     reset "$ONLY_BUILD"
     command printf 'release/2\n' >"$SB/base"
@@ -254,6 +262,29 @@ test_base_unknown_fails_closed() {
         assert_exit 3 "$RC" "an answer that is no branch name: '$base'"
         assert_contains "$OUT" "no usable base branch" "'$base': says so"
     done
+}
+
+test_base_lookup_is_bounded() {
+    need_jq || return 0
+    local bin="$SB/git-hang" real
+    mk_base_repo || return 0
+    reset "$ONLY_BUILD"
+    command printf 'BASEHANG\n' >"$SB/base"
+    run_cfg "$CFG_WT" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 -- 7 --level 3
+    assert_exit 3 "$RC" "gh hangs on the base's name"
+    assert_contains "$OUT" "did not answer within 1s, so the PR's base branch is unknown" "says so"
+    assert_equals "0" "$(polls)" "and stops before polling"
+    # A git whose fetch never returns.
+    real="$(command -v git)"
+    command mkdir -p "$bin"
+    command printf '#!/bin/sh\n[ "$1" = fetch ] && exec sleep 600\nexec "%s" "$@"\n' "$real" >"$bin/git"
+    command chmod +x "$bin/git"
+    cfg_git update-ref -d refs/remotes/origin/main
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" PATH="$bin:$STUB_BIN:$PATH" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 -- 7 --level 3
+    assert_exit 3 "$RC" "the fetch of the base hangs"
+    assert_contains "$OUT" "fetching it failed (exit 124" "it was timed out"
+    assert_equals "0" "$(polls)" "and the wait stops before polling"
 }
 
 test_base_no_remotes() {

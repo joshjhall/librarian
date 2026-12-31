@@ -23,16 +23,16 @@ cr_is_system_file() {
 }
 
 # cr_repo_value KEY ROWS — set CR_VALUE to KEY's value in `list` rows, if the repo's file
-# set it; else return 1.
+# set it; else return 1. No here-string: bash makes a temp file for one, and a full disk
+# would read as "not set". No value holds a tab or a newline (the loader refuses both).
 cr_repo_value() {
-    local key value source
+    local rows=$'\n'"$2"$'\n' row
     CR_VALUE=""
-    while IFS=$'\t' read -r key value source; do
-        [ "$key:$source" = "$1:repo" ] || continue
-        CR_VALUE="$value"
-        return 0
-    done <<<"$2"
-    return 1
+    case "$rows" in *$'\n'"$1"$'\t'*) ;; *) return 1 ;; esac
+    row="${rows#*$'\n'"$1"$'\t'}"
+    row="${row%%$'\n'*}"
+    [ "${row##*$'\t'}" = repo ] || return 1
+    CR_VALUE="${row%$'\t'*}"
 }
 
 # cr_read REF YAML — read librarian.toml and the deprecated file YAML at REF. Call it
