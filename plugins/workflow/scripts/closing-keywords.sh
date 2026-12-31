@@ -14,7 +14,8 @@
 #   --base      origin/BRANCH, or refs/remotes/REMOTE/BRANCH; anything else is refused
 #   --head      the full id of the commit about to be pushed or merged
 #   --pr        the open PR or MR. Leave it out before there is one: only commits are read
-#   --platform  the forge; default: detected from the remote
+#   --platform  the forge; default: detected from the remote. Without it, a host not known
+#               to be GitHub is checked for the keywords of GitLab too
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1).
 #   policy:
@@ -116,14 +117,18 @@ if [ "$policy" != forbid ]; then
     exit 0
 fi
 
-if [ -z "$platform" ]; then
-    case "$(fp_detect)" in glab) platform=gitlab ;; *) platform=github ;; esac
-fi
 # The words of each forge's documentation. GitLab has more of them, and allows "issue"
-# between the word and the reference.
+# between the word and the reference. A host that is not known to be GitHub may be a
+# self-hosted GitLab, so its commits are checked for GitLab's words, which include GitHub's.
+wide=0
+if [ -z "$platform" ]; then
+    host="$(fp_remote_host "$(fp_remote_url)")"
+    case "$(fp_platform_of_host "$host")" in glab) platform=gitlab ;; *) platform=github ;; esac
+    case "$host" in github.com | ssh.github.com | ghe.* | *.ghe.com) ;; *) wide=1 ;; esac
+fi
 words='close[sd]?|fix(es|ed)?|resolve[sd]?'
 filler=''
-if [ "$platform" = gitlab ]; then
+if [ "$platform" = gitlab ] || [ "$wide" -eq 1 ]; then
     words='close[sd]?|closing|fix(e[sd]|ing)?|resolve[sd]?|resolving|implement(s|ed|ing)?'
     filler='(issues?[[:space:]]+)?'
 fi

@@ -408,8 +408,9 @@ branch (#1911). `scripts/closing-keywords.sh` reads it from the base branch too.
   pattern is covered only through the forge's list for the MR.
 - A merged issue keeps `status/pr-pending`, so that `/workflow:next-issue` does not pick it
   again. Whoever closes it removes the label.
-- **Not covered:** a person who merges by hand, `merge-when-green.sh`, fixed text in a
-  GitLab squash template, and a Jira key such as `Closes ABC-1` in a commit.
+- **Not covered:** a person who merges by hand, `merge-when-green.sh` (#1931), fixed text
+  in a GitLab squash template, a Jira key such as `Closes ABC-1` in a commit, and a PR whose
+  title, body or linked issues change after auto-merge is turned on.
 
 ## Moving from the YAML files
 

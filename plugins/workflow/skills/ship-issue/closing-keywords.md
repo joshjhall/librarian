@@ -39,7 +39,8 @@ Under `Refs`, write no closing keyword before an issue number in prose either:
 fixes and CI fixes included, because a keyword is cheap to remove only until then.
 Add `--pr {pr}` once the PR is open: right after opening it, after you edit its body,
 and before a merge. That also reads its title, its body and the issues that
-the forge says it will close.
+the forge says it will close. Auto-merge does not check again: after you edit an armed PR,
+run the check yourself, and disarm on any exit but `0`.
 
 | Exit | Do |
 | --- | --- |

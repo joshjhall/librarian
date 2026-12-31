@@ -188,6 +188,27 @@ ROWS
     clean "--platform github overrides the remote"
 }
 
+# A self-hosted GitLab need not have "gitlab." in its name, so only a known GitHub host
+# gets the shorter list.
+test_unknown_host_words() {
+    local url want
+    while IFS='|' read -r url want; do
+        base "$FORBID" "$url"
+        commit $'change\n\nClosing issue #12'
+        check
+        if [ -n "$want" ]; then
+            found "$url" "commit $(g rev-parse --short=12 HEAD): $want"
+        else
+            clean "$url"
+        fi
+    done <<'ROWS'
+https://git.example.com/acme/widgets.git|Closing issue #12
+git@code.example.com:acme/widgets.git|Closing issue #12
+git@github.com:acme/widgets.git|
+https://ghe.example.com/acme/widgets.git|
+ROWS
+}
+
 test_every_commit_is_read() {
     local first
     base "$FORBID"
@@ -236,6 +257,7 @@ test_github_pr() {
 }
 
 test_gitlab_mr() {
+    local body
     base "$FORBID" "$GITLAB"
     commit $'change\n\nRefs #12'
     command printf '{"title":"t","description":"Refs #12"}' >"$ANSWERS/pr"
@@ -249,6 +271,12 @@ test_gitlab_mr() {
     command printf '{"title":"t","description":"Implements #12"}' >"$ANSWERS/pr"
     check --pr 7
     found "a keyword in the description" "pr-body: Implements #12"
+    command printf '{"title":"t","description":"Refs #12"}' >"$ANSWERS/pr"
+    for body in '{"message":"401"}' '<html>' '[{}]' ''; do
+        command printf '%s' "$body" >"$ANSWERS/closes"
+        check --pr 7
+        failed 3 "a list of issues that is '$body'" "not usable"
+    done
     command rm -f "$ANSWERS/closes"
     check --pr 7
     failed 3 "an unread list of issues" "glab cannot read #7"
@@ -318,6 +346,7 @@ run_test test_allowed_is_todays "unset or allow: today's behaviour"
 run_test test_the_base_decides "the base branch decides, not the checkout"
 run_test test_words "GitHub's keywords, and near misses"
 run_test test_gitlab_words "GitLab's keywords"
+run_test test_unknown_host_words "a host that may be a self-hosted GitLab"
 run_test test_every_commit_is_read "every commit of the branch is read"
 run_test test_github_pr "GitHub: title, body and linked issues"
 run_test test_gitlab_mr "GitLab: description and the issues it closes"

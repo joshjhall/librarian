@@ -382,11 +382,11 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    that is not this issue's (or batch's): at L1–L2 confirm first, at L3–L4 do the
    fallback above
 
-1. **Stage and commit** with `Closes #{N}` in the body (same trailer and format as
-   Option 1) — for a batch, in the state file's `batch`, one such line and each label change
-   and comment below **per member** (`next-issue/batch-scope.md`)
+1. **Stage and commit** with the trailer in the body (do Option 1's *Which trailer?*
+   step first; same format) — for a batch, in the state file's `batch`, one such line and
+   each label change and comment below **per member** (`next-issue/batch-scope.md`)
 
-1. **Verify** the commit message includes `Closes #{N}`
+1. **Verify** the commit message includes that trailer: `Closes #{N}`, or `Refs #{N}`
 
 1. **Is this route still open?** `{base}` can have changed since Step 2.5. On any exit but
    `0`, or when `routes=` no longer lists `direct`, do the fallback above:
@@ -442,11 +442,11 @@ Proceed with the steps below only when the review ran and came back `clean`, and
 
 ## Option 3 — Commit only (no push)
 
-1. **Stage and commit** with `Closes #{N}` in the body (same trailer and format as
-   Option 1) — for a batch, in the state file's `batch`, one such line and each label change
-   and comment below **per member** (`next-issue/batch-scope.md`)
+1. **Stage and commit** with the trailer in the body (do Option 1's *Which trailer?*
+   step first; same format) — for a batch, in the state file's `batch`, one such line and
+   each label change and comment below **per member** (`next-issue/batch-scope.md`)
 
-1. **Verify** the commit message includes `Closes #{N}`
+1. **Verify** the commit message includes that trailer: `Closes #{N}`, or `Refs #{N}`
 
 1. **Do NOT push**
 
