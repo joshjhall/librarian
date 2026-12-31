@@ -1478,6 +1478,9 @@ EOF
     WATCH_BETWEEN='touch -t 202601010000 .worktrees/issue-42/.git' \
         run_in_watch "$sb" 2 GOLEM_SWEEP_INTERVAL=1 -- --checkpoint --watch --level 3
     assert_exit 0 "$RUN_RC" "the --checkpoint --watch loop keeps sweeping over a fallback-ELAPSED golem ($WATCH_NOTE)"
+    # .git was written after the JSON, so it is older only if the aging happened.
+    assert_true "[ '$sb/.worktrees/issue-42/.git' -ot '$sb/.worktrees/.status/golem-42.json' ]" \
+        "the worktree was aged between the sweeps (else this case proves nothing)"
     assert_true "command grep -Eq '~[0-9]+[sm]' <<<\"\$RUN_OUT\"" \
         "the rendered row really used the ~-marked mtime fallback (not a bare —)"
     table_count="$(command printf '%s\n' "$RUN_OUT" | command grep -c '^STATUS CHECKPOINT')"
