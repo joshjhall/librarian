@@ -16,10 +16,10 @@ in_flight() {
 }
 # count <gh verb> — how many times the script called it.
 count() { command grep -c "^$1" "$SB/state/gh.log" || true; }
-# running <attempt> <job name> — that attempt of run 300 has one job, still running.
-# Reads without --attempt keep answering from jobs.300.
+# running <attempt> <job name> [run id] — that attempt of the run (default 300) has
+# one job, still running. Reads without --attempt keep answering from jobs.<id>.
 running() {
-    command printf '{"jobs":[{"name":"%s","status":"in_progress","conclusion":""}]}\n' "$2" >"$SB/state/jobs.300.a$1"
+    command printf '{"jobs":[{"name":"%s","status":"in_progress","conclusion":""}]}\n' "$2" >"$SB/state/jobs.${3:-300}.a$1"
 }
 
 test_in_flight_narrowed_run_is_cancelled_and_rerun() {
@@ -142,9 +142,10 @@ test_a_second_narrowed_attempt_is_cancelled_too() {
 
 test_narrowed_attempt_joined_after_a_lost_race_is_cancelled() {
     need_jq || return 0
-    # Our re-run was refused because someone else's attempt 2 had started.
+    # Our re-run was refused because someone else's attempt 2 had started. In the
+    # `gone` pass its jobs show no mode once it is cancelled.
     local mode want
-    for mode in narrowed full; do
+    for mode in narrowed gone full; do
         narrowed_then "$(view_json in_progress "" 2)" "$(view_json in_progress "" 2)" \
             "$(view_json in_progress "" 2)" "$(view_json completed cancelled 2)" \
             "$(view_json completed success 3)"
@@ -152,6 +153,10 @@ test_narrowed_attempt_joined_after_a_lost_race_is_cancelled() {
         legs 100 narrowed
         legs 100.raced "$mode"
         command mv "$SB/state/jobs.100.raced" "$SB/state/raced-jobs.100"
+        if [ "$mode" = gone ]; then
+            running 2 "Skill/agent quality gates (20-golem, narrowed)" 100
+            command printf 'Merge gate\n' >"$SB/state/raced-jobs.100"
+        fi
         run_cfr
         want=0
         [ "$mode" = full ] || want=1

@@ -482,6 +482,16 @@ cancel_narrowed() {
     command printf 'ci-full-run: run %s attempt %s is narrowed, so it cannot pass; cancelled it to re-run it in full\n' "$run_id" "$att" >&2
 }
 
+# finished_mode <attempt> — run_mode of the run's finished latest attempt. One this
+# script cancelled was narrowed, whatever its jobs still show.
+finished_mode() {
+    if [ -n "$CANCELLED" ] && [ "$1" = "$CANCELLED" ]; then
+        command printf 'narrowed\n'
+    else
+        run_mode "$run_id"
+    fi
+}
+
 # attempt_jobs <attempt> — "<conclusion> <step count> <name>" per job of that attempt.
 # The name is last because it has spaces; an unset conclusion is `none`, so no
 # column is ever empty.
@@ -645,11 +655,7 @@ fi
 # second full run would cost a matrix and could turn a flake green untriaged.
 # An unknown mode (select failed) gets one re-run on attempt 1 and is a failure
 # after that, so no sequence of invocations loops.
-if [ -n "$CANCELLED" ] && [ "$s_att" = "$CANCELLED" ]; then
-    mode=narrowed
-else
-    mode="$(run_mode "$run_id")" || exit $?
-fi
+mode="$(finished_mode "$s_att")" || exit $?
 case "$mode" in
     narrowed) ;;
     unknown) [ "$s_att" -lt 2 ] || mode=full ;;
@@ -677,7 +683,7 @@ while :; do
             *)
                 is_nonneg_int "${s_att:-}" || die_gh "run $run_id reported no attempt number"
                 if [ "$RACED" = true ]; then
-                    mode="$(run_mode "$run_id")" || exit $?
+                    mode="$(finished_mode "$s_att")" || exit $?
                     if [ "$mode" = narrowed ]; then
                         rerun "$run_id" "$s_att"
                         continue
