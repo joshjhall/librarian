@@ -942,21 +942,24 @@ cmd_arm() {
     platform="$(resolve_platform "$platform")" || exit $?
     # An arm is a merge, so a path the repo reserves for a human stops it here (#1387),
     # before the forge is asked to merge: with the operator's own account it may say yes.
-    # An earlier arm, of a head that touched no such path, can still be on, so say so.
+    # An earlier arm, of another head, can still be on, so each refusal says so.
     policy="$("${BASH:-bash}" "$SCRIPT_DIR/merge-policy.sh" check --head "$head" --base "$base")" || rc=$?
     case "$rc:$policy" in
         0:human_merge=false*) ;;
-        1:human_merge=true*)
+        *)
             read_back="$("armed_$platform" "$pr")" || read_back=""
             case "$read_back" in armed | queued) armed=true ;; esac
             case "$read_back" in
                 unarmed | merged) ;;
-                *) printf 'merge-queue: #%s needs a human to merge it, and its auto-merge is %s: disarm it now\n' "$pr" "${read_back:-unreadable}" >&2 ;;
+                *) printf 'merge-queue: #%s may not be merged here, and its auto-merge is %s: disarm it now\n' "$pr" "${read_back:-unreadable}" >&2 ;;
+            esac
+            case "$rc:$policy" in
+                1:human_merge=true*) ;;
+                *) die "cannot tell whether a human must merge #$pr; this call did not arm it" ;;
             esac
             printf 'armed=%s\nread_back=human-merge-path\nstate=%s\nattempts=0\n%s\n' "$armed" "${read_back:-unreadable}" "$policy"
             return 1
             ;;
-        *) die "cannot tell whether a human must merge #$pr; this call did not arm it" ;;
     esac
     while [ "$attempt" -lt 2 ]; do
         attempt=$((attempt + 1))

@@ -37,6 +37,31 @@ assert_no_field_violations() {
     : >"$SB/field-violations"
 }
 
+# The forge-neutral half is test_arm_refuses_a_human_merge_path in 50-arm.sh.
+test_arm_refusal_reads_gitlab_auto_merge() {
+    glab_cases_runnable || return 0
+    local out rc head on
+    arm_repo 'schema_version = 1\n[review]\nhuman_merge_paths = ["/gate.sh"]\n'
+    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    for on in true false; do
+        reset_logs
+        printf '{"state":"opened","merge_when_pipeline_succeeds":%s}\n' "$on" >"$SB/glab_mr"
+        rc=0
+        out="$(mq_arm 7 --platform gitlab --head "$head" 2>"$SB/arm.err")" || rc=$?
+        assert_equals "1 human-merge-path $on" "$rc $(kv "$out" read_back) $(kv "$out" armed)" "auto-merge $on"
+        assert_equals 0 "$(command grep -c '^mr merge' "$SB/glab.log")" "GitLab is not asked to merge"
+        if [ "$on" = true ]; then
+            assert_equals armed "$(kv "$out" state)" "it is still on"
+            assert_contains "$(command cat "$SB/arm.err")" "disarm it now" "and the caller is told"
+        else
+            assert_equals unarmed "$(kv "$out" state)" "it is off"
+            assert_equals "" "$(command cat "$SB/arm.err")" "and nothing is said"
+        fi
+    done
+    arm_repo
+    assert_no_field_violations
+}
+
 test_classify_gitlab() {
     glab_cases_runnable || return 0
     reset_logs

@@ -149,11 +149,25 @@ test_arm_refuses_a_human_merge_path() {
     assert_contains "$(command cat "$SB/arm.err")" "disarm it now" "is not taken for unarmed"
     # A policy that cannot be read is not an absent one.
     arm_repo 'garbage\n'
-    reset_logs
-    rc=0
-    mq_arm 7 --platform github --head "$HEAD40" >/dev/null 2>&1 || rc=$?
-    assert_exit 3 "$rc" "an unusable librarian.toml on the base"
-    assert_equals "" "$(command cat "$SB/gh.log")" "nor is the forge asked then"
+    # On the base only: merge-queue.sh reads its own settings from the checkout, and would
+    # stop there before it armed anything.
+    printf 'schema_version = 1\n' >"$ARM_REPO/librarian.toml"
+    local err
+    for want in armed unarmed; do
+        reset_logs
+        arm_states "$want"
+        rc=0
+        mq_arm 7 --platform github --head "$HEAD40" >/dev/null 2>"$SB/arm.err" || rc=$?
+        err="$(command cat "$SB/arm.err")"
+        assert_exit 3 "$rc" "an unusable librarian.toml on the base ($want)"
+        assert_contains "$err" "cannot tell whether a human must merge #7" "and arm is what stops ($want)"
+        assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "nor is the forge asked to merge then ($want)"
+        if [ "$want" = armed ]; then
+            assert_contains "$err" "disarm it now" "an earlier arm is reported there too"
+        else
+            assert_not_contains "$err" "disarm" "and only if there is one"
+        fi
+    done
     arm_repo
     rc=0
     mq arm 7 --platform github --head "$HEAD40" >/dev/null 2>&1 || rc=$?
