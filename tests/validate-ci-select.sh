@@ -588,6 +588,7 @@ run_fragment_test test_label_step_refuses_a_real_full_failure "label step: a ful
 run_fragment_test test_label_step_reruns_an_unknown_mode_once "label step: an unknown mode is re-run on attempt 1 only"
 run_fragment_test test_label_step_leaves_other_runs_alone "label step: a green, missing or unfinished run is not re-run"
 run_fragment_test test_label_workflow_survives_a_rerun_race "label step: a concurrent re-run is one re-run and no red job (#1462)"
+run_fragment_test test_label_step_follows_an_attempt_that_started_mid_read "label step: a read that spans two attempts is not a real failure (#1917)"
 run_test test_usage_errors_exit_2 "usage: a malformed invocation exits 2"
 
 run_test test_covering_record_is_prepush "record (#1606): a pre-push pass on this head skips the legs"

@@ -57,6 +57,9 @@ case "$verb" in
             [ -z "$LOST_VIEW" ] || exit 1
             [ -z "$RACED_TO" ] || [ "$(seen sleep)" -lt "$RACE_LAG" ] || edit=".attempt = $RACED_TO"
         fi
+        if [ -n "$NEXT" ]; then
+            [ "$fields" != attempt ] && [ "$(seen 'run watch')" -le "$SPANS" ] || edit=". + $NEXT"
+        fi
         jq --arg f "$fields" "$cut $edit | cut" "$LBL/view.json" | jq -r "$prog"
         ;;
     "run watch") exit "$WATCH_RC" ;;
@@ -83,6 +86,8 @@ leg_job() {
 #   RACED_TO   the attempt someone else started; shows after RACE_LAG sleeps (0)
 #   BAD_VIEWS  this many first reads of the run fail (0)
 #   LOST_VIEW  non-empty: every read after the re-run call fails
+#   NEXT       the fields of a newer attempt, as JSON. Every attempt-only read sees
+#              it; the full reads see it after the first SPANS watches (1)
 label_step() {
     local rc=0 o body
     body="$(step_body "$LABEL_YML" "$LABEL_STEP")"
@@ -93,6 +98,7 @@ label_step() {
     o="$(env -uBASH_ENV PATH="$LBL/bin:$PATH" LBL="$LBL" WATCH_RC="${WATCH_RC:-0}" \
         WATCHES="${WATCHES:-1}" RERUN_RC="${RERUN_RC:-0}" RACED_TO="${RACED_TO:-}" \
         RACE_LAG="${RACE_LAG:-0}" LOST_VIEW="${LOST_VIEW:-}" BAD_VIEWS="${BAD_VIEWS:-0}" \
+        NEXT="${NEXT:-}" SPANS="${SPANS:-1}" \
         GH_TOKEN=x REPO=o/r HEAD_SHA=abc123 \
         GITHUB_STEP_SUMMARY="$LBL/summary" "$REAL_BASH" -e -c "$body" 2>&1)" || rc=$?
     command printf '%s\nrc=%s\n' "$o" "$rc"
@@ -198,6 +204,26 @@ test_label_workflow_survives_a_rerun_race() {
     expect_label "refused, attempt unmoved" 1 1 "Could not re-run run 22" \
         "$(RERUN_RC=1 label_step completed failure 1 "$narrowed")"
     assert_equals "7" "$(command grep -c '^sleep 5$' "$LBL/calls")" "after allowing 30s for a lagging number"
+}
+
+# One read can join the old attempt's status to the new attempt's jobs, whose legs
+# have no mode yet (#1917). Attempt 2 with no readable mode counts as full, so the
+# step must see that the attempt moved before it reports a real failure.
+test_label_step_follows_an_attempt_that_started_mid_read() {
+    need_jq || return 0
+    local unnamed full
+    unnamed='{"name":"Select","conclusion":""}'
+    full="$(leg_job full)"
+    expect_label "new attempt passed" 0 0 "already passed" \
+        "$(NEXT='{"attempt":3,"conclusion":"success"}' label_step completed failure 2 "$unnamed")"
+    assert_equals "2" "$(command grep -c '^run watch' "$LBL/calls")" "after watching the new attempt"
+    expect_label "new attempt failed in full" 1 0 "(attempt 3) was not narrowed and failed" \
+        "$(NEXT="{\"attempt\":3,\"jobs\":[$full]}" label_step completed failure 2 "$unnamed")"
+    expect_label "new attempt is narrowed" 0 1 "Re-ran run 22" \
+        "$(NEXT="{\"attempt\":3,\"jobs\":[$(leg_job narrowed)]}" label_step completed failure 2 "$unnamed")"
+    expect_label "a newer attempt every time" 1 0 "still 'superseded by attempt 3' after the watch" \
+        "$(SPANS=9 NEXT='{"attempt":3}' label_step completed failure 2 "$unnamed")"
+    assert_equals "3" "$(command grep -c '^run watch' "$LBL/calls")" "and the tries are bounded"
 }
 
 # label_verdict <jobs JSON array> — the label workflow's OWN jq over a payload.
