@@ -220,32 +220,39 @@ test_every_merge_base_counts() {
 
 # The base moves files into a reserved directory while the PR is open. git's merge follows.
 test_the_base_moved_a_file() {
-    local pr keep="$GIT_CONFIG_GLOBAL"
+    local pr setting keep="$GIT_CONFIG_GLOBAL"
     base "$(paths '"/gate/"')"
     command seq 1 40 >"$REPO/a.sh"
+    command seq 100 140 >"$REPO/b.sh"
     command mkdir "$REPO/src"
     command seq 50 90 >"$REPO/src/one"
     commit
     g update-ref refs/remotes/origin/main HEAD
     command printf 'weaker\n' >>"$REPO/a.sh"
+    command printf 'weaker\n' >>"$REPO/b.sh"
+    command printf 'weaker\n' >>"$REPO/src/one"
     put src/new 1
     commit
     pr="$(g rev-parse HEAD)"
     free "before the move"
     g checkout -q refs/remotes/origin/main
     command mkdir "$REPO/gate"
-    g mv a.sh gate/a.sh
     g mv src gate/src
+    # Renamed and edited too: git applies renameLimit only when neither the content nor the
+    # file's own name gives the move away, and a limit of 1 takes two of them.
+    g rm -q a.sh b.sh
+    { command echo first && command seq 1 40; } >"$REPO/gate/x.sh"
+    { command echo first && command seq 100 140; } >"$REPO/gate/y.sh"
     commit
     g update-ref refs/remotes/origin/main HEAD
     g checkout -q "$pr"
-    human "an edit and a new file follow the move" gate/a.sh gate/src/new
-    command cp "$keep" "$SANDBOX/hostile"
+    human "edits and a new file follow the move" gate/src/new gate/src/one gate/x.sh gate/y.sh
     GIT_CONFIG_GLOBAL="$SANDBOX/hostile"
-    command git config --global merge.renames false
-    command git config --global merge.directoryRenames false
-    command git config --global merge.renameLimit 1
-    human "whatever the host's merge settings" gate/a.sh gate/src/new
+    for setting in "renames false" "directoryRenames false" "renameLimit 1"; do
+        command cp "$keep" "$GIT_CONFIG_GLOBAL"
+        command git config --global "merge.${setting% *}" "${setting#* }"
+        human "whatever the host's merge.$setting" gate/src/new gate/src/one gate/x.sh gate/y.sh
+    done
     GIT_CONFIG_GLOBAL="$keep"
     # A conflict still has a tree.
     g checkout -q refs/remotes/origin/main
@@ -255,7 +262,7 @@ test_the_base_moved_a_file() {
     g checkout -q "$pr"
     put README ours
     commit
-    human "a PR that conflicts" gate/a.sh gate/src/new
+    human "a PR that conflicts" gate/src/new gate/src/one gate/x.sh gate/y.sh
 }
 
 # An older git has no `merge-tree --write-tree`.
