@@ -263,6 +263,20 @@ test_an_unread_forge_is_no_answer() {
     refused 3 "a GitLab project without squash_option" "not usable"
 }
 
+# Every tool on PATH but jq. The first of a name wins, as it does on PATH.
+test_a_method_needs_jq() {
+    local dir tools="$SANDBOX/tools"
+    command mkdir "$tools"
+    while IFS= read -r dir; do
+        [ ! -d "$dir" ] || command ln -s "$dir"/* "$tools/" 2>/dev/null || true
+    done <<<"${PATH//:/$'\n'}"
+    command rm -f "$tools/jq"
+    base '[merge]\nmethod = "squash"\n'
+    github true true true
+    PATH="$tools" method
+    refused 3 "a host without jq" "jq is required"
+}
+
 test_unusable_config() {
     local sub
     for sub in routes merge-method; do
@@ -296,6 +310,7 @@ test_every_site_asks() {
         assert_file_contains "$skills/$f" "scripts/delivery-policy.sh merge-method --base .origin/{base}." "$f asks for the method"
     done
     assert_file_contains "$skills/ship-issue/SKILL.md" "scripts/delivery-policy.sh routes --base" "ship asks for the routes"
+    assert_file_contains "$skills/ship-issue/execute-protocol.md" "scripts/delivery-policy.sh routes --base" "and again before a direct push"
     assert_file_contains "$REPO_ROOT/plugins/workflow/scripts/merge-queue.sh" "delivery-policy.sh\" merge-method" "arm asks for the method"
     # No recipe may still spell the method itself.
     literal="$(command grep -rnE '(gh pr merge|glab mr merge).*--(squash|merge|rebase)([^a-z-]|$)' \
@@ -320,6 +335,7 @@ run_test test_github_methods "GitHub: allowed and refused methods"
 run_test test_the_rules_of_that_branch "GitHub: the rules of that branch"
 run_test test_gitlab_methods "GitLab: allowed and refused methods"
 run_test test_an_unread_forge_is_no_answer "an unread forge is not 'allowed'"
+run_test test_a_method_needs_jq "a configured method needs jq"
 run_test test_unusable_config "an unusable librarian.toml"
 run_test test_usage "usage errors"
 run_test test_every_site_asks "every delivery and merge site asks"

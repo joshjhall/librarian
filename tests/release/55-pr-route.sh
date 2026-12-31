@@ -25,7 +25,7 @@ make_pr_sandbox() {
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$PR_SB/ci.log"
 [ ! -f "$PR_SB/on_ci.sh" ] || bash "$PR_SB/on_ci.sh"
-exit "$(cat "$PR_SB/ci.rc" 2>/dev/null || echo 0)"
+exit "$(cat "$PR_SB/${0##*/}.rc" 2>/dev/null || cat "$PR_SB/ci.rc" 2>/dev/null || echo 0)"
 STUB
     done
     command cat >"$s/bin/gh" <<'STUB'
@@ -325,18 +325,35 @@ test_red_ci_stops_the_release() {
     pr_release "$sb" --finish 1.2.4
     assert_exit 1 "$RC" "CI that never ends"
     assert_equals 3 "$(command grep -c . "$sb.d/ci.log")" "is waited for three times"
+    command echo '[ "$(grep -c . "$PR_SB/ci.log")" -lt 2 ] || echo 0 >"$PR_SB/ci.rc"' >"$sb.d/on_ci.sh"
+    : >"$sb.d/ci.log"
+    pr_release "$sb" --finish 1.2.4
+    assert_equals 2 "$(command grep -c . "$sb.d/ci.log")" "CI that passes in the second wait is not waited for again"
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "and completes the release: $OUT"
 }
 
 test_tiered_ci_gets_the_full_run() {
     pr_runnable || return 0
-    local sb
+    local sb head red
     make_pr_sandbox sb pr-only
     command printf '[ci_tiering]\nfull_run_workflow = "ci.yml"\n' >>"$sb/librarian.toml"
     pr_git "$sb" commit -q -am tiered
     pr_git "$sb" push -q origin main
     pr_auto "$sb" patch
     assert_exit 0 "$RC" "the release completes: $OUT"
-    assert_equals "ci-full-run.sh 7 --head $(command cat "$sb.d/pr.head") --base origin/main" "$(command cat "$sb.d/ci.log")" "on the full run"
+    head="$(command cat "$sb.d/pr.head")"
+    assert_equals "ci-full-run.sh 7 --head $head --base origin/main
+ci-wait.sh 7 --level 3 --expect-head $head" "$(command cat "$sb.d/ci.log")" "on the full run, then on every check"
+    for red in ci-full-run.sh ci-wait.sh; do
+        make_pr_sandbox sb pr-only
+        command printf '[ci_tiering]\nfull_run_workflow = "ci.yml"\n' >>"$sb/librarian.toml"
+        pr_git "$sb" commit -q -am tiered
+        pr_git "$sb" push -q origin main
+        command echo 1 >"$sb.d/$red.rc"
+        pr_auto "$sb" patch
+        assert_exit 1 "$RC" "$red fails: $OUT"
+        assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "$red fails: nothing is merged"
+    done
 }
 
 test_finish_checks_what_it_tags() {
@@ -416,6 +433,10 @@ test_finish_asks_first() {
     assert_exit 1 "$RC" "'n' stops --finish"
     assert_contains "$OUT" "Cancelled" "says so"
     assert_true "[ ! -e '$sb.d/gh.log' ]" "and the forge is not asked"
+    merged_release sb
+    OUT="$(cd "${sb:?}" && command printf 'y' | scrubbed_git env PR_SB="$sb.d" PATH="$sb.d/bin:$PATH" GIT_CONFIG_GLOBAL="$sb.d/gitconfig" \
+        GIT_CONFIG_NOSYSTEM=1 RELEASE_VERIFY_TIMEOUT=1 RELEASE_VERIFY_INTERVAL=1 ./bin/release.sh --finish 1.2.4 2>&1)" || true
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "'y' completes the release: $OUT"
 }
 
 test_commits_missing_from_the_changelog_are_named() {

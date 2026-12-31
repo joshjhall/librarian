@@ -169,7 +169,8 @@ _pr_find() {
     done
 }
 
-# _pr_wait_for_ci — on the PR's head. A repo that narrows its CI needs the full run.
+# _pr_wait_for_ci — on the PR's head. A repo that narrows its CI needs the full run, and
+# then every other check too: the full run is of one workflow.
 _pr_wait_for_ci() {
     local base="origin/$RELEASE_BASE_BRANCH" tiering tries=0 rc
     tiering="$(_pr_script ci-tiering.sh --ref "$base" --quiet)" || _pr_die 1 "cannot tell whether $base narrows its CI"
@@ -177,7 +178,8 @@ _pr_wait_for_ci() {
         rc=0
         if [ -n "$tiering" ]; then
             _pr_script ci-full-run.sh "$PR_NUM" --head "$PR_HEAD" --base "$base" || rc=$?
-        else
+        fi
+        if [ "$rc" -eq 0 ]; then
             _pr_script ci-wait.sh "$PR_NUM" --level 3 --expect-head "$PR_HEAD" || rc=$?
         fi
         tries=$((tries + 1))

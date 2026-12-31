@@ -378,11 +378,18 @@ Proceed with the steps below only when the review ran and came back `clean`, and
 
 1. **Verify** the commit message includes `Closes #{N}`
 
+1. **Is this route still open?** `{base}` can have changed since Step 2.5. On any exit but
+   `0`, or when `routes=` no longer lists `direct`, do the fallback above:
+
+   ```bash
+   git fetch origin
+   <skill-base-dir>/../../scripts/delivery-policy.sh routes --base 'origin/{base}'
+   ```
+
 1. **L3–L4: is a human needed?** (#1387) `{sha}` is the literal `git rev-parse HEAD`.
    On any exit but `0`, do the fallback above with its message as the reason:
 
    ```bash
-   git fetch origin
    <skill-base-dir>/../../scripts/merge-policy.sh check --head {sha} --base 'origin/{base}'
    ```
 
@@ -395,7 +402,7 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    ```
 
    Refused because `{base}` moved: `git fetch origin`, rebase onto `origin/{base}`, then
-   repeat Step 3.5 and the check above with the new `{sha}`. Refused by a rule of the
+   repeat Step 3.5 and both checks above with the new `{sha}`. Refused by a rule of the
    forge: do the fallback.
 
    Same pre-push suite as Option 1's push, so the same rule: backgrounded, it is
