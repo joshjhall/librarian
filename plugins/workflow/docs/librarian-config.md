@@ -384,7 +384,7 @@ fetched, so a PR cannot loosen its own policy (#1386).
   checkout to read the keys from, and follows each MR's own setting. Nor do the keys stop
   a person who pushes by hand: a forge rule does that.
 - The branch prefix and the ref that branches fork from are `branch.prefix` and
-  `branch.base_ref`.
+  `branch.base_ref`. No key says whether squash bodies may carry closing keywords (#1911).
 
 This repo's own `bin/release.sh` obeys both keys too.
 

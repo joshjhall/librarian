@@ -169,6 +169,9 @@ test_github_methods() {
     github true true true '[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]'
     method
     refused 1 "the queue merges its own way" "merge queue on main uses: squash"
+    github true true true '[{"type":"merge_queue","parameters":{}}]'
+    method
+    refused 1 "a queue that does not say how it merges" "uses: unknown"
     github true true true '[{"type":"merge_queue","parameters":{"merge_method":"MERGE"}}]'
     method
     allowed "a queue with the same method" merge --merge
@@ -224,6 +227,12 @@ ROWS
     command printf '{}\n' >"$ANSWERS/mr"
     method --pr 7
     refused 3 "an MR answer without the field" "MR !7 is not usable"
+    command rm -f "$ANSWERS/mr"
+    method --pr 7
+    refused 3 "glab fails on the MR" "glab cannot read"
+    command rm -f "$ANSWERS/repo"
+    method
+    refused 3 "glab fails on the project" "glab cannot read"
 }
 
 test_an_unread_forge_is_no_answer() {

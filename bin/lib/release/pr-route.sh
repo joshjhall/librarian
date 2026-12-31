@@ -118,7 +118,7 @@ pr_route_release() { # VERSION — the working tree holds the prepared release
     git push origin "refs/heads/$branch:refs/heads/$branch" ||
         _pr_die 1 "cannot push $branch — fix the issues, push it, then: bin/release.sh --finish $version"
     command echo "✓ Pushed branch: $branch"
-    pr_route_finish "$version"
+    pr_route_finish "$version" "$(git rev-parse HEAD)"
 }
 
 # pr_route_steps VERSION — what is left to do after a run without --auto-* flags.
@@ -211,9 +211,23 @@ _pr_tag() {
     command echo "✓ Pushed tag: $tag ($PR_MERGE)"
 }
 
-# pr_route_finish VERSION — everything after the branch push.
+# _pr_warn_missed — the next changelog starts at the tag, so a commit that came in while
+# the PR was open is in neither. A clone that never had the PR's head fetches it.
+_pr_warn_missed() {
+    local missed
+    git cat-file -e "$PR_HEAD^{commit}" 2>/dev/null ||
+        git fetch --quiet origin "refs/pull/$PR_NUM/head" 2>/dev/null || true
+    if ! missed="$(git log --format='  %h %s' "$PR_HEAD..$PR_MERGE^" 2>/dev/null)"; then
+        command echo "Warning: cannot tell whether commits merged while this release was open are missing from its changelog" >&2
+    elif [ -n "$missed" ]; then
+        command printf 'Warning: merged while this release was open, so not in its changelog:\n%s\n' "$missed" >&2
+    fi
+}
+
+# pr_route_finish VERSION [COMMIT] — everything after the branch push. COMMIT is the
+# release commit that this run pushed: a PR with another head is not that release.
 pr_route_finish() {
-    local version="$1" branch="release/v$1" missed
+    local version="$1" branch="release/v$1" commit="${2:-}"
     command -v gh >/dev/null 2>&1 || _pr_die 1 "gh is needed to release through a PR"
     git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/origin/$RELEASE_BASE_BRANCH" ||
         _pr_die 1 "cannot fetch origin/$RELEASE_BASE_BRANCH"
@@ -227,6 +241,9 @@ pr_route_finish() {
         [ -n "$PR_NUM" ] || _pr_die 1 "gh does not list the PR it opened for $branch yet" "Try again: bin/release.sh --finish $version"
     fi
     command echo "Release PR: $PR_URL"
+    [ -z "$commit" ] || [ "$PR_HEAD" = "$commit" ] ||
+        _pr_die 1 "the release PR is at $PR_HEAD, not at the release commit $commit: $PR_URL" \
+            "Look at what was added. To release it anyway: bin/release.sh --finish $version"
     if [ "$PR_STATE" != MERGED ]; then
         git fetch --quiet origin "refs/heads/$branch" || _pr_die 1 "cannot fetch $branch"
         _pr_wait_for_ci "$version"
@@ -235,9 +252,7 @@ pr_route_finish() {
     command echo "✓ Merged: $PR_MERGE"
     git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/origin/$RELEASE_BASE_BRANCH" ||
         _pr_die 1 "cannot fetch origin/$RELEASE_BASE_BRANCH"
-    # The next changelog starts at the tag, so a commit that came in between is in neither.
-    missed="$(git log --format='  %h %s' "$PR_HEAD..$PR_MERGE^" 2>/dev/null)" || missed=""
-    [ -z "$missed" ] || command printf 'Warning: merged while this release was open, so not in its changelog:\n%s\n' "$missed" >&2
+    _pr_warn_missed
     if [ "$AUTO_TAG" = false ]; then
         command echo "Not tagged (no --auto-tag). To tag it: bin/release.sh --finish $version"
         return 0

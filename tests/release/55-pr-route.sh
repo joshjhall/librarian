@@ -48,6 +48,7 @@ case "$1 $2" in
         ;;
     "pr create")
         git -C "$origin" rev-parse "refs/heads/$head" >"$PR_SB/pr.head" || exit 1
+        [ ! -f "$PR_SB/foreign_head" ] || git -C "$origin" rev-parse refs/heads/main >"$PR_SB/pr.head"
         printf '%s\n' "$title" >"$PR_SB/pr.title"
         echo OPEN >"$PR_SB/pr.state"
         ;;
@@ -55,6 +56,13 @@ case "$1 $2" in
         [ ! -f "$PR_SB/merge_refused" ] || exit 1
         [ "$pin" = "$(cat "$PR_SB/pr.head")" ] || exit 1
         "$PR_SB/merge.sh"
+        ;;
+    "api "*)
+        [ -f "$PR_SB/forge_answers" ] || exit 1
+        case "$*" in
+            *rules/branches*) echo '[]' ;;
+            *) echo '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' ;;
+        esac
         ;;
     *) exit 1 ;;
 esac
@@ -127,6 +135,40 @@ test_pr_only_never_pushes_the_default_branch() {
     assert_equals "chore(release): release version 1.2.4" "$(command cat "$sb.d/pr.title")" "the PR's title passes conform"
     assert_contains "$(command cat "$sb.d/gh.log")" "pr merge 7 --squash --match-head-commit $(command cat "$sb.d/pr.head")" "merged at the head that CI judged"
     assert_contains "$(command cat "$sb.d/ci.log")" "ci-wait.sh 7 --level 3 --expect-head $(command cat "$sb.d/pr.head")" "after waiting for CI on it"
+    assert_not_contains "$OUT" "changelog" "no warning when nothing came in between"
+
+    make_pr_sandbox sb pr-only
+    pr_release "$sb" --auto-commit --auto-push patch
+    assert_exit 0 "$RC" "without --auto-tag: $OUT"
+    assert_contains "$OUT" "Not tagged" "it says so"
+    assert_equals "refs/heads/release/v1.2.4" "$(pushed "$sb")" "and pushes no tag"
+}
+
+test_the_repos_merge_method_is_used() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    command printf '[merge]\nmethod = "merge"\n' >>"$sb/librarian.toml"
+    pr_git "$sb" commit -q -am method
+    pr_git "$sb" push -q origin main
+    command rm -f "$sb.d/pushed"
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "cannot merge a release PR with the repo's merge method" "a method that the forge does not confirm"
+    : >"$sb.d/forge_answers"
+    pr_auto "$sb" patch
+    assert_exit 0 "$RC" "a method that it allows: $OUT"
+    assert_contains "$(command cat "$sb.d/gh.log")" "pr merge 7 --merge --match-head-commit" "is the one used"
+}
+
+test_another_head_is_not_this_release() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/foreign_head"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "a PR head that this run did not push"
+    assert_contains "$OUT" "not at the release commit" "says so"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and is not merged"
 }
 
 test_direct_route_is_unchanged() {
@@ -167,6 +209,15 @@ test_pr_route_refusals_change_nothing() {
     command rm -f "$sb.d/pushed"
     pr_auto "$sb" patch
     refused_untouched "$sb" "--finish 1.2.4" "a release that is already under way"
+    pr_git "$sb" push -q origin :refs/heads/release/v1.2.4
+    command rm -f "$sb.d/pushed"
+    pr_git "$sb" branch release/v1.2.4
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "branch release/v1.2.4 exists already" "a local release branch"
+    pr_git "$sb" branch -q -D release/v1.2.4
+    pr_git "$sb" tag v1.2.4
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "tag v1.2.4 exists already" "a local tag"
     make_pr_sandbox sb
     command printf 'garbage\n' >"$sb/librarian.toml"
     pr_git "$sb" add -A
@@ -274,9 +325,67 @@ test_finish_checks_what_it_tags() {
     assert_equals "" "$(pr_git "$sb" tag)$(pushed "$sb")" "and nothing is pushed"
 }
 
-test_commits_missing_from_the_changelog_are_named() {
+# merged_release VAR — a sandbox whose release PR a human merged, not tagged yet.
+merged_release() {
+    local __mr_out="$1" d=""
+    make_pr_sandbox d pr-only
+    : >"$d.d/merge_refused"
+    pr_auto "$d" patch
+    PR_SB="$d.d" GIT_CONFIG_GLOBAL="$d.d/gitconfig" scrubbed_git "$d.d/merge.sh"
+    pr_git "$d" fetch -q origin main
+    command rm -f "$d.d/pushed"
+    printf -v "$__mr_out" '%s' "$d"
+}
+
+test_finish_refuses_a_wrong_tag() {
+    pr_runnable || return 0
+    local sb merge
+    merged_release sb
+    merge="$(command cat "$sb.d/pr.merge")"
+    pr_git "$sb" rev-parse release/v1.2.4 >"$sb.d/pr.merge"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "a merge commit that is not on main"
+    assert_contains "$OUT" "is not on origin/main" "says so"
+    command printf '%s\n' "$merge" >"$sb.d/pr.merge"
+    pr_git "$sb" tag -a v1.2.4 -m other release/v1.2.4
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "a tag on another commit"
+    assert_contains "$OUT" "is not the merge commit $merge" "says so"
+    assert_equals "" "$(pushed "$sb")" "neither pushes anything"
+    pr_git "$sb" tag -f -a v1.2.4 -m one "$merge" >/dev/null
+    pr_git "$sb" push -q origin v1.2.4
+    pr_git "$sb" tag -f -a v1.2.4 -m two "$merge" >/dev/null
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "a tag object that origin does not have"
+    assert_contains "$OUT" "is not the one in this clone" "says so"
+}
+
+# A repeated --finish must still find the run of the first: "now" would be too late.
+test_finish_verifies_from_the_tags_date() {
     pr_runnable || return 0
     local sb
+    merged_release sb
+    GIT_COMMITTER_DATE="1000000000 +0000" pr_git "$sb" tag -a v1.2.4 -m old "$(command cat "$sb.d/pr.merge")"
+    command printf 'verify_ci_release() { printf "%%s\\n" "$*" >"$PR_SB/verify"; }\n' >>"$sb/bin/lib/release/pr-route.sh"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 0 "$RC" "a published release: $OUT"
+    assert_equals "1.2.4 1000000000" "$(command cat "$sb.d/verify")" "runs since the tag's date count"
+}
+
+test_finish_asks_first() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    RC=0
+    OUT="$(cd "$sb" && command printf 'n' | scrubbed_git env PR_SB="$sb.d" PATH="$sb.d/bin:$PATH" ./bin/release.sh --finish 1.2.4 2>&1)" || RC=$?
+    assert_exit 1 "$RC" "'n' stops --finish"
+    assert_contains "$OUT" "Cancelled" "says so"
+    assert_true "[ ! -e '$sb.d/gh.log' ]" "and the forge is not asked"
+}
+
+test_commits_missing_from_the_changelog_are_named() {
+    pr_runnable || return 0
+    local sb foreign
     make_pr_sandbox sb pr-only
     : >"$sb.d/merge_refused"
     pr_auto "$sb" patch
@@ -289,6 +398,16 @@ test_commits_missing_from_the_changelog_are_named() {
     pr_release "$sb" --finish 1.2.4
     assert_contains "$OUT" "not in its changelog" "a warning"
     assert_contains "$OUT" "feat: came in between" "names the commit"
+
+    # The PR's head got a commit on the forge, which this clone has never seen.
+    merged_release sb
+    foreign="$(pr_git "$sb" -C "$sb.d/origin.git" commit-tree 'refs/heads/main^{tree}' -p refs/heads/release/v1.2.4 -m "added on the forge")"
+    command printf '%s\n' "$foreign" >"$sb.d/pr.head"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "cannot tell whether commits" "a head that cannot be read is not 'nothing missed'"
+    pr_git "$sb" -C "$sb.d/origin.git" update-ref refs/pull/7/head "$foreign"
+    pr_release "$sb" --finish 1.2.4
+    assert_not_contains "$OUT" "changelog" "a head that the forge still has is fetched"
 }
 
 test_prepare_prints_the_routes_steps() {

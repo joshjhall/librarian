@@ -384,14 +384,14 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    <skill-base-dir>/../../scripts/merge-policy.sh check --head {sha} --base 'origin/{base}'
    ```
 
-1. **Push**, never with force:
+1. **Push** the commit just checked, never with force:
 
    ```bash
-   git push origin 'HEAD:refs/heads/{base}'
+   git push origin '{sha}:refs/heads/{base}'
    ```
 
-   Refused because `{base}` moved: rebase onto `origin/{base}`, then repeat Step 3.5,
-   since nobody reviewed the result. Refused by a rule of the forge: do the fallback.
+   Refused because `{base}` moved: rebase onto `origin/{base}`, then repeat Step 3.5 and
+   the check above with the new `{sha}`. Refused by a rule of the forge: do the fallback.
 
    Same pre-push suite as Option 1's push, so the same rule: backgrounded, it is
    `golem-work.sh register bash "pre-push suite" --pid {pid}` then `finish {id}`
