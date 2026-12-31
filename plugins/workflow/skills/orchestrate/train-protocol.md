@@ -254,9 +254,10 @@ of it. Leave them open, and report each with the reason.
    nothing else: if `merge-queue.sh native {base}` prints
    `native=github-merge-queue` or `native=gitlab-merge-train`, run
    `merge-queue.sh arm {pr} --head {head} --base origin/{base}` instead, only after `ready=true`,
-   and wait for `MERGED` before you advance that chain. If it prints
-   `armed=false`, or the queue ejects the PR, disarm it
-   (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it.
+   and wait for `MERGED` before you advance that chain. If it
+   exits non-zero, whatever `armed=` says, or the queue ejects the PR, disarm it
+   (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it. On
+   `read_back=human-merge-path`, report the PR for a human with the paths printed.
 
 ### A PR that needs a new review
 

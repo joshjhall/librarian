@@ -218,6 +218,62 @@ test_every_merge_base_counts() {
     cannot_tell 4 "no merge base at all" "git cannot compare"
 }
 
+# The base moves files into a reserved directory while the PR is open. git's merge follows.
+test_the_base_moved_a_file() {
+    local pr keep="$GIT_CONFIG_GLOBAL"
+    base "$(paths '"/gate/"')"
+    command seq 1 40 >"$REPO/a.sh"
+    command mkdir "$REPO/src"
+    command seq 50 90 >"$REPO/src/one"
+    commit
+    g update-ref refs/remotes/origin/main HEAD
+    command printf 'weaker\n' >>"$REPO/a.sh"
+    put src/new 1
+    commit
+    pr="$(g rev-parse HEAD)"
+    free "before the move"
+    g checkout -q refs/remotes/origin/main
+    command mkdir "$REPO/gate"
+    g mv a.sh gate/a.sh
+    g mv src gate/src
+    commit
+    g update-ref refs/remotes/origin/main HEAD
+    g checkout -q "$pr"
+    human "an edit and a new file follow the move" gate/a.sh gate/src/new
+    command cp "$keep" "$SANDBOX/hostile"
+    GIT_CONFIG_GLOBAL="$SANDBOX/hostile"
+    command git config --global merge.renames false
+    command git config --global merge.directoryRenames false
+    command git config --global merge.renameLimit 1
+    human "whatever the host's merge settings" gate/a.sh gate/src/new
+    GIT_CONFIG_GLOBAL="$keep"
+    # A conflict still has a tree.
+    g checkout -q refs/remotes/origin/main
+    put README theirs
+    commit
+    g update-ref refs/remotes/origin/main HEAD
+    g checkout -q "$pr"
+    put README ours
+    commit
+    human "a PR that conflicts" gate/a.sh gate/src/new
+}
+
+# An older git has no `merge-tree --write-tree`.
+test_an_old_git() {
+    local real
+    real="$(command -v git)"
+    base "$(paths '"/gate.sh"')"
+    put x 1
+    commit
+    command mkdir -p "$SANDBOX/old"
+    command printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != merge-tree ] || { echo "usage: git merge-tree" >&2; exit 129; }; done\nexec "%s" "$@"\n' "$real" >"$SANDBOX/old/git"
+    command chmod +x "$SANDBOX/old/git"
+    RC=0
+    OUT="$(cd "$REPO" && PATH="$SANDBOX/old:$PATH" "$MP" check --head "$(g rev-parse HEAD)" --base origin/main 2>"$SANDBOX/err")" || RC=$?
+    ERR="$(command cat "$SANDBOX/err")"
+    cannot_tell 4 "a git without merge-tree --write-tree" "needs git 2.38 or later"
+}
+
 test_submodules() {
     local sha
     base "$(paths '"/vendor/lib/"')"
@@ -520,6 +576,8 @@ test_protocols_route_to_a_human() {
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "the train asks before the batch approval"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "the train warns about drift"
     assert_file_contains "$skills/ship-issue/merge-step.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "and so does a single ship"
+    assert_file_contains "$skills/ship-issue/merge-step.md" 'A failure with no `armed=` line' "and so does a single ship"
+    assert_file_contains "$skills/orchestrate/train-protocol.md" 'exits non-zero, whatever `armed=` says' "the train disarms after any refused arm"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "merge #N asks first"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'gh pr merge N --squash --match-head-commit {head}' "and merges only the head it asked about"
 }
@@ -530,6 +588,8 @@ run_test test_the_pr_cannot_change_the_policy "a PR cannot change its own policy
 run_test test_every_way_to_touch_a_file "renames, deletions and mode changes"
 run_test test_only_the_prs_own_changes_count "only the PR's own changes count"
 run_test test_every_merge_base_counts "every merge base counts"
+run_test test_the_base_moved_a_file "a file that the base moved"
+run_test test_an_old_git "a git that is too old"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
 run_test test_bracket_in_a_path "a bracket in a path"

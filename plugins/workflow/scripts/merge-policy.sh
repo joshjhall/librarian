@@ -18,8 +18,10 @@
 #
 # What counts as touched: every path that differs between --head and any of its merge
 # bases with --base. Usually there is one. A head built on two could match one of them
-# and still undo what the other brought. A rename counts as both of its paths, and a submodule bump as the submodule's
-# directory. While human_merge_paths has an entry, librarian.toml itself is protected
+# and still undo what the other brought. So does every path that merging the head into
+# --base changes: if the base moved a file since, the merge follows it to its new place.
+# A rename counts as both of its paths, and a submodule bump as the submodule's directory.
+# While human_merge_paths has an entry, librarian.toml itself is protected
 # too, or one PR could remove the list and the next would be free.
 #
 # Patterns are gitignore-style and matched by git, without regard to the case of ASCII
@@ -43,7 +45,7 @@
 #   4  any other reason it cannot tell: an unusable librarian.toml or pattern, a diff
 #      git cannot make. NEVER read 3 or 4 as "not protected".
 #
-# Runtime: bash-3.2 clean, needs git, run from inside the repo's checkout.
+# Runtime: bash-3.2 clean, needs git 2.38 or later (merge-tree --write-tree), run from inside the repo's checkout.
 set -euo pipefail
 # Paths are bytes here, and printf %q then shows every non-ASCII one as an escape.
 export LC_ALL=C
@@ -140,17 +142,26 @@ command printf '%s' "$patterns" >"$work/repo/.git/info/exclude" || die 4 "cannot
 case "$base" in origin/*) full="refs/remotes/$base" ;; *) full="$base" ;; esac
 merge_bases="$(cr_git merge-base --all "$full" "$head" 2>"$work/err")" && [ -n "$merge_bases" ] ||
     die 4 "git cannot compare $head with $base: $(command head -n 1 "$work/err")"
-for merge_base in $merge_bases; do
+changes() { # FROM TO — the paths that differ, as `git diff --raw -z` prints them
     cr_git diff --raw -z --no-renames --ignore-submodules=none --no-relative --no-ext-diff \
-        "$merge_base" "$head" -- 2>"$work/err" ||
+        "$1" "$2" -- 2>"$work/err" ||
         die 4 "git cannot compare $head with $base: $(command head -n 1 "$work/err")"
-done >"$work/diff"
+}
+for merge_base in $merge_bases; do changes "$merge_base" "$head"; done >"$work/diff"
 [ "$merge_bases" != "$head" ] || die 4 "$base already contains $head, so it is not the base of an open PR"
 # The PR's commits cancel out, so it changes no file.
 if [ ! -s "$work/diff" ]; then
     command printf 'human_merge=false\nmatched=0\n'
     exit 0
 fi
+
+# The merge itself. Exit 1 is a conflict, and then there is a tree as well.
+rc=0
+cr_git -c merge.renames=true -c merge.directoryRenames=true -c merge.renameLimit=7000 \
+    merge-tree --write-tree --no-messages "$full" "$head" >"$work/merged" 2>"$work/err" || rc=$?
+[ "$rc" -le 1 ] && IFS= read -r tree <"$work/merged" ||
+    die 4 "git cannot merge $head into $base to see what that changes (this needs git 2.38 or later): $(command head -n 1 "$work/err")"
+changes "$full" "$tree" >>"$work/diff"
 
 # `./` keeps a name such as `:(top)x` from being read as a pathspec.
 while IFS= read -r -d '' meta; do
@@ -174,7 +185,7 @@ case "$rc" in
     *) die 4 "git cannot match the patterns: $(command head -n 1 "$work/err")" ;;
 esac
 
-# A path can come up once for each merge base. Quoted, it is one line whatever its name.
+# A path can come up once for each merge base and once for the merge. Quoted, it is one line whatever its name.
 while IFS= read -r -d '' path; do
     command printf '%q\n' "${path#./}"
 done <"$work/matches" | command sort -u >"$work/touched" || die 4 "cannot list the matching paths"

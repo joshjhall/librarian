@@ -316,7 +316,8 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
   `bin/gate.sh`. Other spellings that a filesystem may treat as the same name, such as
   `É` and `é`, are not recognised.
 - Every path that the PR changes counts: both sides of a rename, a deletion, a mode
-  change and a submodule bump.
+  change and a submodule bump. If the base moved a file while the PR was open, its new
+  place counts too, because the merge puts the change there. This needs git 2.38 or later.
 - If the base's file or the diff cannot be read, nothing merges until that is fixed.
 - **Not covered:** `merge-when-green.sh`, the GitLab batch across projects, has no
   checkout to read the list from. Nor is anything that merges without librarian's

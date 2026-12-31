@@ -307,7 +307,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
    once on a false read, because a re-arm right after a push was observed to
    no-op silently. `read_back=human-merge-path` means this call armed nothing:
-   § *A path reserved for a human*.
+   § *A path reserved for a human*. A failure with no `armed=` line means it could not
+   tell: disarm as below, then dead-end with its message.
 
    **Once `arm` has run, whatever it printed** (`armed=false` can be a failed
    read-back), before pushing anything run
