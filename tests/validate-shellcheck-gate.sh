@@ -157,6 +157,7 @@ STUB
     run_gate
     assert_equals "1" "$RC" "an xargs that runs nothing fails the gate"
     assert_equals "FAIL" "$(result_of a.sh)" "the unchecked file fails"
+    assert_contains "$OUT" "lint-shellcheck.sh: xargs exited 1" "the output says xargs failed"
 }
 
 test_results_are_removed() {
