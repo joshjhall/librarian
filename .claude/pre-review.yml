@@ -96,6 +96,12 @@ test_skip_patterns:
   # tests/validate-pre-review-gates.sh.
   - "plugins/workflow/skills/ship-issue/pre-review-policy.sh"
 
+  # The check settings of ci-wait.sh, and the read-at-a-git-ref helper it shares with
+  # ci-tiering.sh, extracted as sourced fragments (#1870). Neither has an entry point.
+  # tests/ci-wait/50-repo-config.sh and 55-base-config.sh drive both through ci-wait.sh.
+  - "plugins/workflow/scripts/ci-wait-config.sh"
+  - "plugins/workflow/scripts/librarian-config-ref.sh"
+
   # worktree-rm.sh's leftover-directory cluster, extracted as a sourced fragment
   # (#1096). Covered through validate-golem-scripts.sh's worktree-rm areas.
   - "plugins/workflow/scripts/worktree-rm-leftover.sh"
