@@ -4,8 +4,8 @@
 Most settings are also environment variables, which outrank both files. With no
 `librarian.toml`, the scripts use the environment and the defaults below.
 
-It replaces `.claude/pre-review.yml` and `.claude/ci-tiering.yml`, which are
-deprecated but still read. See
+It replaces `.claude/pre-review.yml`, `.claude/ci-tiering.yml` and
+`.claude/ci-wait.yml`, which are deprecated but still read. See
 [Moving from the YAML files](#moving-from-the-yaml-files).
 
 ## Files
@@ -90,6 +90,8 @@ as written for a newer librarian.
 | `ci_wait.poll_timeout` | int:1-86400 | system | `LIBRARIAN_CI_WAIT_POLL_TIMEOUT` | `60` | Limit in seconds on one `gh` or `glab` call of the CI wait |
 | `ci_wait.full_run_poll_timeout` | int:1-86400 | system | `LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT` | `60` | Limit in seconds on one `gh` call of `ci-full-run.sh` |
 | `ci_wait.probe_timeout` | int:1-86400 | system | `LIBRARIAN_WAIT_PROBE_TIMEOUT` | `30` | Limit in seconds on one probe of the other `wait-*.sh` scripts and `merge-when-green.sh` |
+| `ci_wait.required_checks` | list | repo | none | none | Display names of the checks that must be listed before CI may pass. Read from the PR's base branch |
+| `ci_wait.allow_unverified_required` | bool | repo | none | none | `true` lets a token that cannot read checks judge the wait by workflow runs, for the names in `ci_wait.required_checks` only. Read from the PR's base branch |
 | `ci_tiering.full_run_workflow` | string | repo | none | none | Workflow file that runs the repo's full CI, such as `ci.yml`. Setting any `ci_tiering` key says that the repo narrows its CI on a PR |
 | `ci_tiering.merge_gate_check` | string | repo | none | none | Display name of the check that is red on a narrowed run by design |
 | `ci_tiering.auto_retry_job` | string | repo | none | none | Display name of the job whose run is retried automatically when it never got a runner; needs the next key and `ci_tiering.merge_gate_check` |
@@ -121,6 +123,7 @@ runtimes read. To add a key, add its row there and run `just gen-config-docs`.
   See [Precedence](#precedence).
 - A **list** is an array of strings. In an env override or a default, its items
   are separated by whitespace. `[]` is a set, empty list.
+- A **bool** is `true` or `false`, without quotes.
 - An empty string is refused. Remove the key to get the default.
 - Control characters are refused in every value. So are Unicode line separators and
   invisible format characters (category Cf): bidirectional controls, zero-width
@@ -130,8 +133,8 @@ runtimes read. To add a key, add its row there and run `just gen-config-docs`.
   are accepted.
 - Most keys belong to the system-level file: they run a program, send data out, or
   name a directory that gets deleted. A repo's file is written by whoever can commit
-  to it, so it may set only `branch.*`, `golem.model`, `golem.level`, `ci_tiering.*`
-  and `pre_review.*`.
+  to it, so it may set only `branch.*`, `golem.model`, `golem.level`, `ci_tiering.*`,
+  `pre_review.*`, `ci_wait.required_checks` and `ci_wait.allow_unverified_required`.
 - Nothing else about a string is checked by `get`, so a caller must quote the value
   and refuse a leading `-` before passing it to `git`. `env` refuses one itself, and
   in a repo's file it accepts only letters, digits and `. _ / : @ + [ ] -` in a string,
@@ -226,14 +229,56 @@ A long-running watch reads the files once, when it starts. `golem-launch.sh` doe
 not pass file values on to the golem's tmux session. The golem reads the files
 itself, the repo-level one from its own worktree.
 
-`ci_tiering.*` and `pre_review.*` have no variable, so the scripts that need them ask
-for them. `scripts/ci-tiering.sh` is the one reader of the first group.
+The keys with no variable are read by the scripts that need them.
+`scripts/ci-tiering.sh` is the one reader of `ci_tiering.*`, and
+`scripts/ci-wait-config.sh` of the two below.
+
+## The checks a CI wait requires
+
+```toml
+schema_version = 1
+
+[ci_wait]
+required_checks = ["Merge gate"]
+allow_unverified_required = false
+```
+
+`ci-wait.sh` reads both keys from the PR's **base branch**, so a PR cannot change
+which checks its own wait requires. A PR that adds or edits them has no effect on any
+wait until it merges.
+
+- The base is read as this clone last fetched it, from `origin`, or from the first
+  remote if there is no `origin`. A base that is not in the clone is fetched once. If
+  that fails, or the file is unusable, the wait stops with exit 3.
+- That lookup also runs in a repo that declares nothing, because only the base can say
+  so. There a base that cannot be named or fetched stops the wait too. So does a base
+  with no `librarian.toml` whose `.claude` is a submodule, or a symlink to no directory
+  in the repo: a `.claude/ci-wait.yml` could be in it. See
+  [below](#moving-from-the-yaml-files).
+- The names are added to those of `--require-check` and
+  `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS`. A name that the caller ignores with
+  `--ignore-check` is dropped, with a note on stderr.
+- `allow_unverified_required = true` covers only the names in the file. A name from a
+  flag or a variable still needs `--allow-unverified-required`.
+- `--repo` skips both keys, because they describe this checkout's repository.
+- On GitLab every pipeline must pass, so there `required_checks` is refused as a
+  mistake (exit 2). It is read from the checkout.
+
+Four `ci-wait.sh` variables have no key:
+
+| Variable | Why it stays in the environment |
+| --- | --- |
+| `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS` | It adds to `ci_wait.required_checks`. A key's variable would replace the file's names, which would loosen the check |
+| `LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED` | It covers every name, and the key only the file's |
+| `LIBRARIAN_CI_WAIT_IGNORED_CHECKS` | It loosens one wait, so it is the caller's choice. A file must not make it for them |
+| `LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API` | A repo gets the same protection by naming its external checks in `ci_wait.required_checks`: a token that cannot read checks then fails the wait |
 
 ## Moving from the YAML files
 
 | Deprecated file | Table |
 | --- | --- |
 | `.claude/ci-tiering.yml` | `[ci_tiering]` |
+| `.claude/ci-wait.yml` | `[ci_wait]` |
 | `.claude/pre-review.yml` | `[pre_review]` |
 
 The keys keep their names:
@@ -252,6 +297,9 @@ test_skip_patterns = [
 stdout_is_output = ["src/cli.py"]
 ```
 
+`required_checks: A, B` in `.claude/ci-wait.yml` becomes an array, as shown
+[above](#the-checks-a-ci-wait-requires).
+
 - For each key, `librarian.toml` wins. The YAML file supplies the keys that
   `librarian.toml` does not set, so a file can be moved one key at a time. An empty
   list counts as set.
@@ -264,6 +312,13 @@ stdout_is_output = ["src/cli.py"]
   now stop every script that reads it: a symlink, and a `merge_gate_check` that is
   indented or whose key is quoted. Write a regular file with a plain
   `merge_gate_check: VALUE` line.
+- `ci-wait.sh` now reads `.claude/ci-wait.yml` from the PR's base branch too.
+- On a branch, `ci-wait.sh` and `ci-tiering.sh --ref` read the two YAML files the same
+  way. A `.claude` that links to another directory of the repo is followed. A YAML file
+  that is itself a symlink is refused. If `.claude` is a submodule, or links to
+  anything else, they cannot tell whether the file exists, so they stop. Put a
+  `librarian.toml` on that branch, if only with `schema_version = 1`: it is then used
+  alone, and a line on stderr says so.
 - `ci-full-run.sh` takes the values from the PR's base branch. The PR that adds them
   still needs its first full run named with `--workflow`.
 - Every host that works on the repo needs a librarian that knows these keys. An older
@@ -296,6 +351,7 @@ the bash fallback reads this subset and refuses anything else with exit 4:
 - `key = value` with a bare key, where the value is one of:
   - a string in `"double"` quotes with no backslash, or in `'single'` quotes
   - a plain decimal integer
+  - `true` or `false`
   - an array of such strings, which may span lines and hold comments
 - LF line endings
 

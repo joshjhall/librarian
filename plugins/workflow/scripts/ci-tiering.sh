@@ -12,7 +12,8 @@
 #               origin/x means the remote-tracking ref, never a tag or a local branch
 #               of that name.
 #   --checkout  read the files in the working tree DIR, a checkout's root
-#   --quiet     do not say that the YAML file is deprecated
+#   --quiet     do not say that the YAML file is deprecated, or cannot be read beside a
+#               librarian.toml
 #
 # Stdout: nothing when the repo does not tier its CI. Otherwise a `# tiering: SOURCE`
 # line, then one `key: value` line per librarian.toml setting, then the YAML file as it
@@ -36,8 +37,10 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" && pwd
 # For yaml_scalar.
 # shellcheck source=./ci-wait-platform.sh
 . "$SCRIPT_DIR/ci-wait-platform.sh"
+# shellcheck source=./librarian-config-ref.sh
+. "$SCRIPT_DIR/librarian-config-ref.sh"
 USAGE="Usage: ci-tiering.sh (--ref REF | --checkout DIR) [--quiet]"
-TOML=librarian.toml
+TOML="$CR_TOML"
 YAML=.claude/ci-tiering.yml
 
 die() { # die CODE MESSAGE
@@ -92,48 +95,21 @@ toml_lines() {
     done <<<"$1"
 }
 
-# is_system_file FILE — whether FILE is the host's own librarian.toml. A config
-# directory can be a repo itself, and its one file is then not a repo's (load_layers in
-# librarian-config.sh). A symlink never counts: a PR can commit one that points at the
-# host's file, which would hide the base's settings.
-is_system_file() {
-    local config="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}"
-    [ ! -L "$1" ] && [ "$1" -ef "$config/$TOML" ]
-}
-
 toml=""
 yaml=""
 has_yaml=false
 if [ -n "$ref" ]; then
-    # Git tries tags and local branches before remote-tracking refs.
-    full="$ref"
-    case "$ref" in origin/*) full="refs/remotes/$ref" ;; esac
-    # ls-tree tells a tree without the files (empty) from a ref it cannot read.
-    names="$(command git ls-tree --full-tree --name-only "$full" "$TOML" ".$TOML" "$YAML" 2>/dev/null)" ||
-        die 3 "cannot read $ref in this clone, so cannot tell how the repo tiers its CI — git fetch it and re-run"
-    names=$'\n'"$names"$'\n'
-    root="$(command git rev-parse --show-toplevel 2>/dev/null || true)"
-    case "$names" in
-        *$'\n'".$TOML"$'\n'*) die 4 ".$TOML at $ref is not read; rename it to $TOML — cannot tell how the repo tiers its CI" ;;
+    rc=0
+    cr_read "$ref" "$YAML" || rc=$?
+    case "$rc" in
+        0) ;;
+        3) die 3 "$CR_WHY, so cannot tell how the repo tiers its CI — git fetch it and re-run" ;;
+        *) die 4 "$CR_WHY — cannot tell how the repo tiers its CI" ;;
     esac
-    case "$names" in
-        *$'\n'"$TOML"$'\n'*)
-            if [ -z "$root" ] || ! is_system_file "$root/$TOML"; then
-                copy="$(command mktemp "${TMPDIR:-/tmp}/ci-tiering.XXXXXX")"
-                trap 'command rm -f "$copy"' EXIT
-                command git show "$full:$TOML" >"$copy" || die 4 "cannot read $TOML at $ref"
-                rows="$("${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list --repo-file "$copy")" ||
-                    die 4 "$TOML at $ref is unusable, so cannot tell how the repo tiers its CI"
-                toml="$(toml_lines "$rows")" || exit $?
-            fi
-            ;;
-    esac
-    case "$names" in
-        *$'\n'"$YAML"$'\n'*)
-            has_yaml=true
-            yaml="$(command git show "$full:$YAML")" || die 4 "cannot read $YAML at $ref"
-            ;;
-    esac
+    [ -z "$CR_NOTE" ] || [ "$quiet" = true ] || command printf 'ci-tiering: %s\n' "$CR_NOTE" >&2
+    toml="$(toml_lines "$CR_ROWS")" || exit $?
+    has_yaml="$CR_HAS_YAML"
+    yaml="$CR_YAML"
 else
     cd -- "$dir" 2>/dev/null || die 4 "cannot enter $dir"
     if [ -e "$TOML" ] || [ -L "$TOML" ] || [ -e ".$TOML" ] || [ -L ".$TOML" ]; then

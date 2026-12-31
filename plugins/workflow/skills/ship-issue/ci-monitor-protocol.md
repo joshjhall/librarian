@@ -101,15 +101,16 @@ slow CI run never blocks indefinitely):
   the waiter warns once on stderr that the result is unpinned. Every verdict
   prints `head=<sha>`. Merge only that commit, with
   `gh pr merge {pr_number} --match-head-commit {head}`.
-  A repo with an aggregate gate job declares it once in a checked-in
-  `.claude/ci-wait.yml` (`required_checks: Merge gate`), which the waiter reads
-  itself, so this recipe stays as written (#1342). `--require-check "{name}"`
+  A repo with an aggregate gate job declares it once in its `librarian.toml`
+  (`required_checks = ["Merge gate"]` under `[ci_wait]`; `.claude/ci-wait.yml` is
+  deprecated). The waiter reads it from the PR's base branch, so this recipe stays as
+  written, and a PR cannot change its own gate (#1870). `--require-check "{name}"`
   (repeatable) and `LIBRARIAN_CI_WAIT_REQUIRED_CHECKS` add more. An unlisted declared
   check is pending, never pass (#1338). Under the PAT fallback below, which
   cannot see check names, a declared check **fails closed at exit 3** (#1347).
   `--allow-unverified-required` accepts the fallback's verdict instead, and
   `required_verified=0` marks it as unchecked. Never merge on `0` as if the gate
-  had passed. The file's `allow_unverified_required: true` makes the same choice,
+  had passed. The file's `allow_unverified_required = true` makes the same choice,
   but only for the file's own names.
 
   **Tiered CI (#1329).** A repo narrows its PR runs when its base branch has
@@ -186,7 +187,7 @@ slow CI run never blocks indefinitely):
   never counts (#1701). Earlier shas' pipelines are ignored, and no pipeline yet
   is pending. The GitHub-only knobs (`--require-check`, `--ignore-check`,
   `--require-checks-api`, `--allow-unverified-required`, `--repo`, the matching
-  env vars, and a `required_checks:` in `.claude/ci-wait.yml`) are a usage error
+  env vars, and `required_checks` in either settings file) are a usage error
   (exit 2) there, never silently
   dropped. Exit `3` also covers unparseable `glab` output, a missing field, an
   auth error, and a pipeline list past `LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES`

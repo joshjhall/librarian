@@ -66,6 +66,7 @@ source_fragments "$SCRIPT_DIR/ci-wait" \
     30-head-pinning.sh \
     40-rerun-cross-check.sh \
     50-repo-config.sh \
+    55-base-config.sh \
     60-gitlab-dispatch.sh \
     70-base-conflict.sh
 
@@ -138,9 +139,22 @@ run_fragment_test test_repo_config_unreadable_fails_closed "an unreadable ci-wai
 run_fragment_test test_repo_config_parser_shapes "ci-wait.yml parser: CRLF, quotes, column-0 keys, opt-in alone"
 run_fragment_test test_repo_config_git_warning_on_success "a git warning on success does not drop the declaration"
 run_fragment_test test_repo_config_librarian_declares_merge_gate "librarian's committed ci-wait.yml declares Merge gate (AC1)"
-run_fragment_test test_repo_config_bare_and_git_dir "a bare repo or a cwd inside .git is not newly refused (AC2)"
-run_fragment_test test_repo_config_unusual_gitdir_fails_closed "a gitdir that is not <worktree>/.git fails closed, never guesses"
-run_fragment_test test_repo_config_core_worktree_reads_configured_tree "core.worktree: the configured work tree's declaration is read"
+run_fragment_test test_repo_config_bare_and_git_dir "a bare repo declares nothing; every other layout reads the base (AC2)"
+run_fragment_test test_base_pr_cannot_change_its_gate "a PR that edits, deletes or adds a settings file changes nothing (#1870)"
+run_fragment_test test_base_toml_declares "librarian.toml alone declares, with no notice"
+run_fragment_test test_base_toml_wins_per_key "librarian.toml wins over ci-wait.yml for each key it sets"
+run_fragment_test test_base_toml_opt_in "the opt-in and the refusal name the file that holds the setting"
+run_fragment_test test_base_unusable_toml "an unusable librarian.toml is exit 3, a bad name exit 2"
+run_fragment_test test_base_relative_config_dir "a relative CLAUDE_CONFIG_DIR does not hide the base's librarian.toml"
+run_fragment_test test_base_same_named_refs_are_not_read "a tag or local branch named like the base is not read"
+run_fragment_test test_base_other_names "the PR's own base and a remote that is not origin"
+run_fragment_test test_base_missing_is_fetched "a base that is not in the clone is fetched once"
+run_fragment_test test_base_unknown_fails_closed "a base that cannot be looked up or fetched is exit 3"
+run_fragment_test test_base_linked_claude_dir "a .claude that links to a directory in the repo is followed"
+run_fragment_test test_base_unreadable_claude_dir "a .claude that git cannot look into is exit 3, unless the base has a librarian.toml"
+run_fragment_test test_base_git_failures_fail_closed "git failing on the remotes or on librarian.toml is exit 3"
+run_fragment_test test_base_lookup_is_bounded "a gh or git that hangs on the base is cut off, exit 3"
+run_fragment_test test_base_no_remotes "no remotes: nothing declared, unless the checkout has a settings file"
 run_fragment_test test_gitlab_remote_dispatches_verbatim "GitLab remote -> ci-wait-gitlab.sh, args/stdout/exit verbatim (#1450)"
 run_fragment_test test_platform_override "--platform gh|glab overrides detection; bad value -> exit 2"
 run_fragment_test test_github_and_no_repo_stay_on_github "GitHub origin / no repo stay on the GitHub path"
@@ -148,6 +162,7 @@ run_fragment_test test_platform_equals_form_and_eq_flags "--platform=glab dispat
 run_fragment_test test_zero_remotes_stays_on_github "a repo with zero remotes stays on the GitHub path"
 run_fragment_test test_github_only_declarations_refused_on_gitlab "GitHub-only flags/env on GitLab -> exit 2, never dropped"
 run_fragment_test test_repo_config_required_checks_refused_on_gitlab "ci-wait.yml required_checks on GitLab -> exit 2"
+run_fragment_test test_toml_required_checks_refused_on_gitlab "librarian.toml required_checks on GitLab -> exit 2 (#1870)"
 run_fragment_test test_repo_config_layouts_on_gitlab "GitLab ci-wait.yml check shares the locator: indent, .git cwd, dangling symlink"
 run_fragment_test test_flag_shaped_value_is_not_a_flag "a flag-shaped value is forwarded, not classified"
 run_fragment_test test_no_origin_falls_back_to_first_remote "no origin: the first remote decides the forge"

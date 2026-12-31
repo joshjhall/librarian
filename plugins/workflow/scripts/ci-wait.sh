@@ -144,22 +144,14 @@
 #   LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED=1 — same as
 #   --allow-unverified-required.
 #
-# Repo config (#1342): <git toplevel of cwd>/.claude/ci-wait.yml, unless --repo
-# names a repository (the file describes this checkout, not that one).
-#   required_checks: A, B — declared like LIBRARIAN_CI_WAIT_REQUIRED_CHECKS, each
-#     announced on stderr. A file name the caller ignores is DROPPED with a note
-#     (a tiered review wait, #1329), not the usage error a flag/env name gets.
-#   allow_unverified_required: true|false (default false) — the #1347 opt-in for
-#     the file's OWN names only; a flag/env name still needs the flag/env opt-in.
-#   An empty value or a YAML list form is a usage error, never "nothing declared".
-#   A file that exists but cannot be read, or a git failure other than "not a
-#   git repository" while locating it, is exit 3 — it could hide a declaration.
-#   So without --repo the lookup needs a working git checkout: git missing from
-#   PATH or a refused one (dubious ownership) is exit 3. That adds no failure:
-#   `gh pr checks` without --repo needs the same checkout and fails there too
-#   (measured 2026-12-17, #1404). With --repo neither needs git. A bare repo or
-#   a cwd inside .git is "no file", not a failure. Quoted file lines and git
-#   errors are stripped of control characters and bounded (excerpt, below).
+# These four have no librarian.toml key; docs/librarian-config.md says why.
+#
+# Repo config (#1342, #1870): unless --repo names a repository, [ci_wait]
+# required_checks and allow_unverified_required in librarian.toml, or the deprecated
+# .claude/ci-wait.yml, as they are on the PR's BASE branch. ci-wait-config.sh states the
+# rules. So without --repo the wait needs a working git checkout, as `gh pr checks`
+# does (#1404), and makes one more `gh pr view` call, for the base's name. File lines
+# and git errors are quoted without control characters, and bounded (excerpt, below).
 #
 # Runtime: bash-3.2 clean, no GNU-only flags, coreutils via `command`. `gh` is
 # called by name so a test can stub it on PATH.
@@ -189,8 +181,8 @@ env: LIBRARIAN_CI_WAIT_TIMEOUT, LIBRARIAN_CI_WAIT_MAX_EXTENSIONS
      LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API, LIBRARIAN_CI_WAIT_REQUIRED_CHECKS,
      LIBRARIAN_CI_WAIT_IGNORED_CHECKS, LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED"
 
-# Messages quote bytes this script does not control: a .claude/ci-wait.yml line
-# comes from the PR branch, git's stderr names paths (#1404). A terminal escape
+# Messages quote bytes this script does not control: a line of a repo's settings
+# file, a path in git's stderr (#1404). A terminal escape
 # there would reach the operator's terminal or an agent transcript. EXCERPT_CTL
 # holds, as literal byte strings, every C0 control but TAB/LF/CR, DEL, the
 # UTF-8 C1 controls, and the zero-width/bidi/isolate/BOM set #1390 strips, with
@@ -377,6 +369,8 @@ is_sha() {
 # GitLab remote: hand off to ci-wait-gitlab.sh before any GitHub-only read (#1450).
 # shellcheck source=./ci-wait-platform.sh
 . "$SCRIPT_DIR/ci-wait-platform.sh"
+# shellcheck source=./ci-wait-config.sh
+. "$SCRIPT_DIR/ci-wait-config.sh"
 cw_platform_dispatch "$@"
 
 # --- Arguments -----------------------------------------------------------------
@@ -524,98 +518,6 @@ done <<EOF
 $ignored_names
 EOF
 
-# --- Repo config: .claude/ci-wait.yml (#1342) ------------------------------------
-# A repo declares its aggregate gate ONCE, in a checked-in file this script reads
-# itself, so the bare recipe needs no substitution a worktree-isolated session
-# could refuse. Read after the flags/env so it can see what the caller ignored.
-cli_required_n=$required_n
-file_required_n=0
-file_allow_unverified=0
-config_file=""
-
-# --repo may name another repository; the file describes THIS checkout's.
-# Located by cw_locate_config (ci-wait-platform.sh), shared with the GitLab
-# dispatch so neither can drop a declaration the other would see (#1450).
-[ -n "$repo" ] || cw_locate_config
-
-# yaml_scalar lives in ci-wait-platform.sh, so the GitLab required_checks guard
-# reads the key with this same parser (#1471).
-
-# yaml_check_keys FILE — the file holds ONLY the two known keys, unindented,
-# each at most once (blank and `#` lines aside). A typo'd, indented, ` :`-spaced
-# or BOM-prefixed key would otherwise read as absent: a present declaration
-# silently treated as "none" (cycle-3 review, #1342).
-yaml_check_keys() {
-    local line t key seen=" "
-    while IFS= read -r line || [ -n "$line" ]; do
-        t="${line#"${line%%[![:space:]]*}"}"
-        case "$t" in
-            '' | '#'*) continue ;;
-        esac
-        case "$line" in
-            required_checks:*) key=required_checks ;;
-            allow_unverified_required:*) key=allow_unverified_required ;;
-            [[:space:]]*)
-                case "$t" in
-                    -*) die_usage ".claude/ci-wait.yml: required_checks needs a comma-separated value on the same line (a YAML list is not read)" ;;
-                esac
-                die_usage ".claude/ci-wait.yml: indented line '$(excerpt "$line")' — keys are read only at column 0"
-                ;;
-            *) die_usage ".claude/ci-wait.yml: unrecognised line '$(excerpt "$line")' — the known keys are required_checks and allow_unverified_required, written 'key: value'" ;;
-        esac
-        case "$seen" in
-            *" $key "*) die_usage ".claude/ci-wait.yml: $key is set more than once" ;;
-        esac
-        seen="$seen$key "
-    done <"$1"
-}
-
-if [ -n "$config_file" ]; then
-    yaml_check_keys "$config_file"
-    if v="$(yaml_scalar allow_unverified_required "$config_file")"; then
-        case "$v" in
-            true) file_allow_unverified=1 ;;
-            false) ;;
-            *) die_usage ".claude/ci-wait.yml: allow_unverified_required must be true or false, got '$(excerpt "$v")'" ;;
-        esac
-    fi
-    if v="$(yaml_scalar required_checks "$config_file")"; then
-        [ -n "$v" ] ||
-            die_usage ".claude/ci-wait.yml: required_checks needs a comma-separated value on the same line (a YAML list is not read)"
-        rest="$v,"
-        while [ -n "$rest" ]; do
-            name="${rest%%,*}"
-            rest="${rest#*,}"
-            name="${name#"${name%%[![:space:]]*}"}"
-            name="${name%"${name##*[![:space:]]}"}"
-            [ -n "$name" ] ||
-                die_usage ".claude/ci-wait.yml: required_checks has an empty name in '$(excerpt "$v")'"
-            case "$name" in
-                *\"* | *\'*) die_usage ".claude/ci-wait.yml: required_checks has an unbalanced or stray quote in '$(excerpt "$v")' — quote the whole value, not each name" ;;
-            esac
-            case "$ignored_names" in
-                *"
-$name
-"*)
-                    # The caller excused it (a tiered review wait, #1329): the
-                    # full run, not this wait, proves that gate. Flag/env names
-                    # in the same conflict stay a usage error above.
-                    command printf "ci-wait: .claude/ci-wait.yml requires '%s', but this wait ignores it — not required here\n" "$(excerpt "$name")" >&2
-                    continue
-                    ;;
-            esac
-            case "$required_names" in
-                *"
-$name
-"*) continue ;;
-            esac
-            add_required "$name"
-            file_required_n=$((file_required_n + 1))
-            command printf "ci-wait: .claude/ci-wait.yml requires: %s\n" "$(excerpt "$name")" >&2
-        done
-    fi
-fi
-[ -n "$ignored_gen" ] || ignored_gen="empty"
 # Validate each env value itself, not $require_checks / $allow_unverified: the
 # twin flag overwrites those with 1, which would let a malformed env value pass
 # unreported (#1391, #1393).
@@ -636,72 +538,7 @@ bounded_run_available || {
 # --level is validated by ci-wait-timeout.sh, the one owner of that rule; its
 # exit 2 surfaces below as ours on the first poll.
 
-# --- One poll --------------------------------------------------------------------
-# Reduce every check to one word with gh's own --jq, so no jq binary is needed.
-# Order matters: a failure wins over pending (a red check is final regardless of
-# what is still running), and the empty list is pending, never pass.
-# A declared required check (#1338) that is not listed at all is pending: the
-# failure rule still comes first, so a red listed check stays final.
-JQ_REDUCE='map(select(.name as $n | any('"$ignored_gen"'; . == $n) | not))
-  | . as $all | map(.bucket) | if length == 0 then "pending"
-  elif any(.[]; . == "fail" or . == "cancel") then "fail"
-  elif any(.[]; . == "pending") then "pending"
-  elif ['"$required_jq"'] - ($all | map(.name)) | length > 0 then "pending"
-  else "pass" end'
-
-# Actions-runs reduction for the fallback. First keep only the LATEST run per
-# workflow (by createdAt): one SHA routinely carries several runs of the same
-# workflow — a push + pull_request double trigger, or a re-dispatch after a
-# cancel — and an older red run beside a newer green one must not fail the PR.
-# "Same workflow" is name AND workflowDatabaseId: two workflow FILES may share a
-# `name:`, and keying on the name alone would let one file's newer green run
-# hide the other file's red one.
-# Then the same precedence as JQ_REDUCE: a red run is final, anything
-# unfinished is pending, and ZERO runs is pending — a head commit whose
-# workflows have not started yet must never read as green. Green is an
-# ALLOWLIST (success/skipped/neutral): a conclusion this file does not know
-# (`stale`, or one GitHub adds later) waits rather than passes.
-#
-# The read is ONE page of RUNS_LIMIT runs. A full page may be truncated, and a
-# workflow whose latest run failed could then sit past it — the reduction would
-# never see the failure and read green. So a full page is the word `truncated`,
-# which fails loud: an incomplete read must never look like a complete one.
-RUNS_LIMIT=1000
-JQ_RUNS='if length >= '"$RUNS_LIMIT"' then "truncated" else
-  group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
-  | if length == 0 then "pending"
-  elif any(.[]; .conclusion == "failure" or .conclusion == "cancelled"
-    or .conclusion == "timed_out" or .conclusion == "action_required"
-    or .conclusion == "startup_failure") then "fail"
-  elif any(.[]; .status != "completed" or (.conclusion != "success"
-    and .conclusion != "skipped" and .conclusion != "neutral")) then "pending"
-  else "pass" end end'
-
-# Tiered CI in the Actions fallback (#1329): the latest run per workflow that
-# FAILED, one id per line, so its jobs can be read. And the excusal read of one
-# such run: `excused` only when it has a failing job and every failing job is
-# ignored. A run that failed with no failing job stays a failure.
-JQ_RUNS_FAILED='group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
-  | .[] | select(.conclusion == "failure") | .databaseId'
-JQ_JOBS_EXCUSED='[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled"
-    or .conclusion == "timed_out" or .conclusion == "action_required"
-    or .conclusion == "startup_failure") | .name] as $bad
-  | if ($bad | length) > 0 and all($bad[]; . as $n | any('"$ignored_gen"'; . == $n))
-    then "excused" else "failed" end'
-
-# Cross-check for a checks-mode pass (#1338): `active` when the latest run of
-# any workflow on the head is unfinished (a rerun re-queues its run), else
-# `idle` — including zero runs, which says nothing about external CI. A full
-# page is `truncated`, for the same reason as JQ_RUNS.
-JQ_RUNS_ACTIVE='if length >= '"$RUNS_LIMIT"' then "truncated" else
-  group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
-  | if any(.[]; .status != "completed") then "active" else "idle" end end'
-
-# The exact refusal gh relays when a fine-grained PAT reads the checks API. The
-# fallback keys on THIS phrase only — a bare "403" also matches a rate limit,
-# which the Actions API would hit just the same.
-PAT_REFUSAL="Resource not accessible by personal access token"
-
+# --- Calling gh ------------------------------------------------------------------
 # --repo forwarded to every gh call. The `+` expansion keeps an empty array safe
 # under `set -u` on bash 3.2.
 repo_args=()
@@ -782,6 +619,81 @@ $GH_ERR
 EOF
     return 1
 }
+
+# --- Repo config -----------------------------------------------------------------
+# What the repo declares, from the PR's base branch (ci-wait-config.sh). After the
+# flags/env, so it can see what the caller ignored; before the JQ_* strings below,
+# which embed the names.
+cli_required_n=$required_n
+# `if`, not `||`: that would switch errexit off inside the loader.
+if [ -z "$repo" ]; then cw_load_config; fi
+[ -n "$ignored_gen" ] || ignored_gen="empty"
+
+# --- One poll --------------------------------------------------------------------
+# Reduce every check to one word with gh's own --jq, so no jq binary is needed.
+# Order matters: a failure wins over pending (a red check is final regardless of
+# what is still running), and the empty list is pending, never pass.
+# A declared required check (#1338) that is not listed at all is pending: the
+# failure rule still comes first, so a red listed check stays final.
+JQ_REDUCE='map(select(.name as $n | any('"$ignored_gen"'; . == $n) | not))
+  | . as $all | map(.bucket) | if length == 0 then "pending"
+  elif any(.[]; . == "fail" or . == "cancel") then "fail"
+  elif any(.[]; . == "pending") then "pending"
+  elif ['"$required_jq"'] - ($all | map(.name)) | length > 0 then "pending"
+  else "pass" end'
+
+# Actions-runs reduction for the fallback. First keep only the LATEST run per
+# workflow (by createdAt): one SHA routinely carries several runs of the same
+# workflow — a push + pull_request double trigger, or a re-dispatch after a
+# cancel — and an older red run beside a newer green one must not fail the PR.
+# "Same workflow" is name AND workflowDatabaseId: two workflow FILES may share a
+# `name:`, and keying on the name alone would let one file's newer green run
+# hide the other file's red one.
+# Then the same precedence as JQ_REDUCE: a red run is final, anything
+# unfinished is pending, and ZERO runs is pending — a head commit whose
+# workflows have not started yet must never read as green. Green is an
+# ALLOWLIST (success/skipped/neutral): a conclusion this file does not know
+# (`stale`, or one GitHub adds later) waits rather than passes.
+#
+# The read is ONE page of RUNS_LIMIT runs. A full page may be truncated, and a
+# workflow whose latest run failed could then sit past it — the reduction would
+# never see the failure and read green. So a full page is the word `truncated`,
+# which fails loud: an incomplete read must never look like a complete one.
+RUNS_LIMIT=1000
+JQ_RUNS='if length >= '"$RUNS_LIMIT"' then "truncated" else
+  group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
+  | if length == 0 then "pending"
+  elif any(.[]; .conclusion == "failure" or .conclusion == "cancelled"
+    or .conclusion == "timed_out" or .conclusion == "action_required"
+    or .conclusion == "startup_failure") then "fail"
+  elif any(.[]; .status != "completed" or (.conclusion != "success"
+    and .conclusion != "skipped" and .conclusion != "neutral")) then "pending"
+  else "pass" end end'
+
+# Tiered CI in the Actions fallback (#1329): the latest run per workflow that
+# FAILED, one id per line, so its jobs can be read. And the excusal read of one
+# such run: `excused` only when it has a failing job and every failing job is
+# ignored. A run that failed with no failing job stays a failure.
+JQ_RUNS_FAILED='group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
+  | .[] | select(.conclusion == "failure") | .databaseId'
+JQ_JOBS_EXCUSED='[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled"
+    or .conclusion == "timed_out" or .conclusion == "action_required"
+    or .conclusion == "startup_failure") | .name] as $bad
+  | if ($bad | length) > 0 and all($bad[]; . as $n | any('"$ignored_gen"'; . == $n))
+    then "excused" else "failed" end'
+
+# Cross-check for a checks-mode pass (#1338): `active` when the latest run of
+# any workflow on the head is unfinished (a rerun re-queues its run), else
+# `idle` — including zero runs, which says nothing about external CI. A full
+# page is `truncated`, for the same reason as JQ_RUNS.
+JQ_RUNS_ACTIVE='if length >= '"$RUNS_LIMIT"' then "truncated" else
+  group_by([.workflowName, .workflowDatabaseId]) | map(max_by(.createdAt))
+  | if any(.[]; .status != "completed") then "active" else "idle" end end'
+
+# The exact refusal gh relays when a fine-grained PAT reads the checks API. The
+# fallback keys on THIS phrase only — a bare "403" also matches a rate limit,
+# which the Actions API would hit just the same.
+PAT_REFUSAL="Resource not accessible by personal access token"
 
 # resolve_head — print the PR's current head SHA (gh pr view headRefOid). Any
 # failure, or an answer that is not a full SHA, is exit 3: an unpinned verdict
@@ -1040,7 +952,7 @@ while :; do
         if [ "$polled" = pat-refused ]; then
             source="actions"
             command printf '%s\n' "ci-wait: checks API refused this token (fine-grained PAT: checks=read is App-only); falling back to GitHub Actions runs on the PR head — commit statuses and third-party app checks are NOT covered (--require-checks-api disables this)" >&2
-            # The file's allow_unverified_required covers only its OWN
+            # A file's allow_unverified_required covers only the files' OWN
             # declarations (#1342); a flag/env name needs the flag/env opt-in.
             if [ "$allow_unverified" = 0 ] && { [ "$cli_required_n" -gt 0 ] ||
                 { [ "$file_required_n" -gt 0 ] && [ "$file_allow_unverified" = 0 ]; }; }; then
@@ -1050,14 +962,14 @@ while :; do
                     "$required_n" "$required_jq" >&2
                 # File-only declarations have a repo-level opt-in too; say so.
                 [ "$cli_required_n" -gt 0 ] ||
-                    command printf 'ci-wait: every declaration here comes from .claude/ci-wait.yml — its allow_unverified_required: true opts in for its own names\n' >&2
+                    command printf "ci-wait: every declaration here comes from %s — '%s' on the PR's base branch opts in for those names\n" "$file_required_by" "$file_opt_in" >&2
                 exit 3
             fi
             # Name the opt-in that actually applied, so a required_verified=0
             # is traced to the flag/env or to the checked-in file.
             opt_in_by="--allow-unverified-required"
             [ "$allow_unverified" = 1 ] ||
-                opt_in_by=".claude/ci-wait.yml allow_unverified_required: true"
+                opt_in_by="$file_opt_in"
             [ "$required_n" -eq 0 ] ||
                 command printf 'ci-wait: the Actions fallback cannot see job names, so the %s required check(s) cannot be verified — judging by workflow runs only (%s); the result carries required_verified=0\n' "$required_n" "$opt_in_by" >&2
         fi

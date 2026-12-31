@@ -146,6 +146,14 @@ test_key_without_a_variable() {
     done
 }
 
+test_bool_values() {
+    fresh
+    toml "$REPO" '[ci_wait]\nallow_unverified_required = true # why\n'
+    expect "true" 0 "true" get ci_wait.allow_unverified_required
+    toml "$REPO" '[ci_wait]\nallow_unverified_required=false\n'
+    expect "false" 0 "false" get ci_wait.allow_unverified_required
+}
+
 # A partial table would read as a complete one.
 test_list_command_refuses() {
     local rt

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-wait-platform — the forge dispatch for ci-wait.sh (#1450). Sourced, not
 # executed: ci-wait.sh calls cw_platform_dispatch "$@" before it reads its own
-# arguments, env, or .claude/ci-wait.yml.
+# arguments, env, or the repo's settings.
 #
 # On a GitLab remote the waiter is ci-wait-gitlab.sh (#1432), same contract and
 # exit codes, so callers keep ONE recipe: `ci-wait.sh {pr} --level N
@@ -10,7 +10,7 @@
 # untouched; on gh it returns and ci-wait.sh runs exactly as before.
 #
 # A GitHub-only declaration is a usage error on glab, never silently dropped:
-# a dropped --require-check (or REQUIRED_CHECKS env, or the repo file's
+# a dropped --require-check (or REQUIRED_CHECKS env, or a repo file's
 # required_checks) would let a wait pass without the gate it named. Options that
 # only LOOSEN the wait (the ignore/unverified env vars) are dropped with a note:
 # GitLab waits on every pipeline, which is already the stricter reading. Flags
@@ -18,7 +18,8 @@
 # shell runs, while a flag on THIS command line is a request it cannot honour,
 # so every GitHub-only flag (--allow-unverified-required too) is exit 2.
 #
-# Needs ci-wait.sh's die_usage, safe_text and excerpt. bash-3.2 clean; coreutils via `command`.
+# Needs ci-wait.sh's die_usage, safe_text and excerpt, and cr_repo_value
+# (librarian-config-ref.sh). bash-3.2 clean; coreutils via `command`.
 
 # The gh/glab rule (origin by name, host-only `gitlab.` match, gh default)
 # lives in forge-platform.sh, shared with label-transition, premise-check and
@@ -33,8 +34,10 @@ die_config() {
     exit 3
 }
 
-# cw_locate_config — set config_file to <checkout>/.claude/ci-wait.yml, or ""
-# when there is no checkout or no file (moved from ci-wait.sh, #1450).
+# cw_locate_config — set config_root to the checkout's root, or "" when there is no
+# checkout, and config_file to its .claude/ci-wait.yml, or "" when there is no file.
+# For what is asked about the checkout itself: a GitHub wait reads the settings from
+# the PR's base branch (ci-wait-config.sh, #1870).
 # Only "not a git repository" (or a bare repo) means there is no checkout to
 # configure; inside a non-bare .git dir the main work tree is read. Any other
 # git failure (dubious ownership, no git) could be hiding a declaration (#1342);
@@ -42,6 +45,7 @@ die_config() {
 cw_locate_config() {
     local top top_rc top_err common
     config_file=""
+    config_root=""
     # stdout only: a warning git prints on SUCCESS must not corrupt the path.
     # stderr is re-read only on failure, to tell "not a repo" from the rest.
     top_rc=0
@@ -83,6 +87,7 @@ cw_locate_config() {
     elif [ ! -d "$top" ]; then
         die_config "git rev-parse --show-toplevel printed '$top', not a directory"
     fi
+    config_root="$top"
     # -L too: a dangling symlink fails -e but is still a declaration gone wrong.
     if [ -n "$top" ] && { [ -e "$top/.claude/ci-wait.yml" ] || [ -L "$top/.claude/ci-wait.yml" ]; }; then
         config_file="$top/.claude/ci-wait.yml"
@@ -144,9 +149,24 @@ yaml_scalar() {
     return 1
 }
 
-# cw_config_requires_checks — exit 0 when the located ci-wait.yml declares
-# required_checks in any shape ci-wait.sh would honour OR reject (#1450: on
-# GitLab a declaration, even a malformed one, is never silently dropped).
+# cw_has_toml — whether the checkout cw_locate_config found has a librarian.toml, or a
+# .librarian.toml, which the loader refuses.
+cw_has_toml() {
+    local f
+    [ -n "$config_root" ] || return 1
+    for f in "$config_root/librarian.toml" "$config_root/.librarian.toml"; do
+        if [ -e "$f" ] || [ -L "$f" ]; then return 0; fi
+    done
+    return 1
+}
+
+# cw_config_requires_checks — exit 0 when the checkout declares required checks, and
+# set config_declares to the file and key. Read from the checkout, not from a base
+# branch: on GitLab the key gates nothing, so it is only reported as a mistake.
+#
+# librarian.toml decides if it sets the key (#1870). Otherwise the located ci-wait.yml
+# does, in any shape ci-wait.sh would honour OR reject (#1450: on GitLab a
+# declaration, even a malformed one, is never silently dropped).
 #
 # The rule is inverted on purpose (#1471): every non-comment line naming the
 # key refuses — indented, ` :`-spaced, BOM-prefixed, quoted, duplicated — except
@@ -156,8 +176,18 @@ yaml_scalar() {
 # when it is indented or starts with `-` (the YAML list/block forms, which
 # ci-wait.sh rejects). A commented-out key is skipped like every comment.
 cw_config_requires_checks() {
-    local line t u v after_empty=0 seen=0
+    local line t u v rows after_empty=0 seen=0
     cw_locate_config
+    if cw_has_toml; then
+        rows="$(cd "$config_root" && "${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list)" ||
+            die_config "$config_root/librarian.toml is unusable"
+        if cr_repo_value ci_wait.required_checks "$rows"; then
+            config_declares="librarian.toml declares ci_wait.required_checks"
+            [ "$CR_VALUE" != "[]" ]
+            return
+        fi
+    fi
+    config_declares=".claude/ci-wait.yml declares required_checks"
     [ -n "$config_file" ] || return 1
     if v="$(yaml_scalar required_checks "$config_file")"; then
         [ -n "$v" ] && return 0
@@ -252,7 +282,7 @@ cw_platform_dispatch() {
         *) die_usage "LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API has no GitLab meaning; unset it, or pass --platform gh" ;;
     esac
     if cw_config_requires_checks; then
-        die_usage ".claude/ci-wait.yml declares required_checks, which has no GitLab meaning (every pipeline for the head must pass); remove the key on a GitLab repo, or pass --platform gh"
+        die_usage "$config_declares, which has no GitLab meaning (every pipeline for the head must pass); remove the key on a GitLab repo, or pass --platform gh"
     fi
     a="${LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED:-0}"
     if [ -n "${LIBRARIAN_CI_WAIT_IGNORED_CHECKS:-}" ] || [ "$a" != 0 ]; then

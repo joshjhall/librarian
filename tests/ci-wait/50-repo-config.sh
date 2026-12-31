@@ -1,67 +1,21 @@
 # shellcheck shell=bash
-# ci-wait.sh repo config: .claude/ci-wait.yml (#1342).
+# ci-wait.sh repo config: the deprecated .claude/ci-wait.yml (#1342). Which branch it is
+# read from, and librarian.toml, are 55-base-config.sh's.
 #
 # Sourced, not executed: dispatched by tests/validate-ci-wait.sh, which sources
 # the shared stubs/helpers (tests/lib/ci-wait-sandbox.sh) first.
 #
 # The declaration has to reach the waiter with NO recipe change, from inside a
-# linked worktree (where a golem runs), so the fixture commits the file to a
-# sandbox repo and runs ci-wait.sh from a `git worktree add` of it.
+# linked worktree (where a golem runs), so mk_cfg commits the file to a sandbox
+# repo's base branch and the cases run from a `git worktree add` of it.
 
-ONLY_BUILD='[{"bucket":"pass","name":"build"}]'
-WITH_GATE='[{"bucket":"pass","name":"build"},{"bucket":"pass","name":"Merge gate"}]'
-
-# mk_config_repo <yml-body> — a sandbox repo with .claude/ci-wait.yml committed,
-# plus a linked worktree of it. Sets CFG_MAIN and CFG_WT.
-mk_config_repo() {
-    CFG_MAIN="$(command mktemp -d "$SB/cfg.XXXXXX")"
-    CFG_WT="$CFG_MAIN.wt"
-    command mkdir -p "$CFG_MAIN/.claude"
-    command printf '%s\n' "$1" >"$CFG_MAIN/.claude/ci-wait.yml"
-    cfg_git init -q &&
-        cfg_git add .claude/ci-wait.yml &&
-        cfg_git -c user.name=t -c user.email=t@t commit -q -m cfg &&
-        cfg_git worktree add -q -b wt "$CFG_WT"
-}
-
-# mk_cfg <yml-body> — mk_config_repo, asserting it worked: a sandbox that could
-# not be built must FAIL the case, never return early as a silent pass.
-mk_cfg() {
-    local rc=0
-    mk_config_repo "$1" || rc=$?
-    assert_exit 0 "$rc" "sandbox repo + linked worktree built"
-    return "$rc"
-}
-
-cfg_git() {
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$CFG_MAIN" "$@" >/dev/null 2>&1
-}
-
-# run_cfg <cwd> <env-assignments>... -- <args>... — run_cw from <cwd>, with the
-# opt-in and declaration envs scrubbed so an operator's exports cannot decide.
-run_cfg() {
-    local cwd="$1" envs=()
-    shift
-    while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
-        envs+=("$1")
-        shift
-    done
-    [ "$#" -gt 0 ] || {
-        command printf 'run_cfg: missing the -- separator\n' >&2
-        return 2
-    }
-    shift
-    RC=0
-    OUT="$(CIW_CWD="$cwd" cw_env env -uLIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED \
-        -uLIBRARIAN_CI_WAIT_REQUIRED_CHECKS -uLIBRARIAN_CI_WAIT_IGNORED_CHECKS \
-        ${envs[@]+"${envs[@]}"} "$CW" "$@" --interval 0 2>&1)" || RC=$?
-}
+# mk_cfg <yml-body> — mk_base_repo with that .claude/ci-wait.yml.
+mk_cfg() { mk_base_repo .claude/ci-wait.yml "$1"; }
 
 # AC3: the committed file reaches the waiter from inside a linked worktree.
 test_repo_config_reaches_worktree() {
     need_jq || return 0
     mk_cfg 'required_checks: Merge gate' || return 0
-    assert_file_exists "$CFG_WT/.claude/ci-wait.yml" "the worktree carries the committed file"
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "an unlisted file-declared check is pending, never pass"
@@ -85,16 +39,18 @@ test_repo_config_absent_is_unchanged() {
     assert_exit 0 "$RC" "not a git repo: nothing declared"
     assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- outside a repo"
     assert_not_contains "$OUT" "ci-wait.yml" "no announcement outside a repo"
-    mk_cfg 'required_checks: Merge gate' || return 0
-    command rm -f "$CFG_WT/.claude/ci-wait.yml"
+    mk_base_repo || return 0
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_exit 0 "$RC" "a repo with no file: nothing declared"
     assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- with no file"
+    assert_not_contains "$OUT" "deprecated" "and no deprecation notice"
+    mk_cfg 'required_checks: Merge gate' || return 0
     reset "$ONLY_BUILD"
     run_cfg "$CFG_MAIN" -- 7 --level 3 --repo o/r
     assert_exit 0 "$RC" "--repo names another repository: the file is not read"
     assert_not_contains "$OUT" "ci-wait.yml" "no announcement under --repo"
+    assert_true "[ ! -e \"$SB/base.log\" ]" "and the base is not looked up"
 }
 
 test_repo_config_comma_list() {
@@ -145,7 +101,7 @@ test_repo_config_pat_fallback() {
     runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_refused "file declaration, key absent"
-    assert_contains "$OUT" "its allow_unverified_required: true opts in" \
+    assert_contains "$OUT" "'.claude/ci-wait.yml allow_unverified_required: true' on the PR's base branch opts in" \
         "a file-only refusal names the file's opt-in too"
     mk_cfg "required_checks: Merge gate
 allow_unverified_required: false" || return 0
@@ -198,7 +154,7 @@ required_checks: Deploy" 'required_checks: "Merge gate' \
         reset "$ONLY_BUILD"
         run_cfg "$CFG_WT" -- 7 --level 3
         assert_exit 2 "$RC" "malformed ci-wait.yml is a usage error: $(command printf '%s' "$body" | command tr '\n' '|')"
-        assert_contains "$OUT" "ci-wait: .claude/ci-wait.yml:" "the error names the file to fix"
+        assert_contains "$OUT" "ci-wait: .claude/ci-wait.yml: " "the error names the file to fix"
         assert_equals "0" "$(polls)" "and stops before polling"
     done
     # The list form gets the hint that names its fix, not just "empty".
@@ -429,41 +385,31 @@ STUB
     assert_contains "$OUT" "dubious ownership" "the git error is quoted"
     assert_not_contains "$OUT" "result=" "no verdict reaches stdout"
     assert_equals "0" "$(polls)" "and stops before polling"
-    # git succeeding with a toplevel that is not a directory.
-    command cat >"$gitstub/git" <<STUB
-#!/usr/bin/env bash
-echo "$SB/no-such-dir"
-STUB
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_WT" PATH="$gitstub:$STUB_BIN:$PATH" -- 7 --level 3
-    assert_exit 3 "$RC" "a non-directory toplevel fails closed"
-    assert_contains "$OUT" "not a directory" "the error says why"
-    # A directory where the file should be.
-    command rm -f "$CFG_WT/.claude/ci-wait.yml"
-    command mkdir "$CFG_WT/.claude/ci-wait.yml"
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_WT" -- 7 --level 3
-    assert_exit 3 "$RC" "a non-file ci-wait.yml fails closed"
-    assert_contains "$OUT" "is not a readable file" "the error names the problem"
-    # A dangling symlink is still a declaration gone wrong.
-    command rmdir "$CFG_WT/.claude/ci-wait.yml"
-    command ln -s "$SB/no-such-file" "$CFG_WT/.claude/ci-wait.yml"
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_WT" -- 7 --level 3
-    assert_exit 3 "$RC" "a dangling ci-wait.yml symlink fails closed"
-    # An unreadable file — only meaningful when not root (root reads anything).
-    command rm -f "$CFG_WT/.claude/ci-wait.yml"
-    command printf 'required_checks: Merge gate\n' >"$CFG_WT/.claude/ci-wait.yml"
-    command chmod 000 "$CFG_WT/.claude/ci-wait.yml"
-    if [ -r "$CFG_WT/.claude/ci-wait.yml" ]; then
-        command chmod 644 "$CFG_WT/.claude/ci-wait.yml"
-        skip_test "chmod 000 case: running as root, every file is readable"
-        return 0
-    fi
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_WT" -- 7 --level 3
-    command chmod 644 "$CFG_WT/.claude/ci-wait.yml"
-    assert_exit 3 "$RC" "an unreadable ci-wait.yml fails closed"
+    # What is at the base's path but is not a file: never "nothing declared".
+    local kind blob
+    for kind in directory symlink submodule missing; do
+        mk_cfg 'required_checks: Merge gate' || return 0
+        case "$kind" in
+            directory) cfg_base .claude/ci-wait.yml/x y ;;
+            symlink)
+                command ln -sf ../elsewhere.yml "$CFG_MAIN/.claude/ci-wait.yml"
+                cfg_git add -A && cfg_git commit -q -m link && cfg_git update-ref refs/remotes/origin/main HEAD
+                ;;
+            submodule)
+                cfg_git update-index --add --cacheinfo "160000,$SHA_A,.claude/ci-wait.yml" &&
+                    cfg_git commit -q -m sub && cfg_git update-ref refs/remotes/origin/main HEAD
+                ;;
+            missing) # a partial or damaged clone: the tree is there, the file is not
+                blob="$(command git -C "$CFG_MAIN" rev-parse HEAD:.claude/ci-wait.yml)"
+                command rm -f "${CFG_MAIN:?}/.git/objects/${blob:0:2}/${blob:2}"
+                ;;
+        esac
+        reset "$ONLY_BUILD"
+        run_cfg "$CFG_WT" -- 7 --level 3
+        assert_exit 3 "$RC" "$kind at the base's ci-wait.yml: refused"
+        assert_contains "$OUT" ".claude/ci-wait.yml" "$kind: the file is named"
+        assert_equals "0" "$(polls)" "$kind: and stops before polling"
+    done
 }
 
 # The pure-bash parser's other branches: CRLF, single quotes, column-0 keys,
@@ -498,7 +444,7 @@ test_repo_config_parser_shapes() {
     assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- with no names"
 }
 
-# A git that SUCCEEDS but warns on stderr must not corrupt the toplevel path
+# A git that SUCCEEDS but warns on stderr must not corrupt what is read
 # (cycle-2 review): the declaration is still read.
 test_repo_config_git_warning_on_success() {
     need_jq || return 0
@@ -509,7 +455,7 @@ test_repo_config_git_warning_on_success() {
     command cat >"$gitstub/git" <<STUB
 #!/usr/bin/env bash
 echo "warning: some advisory" >&2
-echo "$CFG_WT"
+exec "$(command -v git)" "\$@"
 STUB
     command chmod +x "$gitstub/git"
     reset "$ONLY_BUILD"
@@ -519,24 +465,25 @@ STUB
 }
 
 # AC1: librarian's OWN committed file declares the gate — every other case here
-# uses a synthetic fixture, so this is what fails if the real file regresses.
+# uses a synthetic fixture, so this is what fails if the real file regresses. As the
+# base of a sandbox repo, because CI may clone this one without origin/main.
 test_repo_config_librarian_declares_merge_gate() {
     need_jq || return 0
     assert_file_exists "$REPO_ROOT/.claude/ci-wait.yml" "librarian commits .claude/ci-wait.yml"
+    mk_cfg "$(command cat "$REPO_ROOT/.claude/ci-wait.yml")" || return 0
     reset "$ONLY_BUILD"
-    run_cfg "$REPO_ROOT" -- 7 --level 2
+    run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "with only 'build' listed, librarian's wait is pending"
     assert_contains "$OUT" ".claude/ci-wait.yml requires: Merge gate" "it declares Merge gate"
     assert_equals "1" "$(val required_verified "$OUT")" "judged by the checks API"
 }
 
-# A bare repo or a cwd inside .git: git says "must be run in a work tree", but
-# gh still resolves the PR there (measured on PR #1403), so the waiter must not
-# newly refuse (AC2). A bare repo has no file; inside .git, the main work tree's
-# declaration applies — including from a linked worktree's gitdir.
+# A bare repo or a cwd inside .git: gh still resolves the PR there (measured on PR
+# #1403), so the waiter must not newly refuse (AC2). A bare repo declares nothing.
+# Elsewhere the base branch is the same wherever the wait runs, so every layout reads it.
 test_repo_config_bare_and_git_dir() {
     need_jq || return 0
-    local bare="$SB/bare.git"
+    local bare="$SB/bare.git" gd="$SB/sep-gd" cwd
     command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git init -q --bare "$bare" >/dev/null 2>&1
     assert_file_exists "$bare/HEAD" "a bare sandbox repo was built"
     reset "$ONLY_BUILD"
@@ -544,64 +491,18 @@ test_repo_config_bare_and_git_dir() {
     assert_exit 0 "$RC" "a bare repo declares nothing: unchanged, not exit 3"
     assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- in a bare repo"
     mk_cfg 'required_checks: Merge gate' || return 0
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_MAIN/.git" -- 7 --level 2
-    assert_exit 8 "$RC" "inside a non-bare .git, the main work tree's declaration applies"
-    assert_contains "$OUT" "requires: Merge gate" "the declaration is announced"
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_MAIN/.git/worktrees/$(command basename "$CFG_WT")" -- 7 --level 2
-    assert_exit 8 "$RC" "a linked worktree's gitdir reads the main work tree's declaration"
-    # Inside a plain .git with NO declaration: unchanged (AC2).
-    command rm -f "$CFG_MAIN/.claude/ci-wait.yml"
-    reset "$ONLY_BUILD"
-    run_cfg "$CFG_MAIN/.git" -- 7 --level 3
-    assert_exit 0 "$RC" "inside a .git whose work tree declares nothing: unchanged"
-    assert_equals "-" "$(val required_verified "$OUT")" "required_verified=- there"
-}
-
-# A gitdir that is NOT a plain <worktree>/.git (here --separate-git-dir) does not
-# name its work tree by position: refuse rather than guess (PR #1403 review).
-test_repo_config_unusual_gitdir_fails_closed() {
-    need_jq || return 0
-    local wt="$SB/sep-wt" gd="$SB/sep-gd"
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git init -q --separate-git-dir "$gd" "$wt" >/dev/null 2>&1
-    assert_file_exists "$gd/HEAD" "a --separate-git-dir sandbox was built"
-    command mkdir -p "$wt/.claude"
-    command printf 'required_checks: Merge gate\n' >"$wt/.claude/ci-wait.yml"
-    reset "$ONLY_BUILD"
-    run_cfg "$gd" -- 7 --level 3
-    assert_exit 3 "$RC" "inside a separate gitdir the work tree is unknown: fail closed"
-    assert_contains "$OUT" "not a <worktree>/.git layout" "the refusal says why"
-    assert_not_contains "$OUT" "result=" "no verdict reaches stdout"
-    # From the work tree itself the declaration is read normally.
-    reset "$ONLY_BUILD"
-    run_cfg "$wt" -- 7 --level 2
-    assert_exit 8 "$RC" "from the separate-gitdir work tree the declaration applies"
-}
-
-# core.worktree: from inside the .git, `git rev-parse --show-toplevel` SUCCEEDS
-# and names the configured work tree (measured on PR #1403), so the waiter reads
-# THAT tree's declaration, not the .git's parent. Pins the path cycle 6 asked
-# about: a guess at the parent here would read the wrong file.
-test_repo_config_core_worktree_reads_configured_tree() {
-    need_jq || return 0
-    local repo="$SB/cwt-repo" elsewhere="$SB/cwt-elsewhere"
-    command mkdir -p "$repo" "$elsewhere/.claude"
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git init -q "$repo" >/dev/null 2>&1
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$repo" config core.worktree "$elsewhere" >/dev/null 2>&1
-    assert_file_exists "$repo/.git/HEAD" "a core.worktree sandbox repo was built"
-    command printf 'required_checks: Deploy\n' >"$elsewhere/.claude/ci-wait.yml"
-    reset "$ONLY_BUILD"
-    run_cfg "$repo/.git" -- 7 --level 2
-    assert_exit 8 "$RC" "the configured work tree's declaration applies (Deploy unlisted: pending)"
-    assert_contains "$OUT" "requires: Deploy" "it is the configured tree's file that was read"
-    # A declaration beside the .git, outside the configured tree, is NOT git's
-    # work tree and is not read.
-    command rm -f "$elsewhere/.claude/ci-wait.yml"
-    command mkdir -p "$repo/.claude"
-    command printf 'required_checks: Merge gate\n' >"$repo/.claude/ci-wait.yml"
-    reset "$ONLY_BUILD"
-    run_cfg "$repo/.git" -- 7 --level 3
-    assert_exit 0 "$RC" "the .git's parent is not the work tree here: nothing declared"
-    assert_not_contains "$OUT" "requires:" "the parent's file is not read"
+    for cwd in "$CFG_MAIN/.git" "$CFG_MAIN/.git/worktrees/$(command basename "$CFG_WT")"; do
+        reset "$ONLY_BUILD"
+        run_cfg "$cwd" -- 7 --level 2
+        assert_exit 8 "$RC" "${cwd#"$CFG_MAIN/"}: the base's declaration applies"
+        assert_contains "$OUT" "requires: Merge gate" "${cwd#"$CFG_MAIN/"}: and is announced"
+    done
+    # A gitdir that does not name its work tree by position. It used to be refused.
+    command mv "$CFG_MAIN/.git" "$gd"
+    command printf 'gitdir: %s\n' "$gd" >"$CFG_MAIN/.git"
+    for cwd in "$gd" "$CFG_MAIN"; do
+        reset "$ONLY_BUILD"
+        run_cfg "$cwd" -- 7 --level 2
+        assert_exit 8 "$RC" "separate gitdir, from ${cwd##*/}: the base's declaration applies"
+    done
 }

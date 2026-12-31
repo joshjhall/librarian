@@ -6,7 +6,7 @@
 #
 # Columns, TAB-separated: key, type, scope, env, default, description.
 #   key      <table>.<name>
-#   type     string | list | int:MIN-MAX
+#   type     string | list | bool | int:MIN-MAX
 #   scope    which file may set it: system | repo | both | both:min (integers only:
 #            the smaller value wins, so a repo can lower the host's but not raise it)
 #   env      the variable that overrides it, or `-` for none
@@ -51,6 +51,8 @@ ci_wait.max_extensions	int:0-1000	system	LIBRARIAN_CI_WAIT_MAX_EXTENSIONS	2	Extr
 ci_wait.poll_timeout	int:1-86400	system	LIBRARIAN_CI_WAIT_POLL_TIMEOUT	60	Limit in seconds on one `gh` or `glab` call of the CI wait
 ci_wait.full_run_poll_timeout	int:1-86400	system	LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT	60	Limit in seconds on one `gh` call of `ci-full-run.sh`
 ci_wait.probe_timeout	int:1-86400	system	LIBRARIAN_WAIT_PROBE_TIMEOUT	30	Limit in seconds on one probe of the other `wait-*.sh` scripts and `merge-when-green.sh`
+ci_wait.required_checks	list	repo	-	-	Display names of the checks that must be listed before CI may pass. Read from the PR's base branch
+ci_wait.allow_unverified_required	bool	repo	-	-	`true` lets a token that cannot read checks judge the wait by workflow runs, for the names in `ci_wait.required_checks` only. Read from the PR's base branch
 ci_tiering.full_run_workflow	string	repo	-	-	Workflow file that runs the repo's full CI, such as `ci.yml`. Setting any `ci_tiering` key says that the repo narrows its CI on a PR
 ci_tiering.merge_gate_check	string	repo	-	-	Display name of the check that is red on a narrowed run by design
 ci_tiering.auto_retry_job	string	repo	-	-	Display name of the job whose run is retried automatically when it never got a runner; needs the next key and `ci_tiering.merge_gate_check`

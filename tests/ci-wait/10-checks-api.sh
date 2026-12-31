@@ -180,6 +180,8 @@ test_extend_without_numeric_k_fails_loud() {
     command cp "$CW" "$REPO_ROOT/plugins/workflow/scripts/bounded-run.sh" \
         "$REPO_ROOT/plugins/workflow/scripts/pr-conflict.sh" \
         "$REPO_ROOT/plugins/workflow/scripts/ci-wait-platform.sh" \
+        "$REPO_ROOT/plugins/workflow/scripts/ci-wait-config.sh" \
+        "$REPO_ROOT/plugins/workflow/scripts/librarian-config-ref.sh" \
         "$REPO_ROOT/plugins/workflow/scripts/forge-platform.sh" \
         "$REPO_ROOT/plugins/workflow/scripts/librarian-config-env.sh" "$d/"
     command printf '#!/usr/bin/env bash\necho verdict=extend\necho ceiling_min=45\necho extensions_used=\n' \

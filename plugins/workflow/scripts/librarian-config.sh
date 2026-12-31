@@ -249,6 +249,10 @@ from_text() {
             check_text "$1" "$3"
             OUT="$1"
             ;;
+        bool)
+            case "$1" in true | false) ;; *) die_config "$3: must be true or false" ;; esac
+            OUT="$1"
+            ;;
         *)
             check_int "$1" "$2" "$3"
             OUT="$1"
@@ -264,6 +268,7 @@ PAIR_RE="^([A-Za-z0-9_-]+)[ $TAB]*=[ $TAB]*(.*)\$"
 BASIC_RE='^"([^"\\]*)"(.*)$'
 LITERAL_RE="^'([^']*)'(.*)\$"
 NUMBER_RE='^(0|-?[1-9][0-9]*)(.*)$'
+BOOL_RE='^(true|false)(.*)$'
 
 WHERE="" # "<file>: line N", for messages
 REST=""  # the unparsed remainder of the line
@@ -312,7 +317,7 @@ take_array() { # REST starts after `[`; sets VAL
     REST="${REST:1}"
 }
 
-# take_value — consumes REST; sets KIND (string|list|int) and VAL.
+# take_value — consumes REST; sets KIND (string|list|int|bool) and VAL.
 take_value() {
     if take_string; then
         KIND=string
@@ -323,6 +328,10 @@ take_value() {
         take_array
     elif [[ "$REST" =~ $NUMBER_RE ]]; then
         KIND=int
+        VAL="${BASH_REMATCH[1]}"
+        REST="${BASH_REMATCH[2]}"
+    elif [[ "$REST" =~ $BOOL_RE ]]; then
+        KIND=bool
         VAL="${BASH_REMATCH[1]}"
         REST="${BASH_REMATCH[2]}"
     else

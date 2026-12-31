@@ -35,7 +35,7 @@ test_suite "ci-wait.sh --ignore-check (#1329)"
 
 SB="$(command mktemp -d "${TMPDIR:-/tmp}/ci-wait-ignore-test.XXXXXX")"
 trap 'command rm -rf "$SB"' EXIT
-# ci-wait.sh reads <git toplevel of cwd>/.claude/ci-wait.yml (#1342); run from a
+# ci-wait.sh reads the settings of the repo it runs in (#1342); run from a
 # non-git dir so the repo's own declaration cannot leak into these cases. The
 # GIT_* unset matters for the same reason: a hook-exported GIT_DIR/GIT_WORK_TREE
 # would point that lookup back at this repo whatever the cwd (same list as
