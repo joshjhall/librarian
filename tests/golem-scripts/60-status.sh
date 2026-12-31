@@ -519,7 +519,7 @@ test_status_watch_bad_interval_exits_2() {
 }
 
 # --watch re-renders on the interval: the table appears once per sweep.
-# GOLEM_SWEEP_INTERVAL=1 proves the env override beats the level default (480s at L3).
+# GOLEM_SWEEP_INTERVAL=47 proves the env override beats the level default (480s at L3).
 test_status_watch_loops_with_env_override() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (golem-status table needs jq)"
@@ -531,9 +531,9 @@ test_status_watch_loops_with_env_override() {
 { "golem": "golem-42", "issue": 42, "branch": "feature/issue-42",
   "state": "impl", "phase": "make-it-work", "blocking": false }
 EOF
-    run_in_watch "$sb" 2 GOLEM_SWEEP_INTERVAL=1 -- --watch --level 3
+    run_in_watch "$sb" 2 47 GOLEM_SWEEP_INTERVAL=47 -- --watch --level 3
     assert_exit 0 "$RUN_RC" "the --watch loop keeps sweeping ($WATCH_NOTE)"
-    assert_contains "$RUN_OUT" "Status sweep every 1s (level 3)" \
+    assert_contains "$RUN_OUT" "Status sweep every 47s (level 3)" \
         "header shows the env-override interval, not the L3 default"
     # One table per sweep: proof the loop re-polls rather than rendering once.
     local count
@@ -546,7 +546,7 @@ EOF
 test_status_watch_uses_resolver_default() {
     local sb
     new_sandbox sb
-    run_in_watch "$sb" 1 -- --watch --level 4
+    run_in_watch "$sb" 1 900 -- --watch --level 4
     assert_exit 0 "$RUN_RC" "the --watch loop finishes a sweep ($WATCH_NOTE)"
     assert_contains "$RUN_OUT" "Status sweep every 900s (level 4)" \
         "header shows the L4 resolver default (900s)"
@@ -557,14 +557,33 @@ test_status_watch_uses_resolver_default() {
 test_run_in_watch_reports_a_stalled_loop() {
     local sb STATUS="$WORKDIR/stalled-watch.sh"
     new_sandbox sb
-    command printf 'echo rendered\nsleep 1\nwhile :; do :; done\n' >"$STATUS"
-    WATCH_LIMIT=1 run_in_watch "$sb" 2 -- --watch
+    command printf 'echo rendered\nsleep 47\nwhile :; do :; done\n' >"$STATUS"
+    WATCH_LIMIT=1 run_in_watch "$sb" 2 47 -- --watch
     assert_exit 124 "$RUN_RC" "a loop that never sweeps again is stopped at the limit"
     # Not how many finished: under load even the first may miss a 1s limit.
-    assert_contains "$WATCH_NOTE" "of 2 sweeps, limit 1s" "the note says what stopped it"
-    command printf 'echo rendered\nsleep 1\n' >"$STATUS"
-    run_in_watch "$sb" 2 -- --watch
+    assert_contains "$WATCH_NOTE" "of 2 sweeps of 47s, limit 1s" "the note says what stopped it"
+    command printf 'echo rendered\nsleep 47\n' >"$STATUS"
+    run_in_watch "$sb" 2 47 -- --watch
     assert_exit 1 "$RUN_RC" "a loop that ends by itself after one sweep is a failure"
-    assert_equals "finished 1 of 2 sweeps, limit 60s" "$WATCH_NOTE" "the note says what was missing"
+    assert_equals "finished 1 of 2 sweeps of 47s, limit 60s" "$WATCH_NOTE" "the note says what was missing"
     assert_contains "$RUN_OUT" "rendered" "control: it did render once"
+}
+
+# Only the loop's own sleep is a sweep (#1910): a child's sleep is passed on to the
+# real one, and a loop that sleeps the wrong time never counts as sweeping.
+test_run_in_watch_counts_only_the_loop_sleep() {
+    local sb count STATUS="$WORKDIR/child-sleep-watch.sh"
+    new_sandbox sb
+    # The real sleep rejects the operand; a stub that swallowed the call would not.
+    command printf 'while :; do\necho rendered\nbash -c "sleep bogus" 2>/dev/null || echo passed-on\nsleep 47\ndone\n' >"$STATUS"
+    run_in_watch "$sb" 2 47 -- --watch
+    assert_exit 0 "$RUN_RC" "a child's sleep does not disturb the loop ($WATCH_NOTE)"
+    count="$(command grep -c '^rendered$' <<<"$RUN_OUT")"
+    assert_equals 2 "$count" "a child's sleep is not counted as a sweep"
+    count="$(command grep -c '^passed-on$' <<<"$RUN_OUT")"
+    assert_equals 2 "$count" "a child's sleep reaches the real sleep"
+    command printf 'echo rendered\nwhile :; do sleep 3; done\n' >"$STATUS"
+    WATCH_LIMIT=1 run_in_watch "$sb" 1 47 -- --watch
+    assert_exit 124 "$RUN_RC" "a loop that sleeps the wrong interval fails at the limit"
+    assert_equals "finished 0 of 1 sweeps of 47s, limit 1s" "$WATCH_NOTE" "none of its sleeps counted"
 }

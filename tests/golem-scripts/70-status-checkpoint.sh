@@ -27,7 +27,7 @@ test_status_checkpoint_suppresses_noop_sweep() {
 { "golem": "golem-42", "issue": 42, "branch": "feature/issue-42",
   "state": "impl", "phase": "make-it-work", "blocking": false }
 EOF
-    run_in_watch "$sb" 2 GOLEM_SWEEP_INTERVAL=1 -- --checkpoint --watch --level 3
+    run_in_watch "$sb" 2 47 GOLEM_SWEEP_INTERVAL=47 -- --checkpoint --watch --level 3
     assert_exit 0 "$RUN_RC" "the --checkpoint --watch loop keeps sweeping ($WATCH_NOTE)"
     local table_count
     table_count="$(command printf '%s\n' "$RUN_OUT" | command grep -c '^STATUS CHECKPOINT')"
@@ -494,13 +494,13 @@ test_status_checkpoint_watch_composes() {
     fi
     local sb
     write_two_golem_tracks_sandbox sb
-    run_in_watch "$sb" 1 \
+    run_in_watch "$sb" 1 47 \
         GOLEM_STATUS_DIR=.worktrees/.status \
         CLAUDE_PROJECTS_DIR="$sb/projects" \
-        -- --checkpoint --watch --level 2 --interval 1
+        -- --checkpoint --watch --level 2 --interval 47
     assert_exit 0 "$RUN_RC" "--checkpoint --watch finishes a sweep ($WATCH_NOTE)"
     assert_contains "$RUN_OUT" "STATUS CHECKPOINT" "the watch loop renders the compact table"
-    assert_contains "$RUN_OUT" "Status sweep every 1s" "the sweep banner reports the resolved cadence"
+    assert_contains "$RUN_OUT" "Status sweep every 47s" "the sweep banner reports the resolved cadence"
 }
 
 # A DROP in the cumulative top-level count across sweeps (a fresh session after
@@ -1476,7 +1476,7 @@ EOF
     command printf 'gitdir: /somewhere/.git/worktrees/issue-42\n' >"$sb/.worktrees/issue-42/.git"
     # Nothing waits between sweeps, so age the worktree by hand.
     WATCH_BETWEEN='touch -t 202601010000 .worktrees/issue-42/.git' \
-        run_in_watch "$sb" 2 GOLEM_SWEEP_INTERVAL=1 -- --checkpoint --watch --level 3
+        run_in_watch "$sb" 2 47 GOLEM_SWEEP_INTERVAL=47 -- --checkpoint --watch --level 3
     assert_exit 0 "$RUN_RC" "the --checkpoint --watch loop keeps sweeping over a fallback-ELAPSED golem ($WATCH_NOTE)"
     # .git was written after the JSON, so it is older only if the aging happened.
     assert_true "[ '$sb/.worktrees/issue-42/.git' -ot '$sb/.worktrees/.status/golem-42.json' ]" \
