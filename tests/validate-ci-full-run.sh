@@ -9,7 +9,8 @@
 #
 #   - REUSE only the LATEST pull_request run, and only when it passed. A green
 #     run of another event (the #1454 dispatch) is never reused;
-#   - JOIN an in-flight pull_request run rather than start a second one;
+#   - JOIN an in-flight pull_request run rather than start a second one, and
+#     CANCEL it only when that very attempt is narrowed (#1860);
 #   - RE-RUN a failure whose legs say narrowed, all jobs, and wait until the
 #     attempt number moves. A failure whose legs say full is exit 1, whatever
 #     the attempt number ("Re-run failed jobs" keeps attempt 2 narrowed);
@@ -54,6 +55,7 @@ source_fragments "$SCRIPT_DIR/validate-ci-full-run" \
     10-reuse.sh \
     20-rerun.sh \
     30-join.sh \
+    35-cancel-narrowed.sh \
     40-pin.sh \
     50-conflict.sh \
     60-bound-and-gh.sh \
@@ -75,6 +77,20 @@ run_fragment_test test_mixed_legs_are_classified_by_every_leg "re-run: mixed leg
 run_fragment_test test_lost_rerun_race_joins_the_new_attempt "re-run: losing a re-run race joins the winner's attempt"
 run_fragment_test test_in_flight_run_is_joined "join: an in-flight run is waited on, not duplicated"
 run_fragment_test test_joined_attempt_1_failure_is_rerun "join: a joined attempt-1 failure is re-run"
+run_fragment_test test_in_flight_narrowed_run_is_cancelled_and_rerun "cancel: an in-flight narrowed run is cancelled once and re-run full (#1860)"
+run_fragment_test test_in_flight_full_run_is_never_cancelled "cancel: an in-flight full run is joined, never cancelled"
+run_fragment_test test_unknown_mode_is_read_again_not_cancelled "cancel: an unknown mode is read again on a later poll"
+run_fragment_test test_in_flight_prepush_run_counts_once_started "cancel: a prepush job counts as narrowed only once it started"
+run_fragment_test test_in_flight_prepush_run_is_cancelled_while_running "cancel: a prepush job still running is enough to cancel"
+run_fragment_test test_verdict_after_a_cancel_belongs_to_its_attempt "cancel: after a cancel, only the cancelled attempt is re-run"
+run_fragment_test test_a_second_narrowed_attempt_is_cancelled_too "cancel: a later attempt that is narrowed too is cancelled as well"
+run_fragment_test test_narrowed_attempt_joined_after_a_lost_race_is_cancelled "cancel: a narrowed attempt joined after a lost re-run race is cancelled"
+run_fragment_test test_mode_is_read_from_the_attempt_that_finished "cancel: a finished attempt is judged by its own jobs"
+run_fragment_test test_our_own_rerun_is_never_cancelled "cancel: the re-run this script started is never cancelled"
+run_fragment_test test_changed_attempt_is_not_cancelled "cancel: an attempt that moved or finished since the mode read is not cancelled"
+run_fragment_test test_refused_cancel_falls_back_to_waiting "cancel: a refused cancel waits, asks once, and is never a pass by itself"
+run_fragment_test test_unreadable_mode_in_flight_keeps_waiting "cancel: an unreadable mode keeps waiting"
+run_fragment_test test_slow_cancel_is_bounded "cancel: the wait for the cancelled attempt is bounded"
 run_fragment_test test_moved_head_is_exit_4_without_rerun "pin: a moved PR head is exit 4 and re-runs nothing"
 run_fragment_test test_no_pull_request_run_fails_loud "pin: no pull_request run on the head is exit 6"
 run_fragment_test test_late_run_is_waited_for "pin: a run that registers late is waited for, within a bound (#1626)"

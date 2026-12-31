@@ -51,6 +51,13 @@ jobs() {
         >"$SB/state/jobs.100.a$att"
 }
 
+# narrowed_jobs <attempt> [row...] — the same, with NARROWED legs.
+narrowed_jobs() {
+    jobs "$@"
+    command sed 's/, full)/, narrowed)/' "$SB/state/jobs.100.a$1" >"$SB/renamed"
+    command mv "$SB/renamed" "$SB/state/jobs.100.a$1"
+}
+
 # failed_full <view line...> — run 100 is a FULL run; its views, in order.
 failed_full() {
     local l
@@ -201,14 +208,14 @@ test_failure_seen_while_waiting_gets_the_window() {
     assert_true "[ '$(waits)' -ge 2 ]" "after waiting for it"
     # The narrowed attempt lost its runner as well: two lost, nothing to wait for.
     narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)"
-    jobs 1 "$NO_RUNNER"
+    narrowed_jobs 1 "$NO_RUNNER"
     jobs 2 "$NO_RUNNER"
     run_declared
     assert_immediate_fail "two lost attempts with a bound of 2"
     # A bound of 3 allows that one.
     narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)" "$(view_json completed failure 2)" \
         "$(view_json queued "" 3)" "$(view_json completed success 3)"
-    jobs 1 "$NO_RUNNER"
+    narrowed_jobs 1 "$NO_RUNNER"
     jobs 2 "$NO_RUNNER"
     CONFIG="${DECLARED/attempts: 2/attempts: 3}"
     run_declared
@@ -240,14 +247,16 @@ test_head_that_moved_in_the_window_is_exit_4() {
 # attempt's red gate is not a failed full run.
 test_narrowed_attempt_that_won_the_race_is_re_run() {
     need_jq || return 0
+    # It finishes just before the cancel (#1860), whose own check reads that first.
     narrowed_then "$(view_json in_progress "" 2)" "$(view_json in_progress "" 2)" "$(view_json completed failure 2)" \
-        "$(view_json queued "" 3)" "$(view_json completed success 3)"
+        "$(view_json completed failure 2)" "$(view_json queued "" 3)" "$(view_json completed success 3)"
     : >"$SB/state/raced.100"
     run_declared
     assert_exit 0 "$RC" "the full attempt 3 passed"
     assert_contains "$OUT" "joining it" "after joining the automatic attempt 2"
     assert_not_contains "$OUT" "result=fail" "whose narrowed red was not reported"
     assert_equals "2" "$(gh_log | command grep -c '^run rerun 100')" "one refused re-run, one of the narrowed attempt"
+    assert_not_contains "$(gh_log)" "run cancel" "and a finished attempt is not cancelled"
     # This script's own re-run gets no further one, whatever mode its legs show.
     narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed failure 2)" \
         "$(view_json queued "" 3)" "$(view_json completed failure 3)"

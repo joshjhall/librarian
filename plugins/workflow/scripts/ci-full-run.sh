@@ -68,6 +68,13 @@
 #   4. Join: that run is still in flight (a retried merge step, the
 #      ci::full-tests label, a review-cycle push): wait on it, never start a
 #      second one. If it then fails on attempt 1, fall through to 5.
+#      A NARROWED attempt can only end red, so it is not waited out (#1860): once
+#      its leg names show the mode, it is cancelled, given up to --rerun-wait to
+#      complete, and re-run by 5. A leg that had already failed is not lost, since
+#      the full run repeats every narrowed stage. A full attempt is never cancelled,
+#      nor one whose mode is not readable yet. A cancel that is refused or slow only
+#      means waiting as before. If the auto_retry_job had no runner yet when it was
+#      cancelled, that attempt counts as lost toward auto_retry_max_attempts.
 #   5. Re-run: it failed, so read its MODE from the leg job names (run_mode).
 #      Narrowed: `gh run rerun` it, all jobs, and wait until its attempt number
 #      moves past the old one, bounded by --rerun-wait. Full: a real failure,
@@ -356,8 +363,8 @@ run_state() {
         --jq '"\(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.headSha) \(.attempt)"'
 }
 
-# run_mode <id> — full | narrowed | unknown, read from the quality-gates leg
-# names of the run's latest attempt. ci.yml puts select's mode in each leg's
+# run_mode <id> [attempt] — full | narrowed | unknown, read from the quality-gates
+# leg names of that attempt (default: the run's latest). ci.yml puts select's mode in each leg's
 # name, "(<shard>, <mode>)", because job names are the one place a run's mode is
 # readable from outside (#1456). The attempt number is not that signal: "Re-run
 # failed jobs" reuses attempt 1's narrowed select output on attempt 2.
@@ -367,9 +374,13 @@ run_state() {
 # A `Pre-push pass reused (prepush)` job that ran means select skipped the legs
 # because the pusher's pre-push hook had passed (#1606): not full, so `narrowed`.
 # Skipped jobs are ignored: that job is listed as skipped on every other run.
+# While a run is in flight it counts only once started: unlike a leg's name, its
+# name does not show that select has decided.
 run_mode() {
     local names line m seen=0 unknown=0
-    names="$(gh_q run view "$1" --json jobs --jq '.jobs[] | select(.conclusion != "skipped") | .name')" || exit $?
+    names="$(gh_q run view "$1" ${2:+--attempt "$2"} --json jobs --jq '.jobs[] | select(.conclusion != "skipped")
+        | select(.name != "Pre-push pass reused (prepush)" or .status == "in_progress" or .status == "completed")
+        | .name')" || exit $?
     # Scan EVERY leg before deciding, like ci-full-label.yml's jq: a narrowed
     # leg wins wherever it sits, and a leg with no readable mode blocks "full".
     while IFS= read -r line; do
@@ -438,6 +449,51 @@ rerun() {
         command sleep 5
         waited=$((waited + 5))
     done
+}
+
+# cancel_narrowed <attempt> — cancel the in-flight attempt if it is narrowed; true
+# once gh accepted the cancel. CANCELLED names the attempt from the moment it is
+# asked, since a call that timed out may still have landed. Each attempt is asked at
+# most once, and only a mode that could not be read yet is read again. Nothing here
+# ends the wait: a failed read or a refused cancel leaves the run to finish.
+# `gh run cancel` takes no attempt number, so the attempt is read again right before
+# it. Should a re-run still slip in between, that full attempt ends cancelled, which
+# is a fail, never a pass.
+CANCELLED=""
+cancel_settled=""
+cancel_end=""
+cancel_narrowed() {
+    local att="$1" m st c_status c_sha c_att rc=0
+    is_nonneg_int "$att" && [ "$cancel_settled" != "$att" ] || return 1
+    m="$(run_mode "$run_id" "$att")" || m=unknown
+    [ "$m" != unknown ] || return 1
+    if [ "$m" = narrowed ]; then
+        st="$(run_state "$run_id")" || return 1
+        read -r c_status _ c_sha c_att <<<"$st" || true
+        [ "${c_att:-}" = "$att" ] && [ "${c_sha:-}" = "$head" ] && [ "$c_status" != completed ] || return 1
+    fi
+    cancel_settled="$att"
+    [ "$m" = narrowed ] || return 1
+    CANCELLED="$att"
+    cancel_end=""
+    bounded_run "$POLL_TIMEOUT_SECS" gh run cancel "$run_id" ${repo_args[@]+"${repo_args[@]}"} >/dev/null 2>"$GH_ERR" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        command printf 'ci-full-run: could not cancel narrowed run %s (gh exit %s: %s); waiting for it to finish\n' \
+            "$run_id" "$rc" "$(command cat "$GH_ERR")" >&2
+        return 1
+    fi
+    command printf 'ci-full-run: run %s attempt %s is narrowed, so it cannot pass; cancelled it to re-run it in full\n' "$run_id" "$att" >&2
+}
+
+# finished_mode <attempt> — run_mode of that finished attempt, never of a newer one
+# someone may have started since. One this script asked to cancel was narrowed,
+# whatever its jobs still show.
+finished_mode() {
+    if [ -n "$CANCELLED" ] && [ "$1" = "$CANCELLED" ]; then
+        command printf 'narrowed\n'
+    else
+        run_mode "$run_id" "$1"
+    fi
 }
 
 # attempt_jobs <attempt> — "<conclusion> <step count> <name>" per job of that attempt.
@@ -577,7 +633,20 @@ if [ "$s_status" != "completed" ]; then
             emit timeout "$src" "$run_id" 9
         fi
         ! conflicts || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"
-        command sleep "$interval"
+        nap="$interval"
+        if cancel_narrowed "$s_att"; then
+            cancel_end=$(($(command date +%s) + rerun_wait))
+            nap=5
+        elif [ -n "$cancel_end" ] && [ "$s_att" = "$CANCELLED" ]; then
+            if [ "$(command date +%s)" -lt "$cancel_end" ]; then
+                nap=5
+            else
+                command printf 'ci-full-run: run %s still %s %ss after the cancel; waiting for it to finish\n' \
+                    "$run_id" "$s_status" "$rerun_wait" >&2
+                cancel_end=""
+            fi
+        fi
+        command sleep "$nap"
         state="$(run_state "$run_id")" || exit $?
         read -r s_status s_concl s_sha s_att <<<"$state" || true
     done
@@ -589,7 +658,7 @@ fi
 # second full run would cost a matrix and could turn a flake green untriaged.
 # An unknown mode (select failed) gets one re-run on attempt 1 and is a failure
 # after that, so no sequence of invocations loops.
-mode="$(run_mode "$run_id")" || exit $?
+mode="$(finished_mode "$s_att")" || exit $?
 case "$mode" in
     narrowed) ;;
     unknown) [ "$s_att" -lt 2 ] || mode=full ;;
@@ -617,7 +686,7 @@ while :; do
             *)
                 is_nonneg_int "${s_att:-}" || die_gh "run $run_id reported no attempt number"
                 if [ "$RACED" = true ]; then
-                    mode="$(run_mode "$run_id")" || exit $?
+                    mode="$(finished_mode "$s_att")" || exit $?
                     if [ "$mode" = narrowed ]; then
                         rerun "$run_id" "$s_att"
                         continue
@@ -636,5 +705,7 @@ while :; do
         emit timeout "$src" "$run_id" 9
     fi
     ! conflicts || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"
+    # An attempt someone else started may be narrowed too; the RACED arm re-runs it.
+    [ "$RACED" = false ] || cancel_narrowed "$s_att" || true
     command sleep "$interval"
 done

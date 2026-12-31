@@ -11,6 +11,7 @@ test_in_flight_run_is_joined() {
         view_json in_progress "" 2
         view_json completed success 2
     } >"$SB/state/view.300"
+    legs 300 full
     run_cfr
     assert_exit 0 "$RC" "the joined run passed"
     assert_contains "$OUT" "source=joined" "reported as joined"
@@ -25,6 +26,9 @@ test_joined_attempt_1_failure_is_rerun() {
         view_json in_progress "" 1
         view_json completed failure 1
     } >"$SB/state/view.300"
+    # No leg listed until the run is over, so nothing is cancelled first.
+    command printf 'Validate manifests + action pins\n' >"$SB/state/jobs.300"
+    legs 300.next narrowed
     view_json completed success 2 >"$SB/state/view.300.rerun"
     run_cfr
     assert_exit 0 "$RC" "a joined narrowed run that failed is re-run full"

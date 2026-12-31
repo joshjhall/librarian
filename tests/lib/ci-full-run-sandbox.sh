@@ -23,11 +23,18 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #   view.<id>       one JSON object per `run view <id>` call (last repeats)
 #   view.<id>.rerun the same, consumed instead once `run rerun <id>` was called
 #                   (absent: the re-run never registers, view.<id> keeps going)
+#   view.<id>.cancel  the same, once `run cancel <id>` was accepted and until a
+#                   re-run (absent: view.<id> keeps going)
+#   refuse-cancel   present: `run cancel` exits 1 with this text
+#   hang-cancel     present: `run cancel` does not answer
 #   jobs.<id>       job names for `run view <id> --json jobs`, one per line
 #                   (absent: three NARROWED quality-gates legs + Merge gate).
-#                   A name after `skipped:` gets that conclusion.
+#                   A name after `skipped:` gets that conclusion, and one after
+#                   `queued:` that status and no conclusion.
+#   jobs.<id>.next  replaces jobs.<id> after it has been read once
 #   jobs.<id>.a<N>  the whole `{"jobs": [...]}` answer for `run view <id> --attempt N
-#                   --json jobs` (absent: jobs.<id>, as without --attempt)
+#                   --json jobs` (absent: jobs.<id>, as without --attempt).
+#                   jobs.<id>.a<N>.next replaces it after one read
 #   raced.<id>      present: the next `run rerun <id>` is refused because someone
 #                   else re-ran it first (the attempt still moves:
 #                   view.<id>.rerun). Used up by that one refusal.
@@ -104,11 +111,18 @@ case "$verb" in
         : >"$sb/rerun.$3"
         [ ! -e "$sb/raced.$3" ] || { rm -f "$sb/raced.$3"; [ ! -e "$sb/raced-jobs.$3" ] || mv "$sb/raced-jobs.$3" "$sb/jobs.$3"; echo "stub: run $3 cannot be rerun; it is already running" >&2; exit 1; }
         ;;
+    "run cancel")
+        [ ! -e "$sb/hang-cancel" ] || exec sleep 60
+        [ ! -e "$sb/refuse-cancel" ] || { cat "$sb/refuse-cancel" >&2; exit 1; }
+        : >"$sb/cancel.$3"
+        ;;
     "run view")
         if [[ "$*" == *"--json jobs"* ]]; then
             if [ -n "$att" ] && [ -e "$sb/jobs.$3.a$att" ]; then
-                "$jq" -r "$jqx" "$sb/jobs.$3.a$att"
-                exit
+                rc=0
+                "$jq" -r "$jqx" "$sb/jobs.$3.a$att" || rc=$?
+                [ ! -e "$sb/jobs.$3.a$att.next" ] || mv "$sb/jobs.$3.a$att.next" "$sb/jobs.$3.a$att"
+                exit "$rc"
             fi
             {
                 if [ -e "$sb/jobs.$3" ]; then
@@ -119,13 +133,19 @@ case "$verb" in
                     done
                     echo "Merge gate"
                 fi
-            } | "$jq" -R 'if startswith("skipped:") then {name: .[8:], conclusion: "skipped"}
-                else {name: ., conclusion: "success"} end' |
+            } | "$jq" -R 'if startswith("skipped:") then {name: .[8:], status: "completed", conclusion: "skipped"}
+                elif startswith("queued:") then {name: .[7:], status: "queued", conclusion: ""}
+                else {name: ., status: "completed", conclusion: "success"} end' |
                 "$jq" -rs "{jobs: .} | $jqx"
+            [ ! -e "$sb/jobs.$3.next" ] || mv "$sb/jobs.$3.next" "$sb/jobs.$3"
             exit 0
         fi
         f="$sb/view.$3"
-        [ ! -e "$sb/rerun.$3" ] || [ ! -e "$f.rerun" ] || f="$f.rerun"
+        if [ -e "$sb/rerun.$3" ] && [ -e "$f.rerun" ]; then
+            f="$f.rerun"
+        elif [ -e "$sb/cancel.$3" ] && [ -e "$f.cancel" ]; then
+            f="$f.cancel"
+        fi
         next_line "$f" | "$jq" -r "$jqx"
         ;;
     *) echo "stub: unexpected gh $*" >&2; exit 1 ;;

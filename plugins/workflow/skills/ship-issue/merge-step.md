@@ -24,8 +24,9 @@ base's settings itself (`ci.yml` when they do not set it), never from the PR's
 copy, which could name a workflow that always passes (#1618). It works on the
 head's own **`pull_request`** run, the only one the required check reads (a
 dispatched run's gate is ignored, #1456). It reuses that run if it passed, joins
-it if in flight, or re-runs all its jobs (any attempt after the first is full),
-then waits on **that run's ID** (~12 min). Run it with `run_in_background`
+it if in flight and full, or re-runs all its jobs (any attempt after the first is
+full), then waits on **that run's ID** (~12 min). A narrowed run still in flight is
+cancelled first (#1860), so let any `ci-wait.sh` on this head finish before. Run it with `run_in_background`
 and register it (`golem/background-work.md`). Read `result=` and `head=`:
 
 | exit | Do |
