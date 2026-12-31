@@ -574,6 +574,15 @@ echo x > /tmp/'.'./repo/f
 echo x > /tmp/$'\56\56'/repo/f
 echo x > /tmp/.?/repo/f
 echo x > /tmp/.[.]/repo/f
+echo x > /tmp/.$"."/repo/f
+echo x > /tmp/a\ b/.$"."/repo/f
+echo x > /tmp/.@(.)/repo/f
+echo x > /tmp/@(.)./repo/f
+echo x > /tmp/a\ b/.@(.)/repo/f
+rm -rf /tmp/.$"."/repo
+rm -rf /tmp/.{.,}/repo
+rm -rf /tmp/{.,x}./repo
+rm -rf /tmp/.{,x}./repo
 rm -rf /tmp/.\./repo
 rm -rf /tmp/"."./repo
 rm -rf /tmp/.?/repo
@@ -594,6 +603,8 @@ ls ../other > /tmp/"log"; cat ../other/f
 echo x > $TMPDIR/out; git log a..b
 rm -rf /tmp/"a"/b
 rm -rf /tmp/build.*
+rm -rf /tmp/build.{a,b}
+echo x > /tmp/$USER.log; grep 'foo$' bar
 EOF
 }
 

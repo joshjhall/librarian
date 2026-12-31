@@ -455,8 +455,9 @@ _rule_b_target() {
 # any `..` traversal segment (#448 review).
 #
 # Bash can also build a `..` from a spelling that does not contain one: `.\./`,
-# `"."./`, `$'\56\56'/` and the glob `.?/` (#1889). So quotes and backslashes are
-# removed before the check, and `$'` and a glob after a leading dot are refused.
+# `"."./`, `.$"."/`, `$'\56\56'/`, `.{.,}/` and the glob `.?/` (#1889). So quotes and
+# backslashes are removed before the check. `$'`, a glob after a leading dot, an extended
+# glob, and a brace list in a path with two dots are refused.
 # ACCEPTED GAP: a `..` that only the VALUE of a variable or a command holds.
 _quote_chars='[\\"'"'"']'
 _has_traversal() {
@@ -465,7 +466,8 @@ _has_traversal() {
     esac
     # shellcheck disable=SC2295  # a pattern on purpose
     case "${1//$_quote_chars/}" in
-        *".."* | */.[?*[]*) return 0 ;;
+        *".."* | *".\$."* | */.[?*[]* | *[?*+@!]\(*) return 0 ;;
+        *\{*,*\}*) case "$1" in *.*.*) return 0 ;; esac ;;
     esac
     return 1
 }
@@ -714,14 +716,16 @@ _word_hides_traversal() {
             [ $((${#_wh_quotes} % 2)) -eq 1 ] || return 1
             ;;
     esac
+    # `$'` hides a dot only behind an escape. Without one it is often the end of a
+    # quoted regex: grep 'x$'.
     case "$2" in
-        *"\$'"*) return 0 ;;
+        *"\$'"*\\*) return 0 ;;
     esac
     # A newline was folded to `;`, so `\;` can be a line continuation: drop both.
     _wh_text="${2//\\;/}"
     # shellcheck disable=SC2295  # a pattern on purpose
     case "${_wh_text//$_quote_chars/}" in
-        *"../"* | */.[?*[]*) return 0 ;;
+        *"../"* | *".\$."* | */.[?*[]* | *[?*+@!]\(*) return 0 ;;
     esac
     return 1
 }
