@@ -138,6 +138,8 @@ test_unreadable_target_denied() {
         "without jq, a path cut at an escaped quote is not trusted"
     assert_equals "deny" "$(decide "{\"agentType\":\"issue-filer\",\"tool_input\":{\"file_path\":\"$REPO/src/app.py\"}}")" \
         "the camelCase agentType spelling is read"
+    assert_equals "deny" "$(decide "{\"agentType\":\"issue-filer\",\"tool_input\":{\"file_path\":\"$REPO/src/app.py\"}}" nojq)" \
+        "the camelCase agentType spelling is read without jq"
 }
 
 # The payload's content names issue-filer, so these get past the early exit.

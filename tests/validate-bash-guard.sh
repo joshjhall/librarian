@@ -619,6 +619,17 @@ EOF
         "a line continuation does not hide a traversal"
     assert_equals "deny" "$(typed_decision review-audit:checker $'rm -rf /tmp/.\\\n./repo')" \
         "a line continuation does not hide a traversal from rm"
+    local ch verb
+    for ch in $'\r' $'\v' $'\f' $'\001'; do
+        for verb in 'rm -rf' mv; do
+            for cmd in "$verb /tmp/x${ch}/../../repo/f" "$verb /tmp/x${ch}-/../../repo/f"; do
+                assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
+            done
+        done
+    done
+    for cmd in 'x=`git clean`' 'x=`rm`' 'rm$() -rf live' 'x=`git reset --hard`' 'x=$(git clean)'; do
+        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "a substitution does not hide the verb: $cmd"
+    done
     assert_equals "deny" "$(typed_decision review-audit:checker $'echo x >\ttracked.py')" \
         "a leading tab does not hide the target"
     while IFS= read -r cmd; do

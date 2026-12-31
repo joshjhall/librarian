@@ -597,6 +597,15 @@ test_failopen_unresolvable_cd_var() {
     assert_decision "$MAIN_DIR" 'wt=$WT; cd "$wt" && git reset --hard' allow \
         "an unresolvable \`cd \$var\` falls back to cwd (documented gap, allow)"
 }
+test_substitution_does_not_hide_the_target() {
+    jq_required || return 0
+    # The split leaves the opening character of a substitution on the piece before it
+    # (#1889). It must not change which verb or which tree Rule B sees.
+    assert_decision "$MAIN_DIR" "cd $WT_DIR && cd \$(pwd) && git reset --hard" deny \
+        "a \`cd \$(...)\` keeps the earlier literal cd in effect"
+    assert_decision "$MAIN_DIR" "out=\`git worktree remove --force $WT_DIR\`" deny \
+        "a closing backtick is not part of the worktree path"
+}
 test_failopen_unresolvable_dashC_var() {
     jq_required || return 0
     # The `-C` side of the same gap — pinned separately because `-C` and `cd`
@@ -1174,6 +1183,7 @@ run_test test_failopen_no_cwd "fail-open: no cwd in the payload"
 run_test test_failopen_nonexistent_target "fail-open: -C at a nonexistent path"
 run_test test_failopen_target_outside_repo "fail-open: -C at a non-repo dir"
 run_test test_failopen_unresolvable_cd_var "fail-open: unresolvable cd \$var"
+run_test test_substitution_does_not_hide_the_target "1889: a substitution does not hide the verb or the tree"
 run_test test_failopen_unresolvable_dashC_var "fail-open: unresolvable -C \$var"
 run_test test_failopen_unresolvable_dashC_cmdsubst "fail-open: unresolvable -C \$(...)"
 run_test test_failopen_tilde_user_form "fail-open: ~user/ is not expanded (accepted gap)"

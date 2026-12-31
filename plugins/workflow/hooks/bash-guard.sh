@@ -391,13 +391,16 @@ fi
 
 # --- Deny-set detection -----------------------------------------------------
 # Normalize in TWO steps so statement separators survive. A real newline inside
-# tool_input.command is itself a statement separator, so translate newlines (and
-# carriage returns) to a literal `;` FIRST, before collapsing the remaining
-# control chars to spaces — otherwise a multi-line script would join two
+# tool_input.command is itself a statement separator, so translate newlines
+# to a literal `;` FIRST, before collapsing the remaining
+# control chars — otherwise a multi-line script would join two
 # statements into one segment and hide a destructive second line (#448 review).
+# Any other control character (a carriage return, VT, FF) is part of a word in bash, so
+# it becomes a backslash, which `_no_traversal` refuses: a `;` or a space there would
+# cut `/tmp/x<CR>/../..` down to `/tmp/x` (#1889).
 norm="$(printf '%s' "$command_str" |
-    "$TR" '\n\r' ';;' |
-    "$TR" '[:cntrl:]' ' ' |
+    "$TR" '\n\t' '; ' |
+    "$TR" '[:cntrl:]' '\\' |
     "$TR" -s ' ')"
 
 # The ONLY sanctioned variable-target carve-out is deleting the very directory a
@@ -713,8 +716,7 @@ _neutralize_quoted_gt_bash() {
 # Mirrors the PATTERNS_FORCE_BASH knob the skill code tools use for the same
 # reason.
 #
-# A carriage return is NOT folded here, unlike in $norm: bash keeps it inside a word,
-# so `;` would end the redirect target early and hide a later `..` (#1889).
+# A carriage return is NOT folded here: bash keeps it inside a word, so `;` would end the redirect target early and hide a later `..` (#1889).
 _redir_src="$(printf '%s' "$command_str" | "$TR" '\n' ';')"
 norm_redir=""
 if [ "${BASH_GUARD_FORCE_BASH:-0}" != "1" ] && command -v "$AWK" >/dev/null 2>&1; then
@@ -852,7 +854,9 @@ target_ok() {
 # the two-char forms are not shredded into stray single breaks (#448 review).
 # An opening `$(`, `(` or backtick leaves its first character on the piece before it,
 # so an operand that goes on into a substitution (`/tmp/a$(x)/../..`) reads as cut short
-# and is refused, not as the complete path `/tmp/a` (#1889).
+# and is refused, not as the complete path `/tmp/a` (#1889). Only target_ok sees that
+# character (`_mark`). The walk below drops it, or a closing backtick would hide the verb
+# in `git clean` or the path of `git worktree remove`.
 # bash-3.2 clean — translate every separator to a newline, then read the lines.
 segments="$(printf '%s' "$norm" |
     "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/$\n/g; s/`/`\n/g; s/(/(\n/g; s/)/\n/g')"
@@ -869,6 +873,8 @@ matched_dir=""
 matched=""
 while IFS= read -r seg; do
     [ -n "$seg" ] || continue
+    _mark="${seg#"${seg%[\$\(\`]}"}"
+    seg="${seg%[\$\(\`]}"
     # Trim leading whitespace.
     seg="${seg#"${seg%%[![:space:]]*}"}"
     # Strip leading `VAR=value ` assignments, and a leading `env`/`sudo` /
@@ -943,17 +949,17 @@ while IFS= read -r seg; do
             esac
             ;;
         rm | /bin/rm | /usr/bin/rm) # lint-allow-path: deny-set match DATA, not an invocation
-            target_ok "$seg" && continue
+            target_ok "$seg$_mark" && continue
             matched="rm"
             break
             ;;
         mv | /bin/mv | /usr/bin/mv) # lint-allow-path: deny-set match DATA, not an invocation
-            target_ok "$seg" && continue
+            target_ok "$seg$_mark" && continue
             matched="mv"
             break
             ;;
         truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
-            target_ok "$seg" && continue
+            target_ok "$seg$_mark" && continue
             matched="truncate"
             break
             ;;
@@ -1052,7 +1058,7 @@ while IFS= read -r seg; do
             # invocation they describe.
             case "$sub" in
                 clean)
-                    target_ok "$seg" && continue
+                    target_ok "$seg$_mark" && continue
                     matched="git clean"
                     matched_dir="$(_rule_b_target)"
                     break
