@@ -2,16 +2,15 @@
 # Golem, worktree and hook stages: the golem lifecycle, the PreToolUse guards
 # and the token/context tools (#960, re-balanced #964 and #1332).
 #
-# One stage dominates: golem/worktree helper scripts, 532s of this shard's
-# stages in run 50941280588. On a narrowed push it runs only the fragments
+# One stage dominates: golem/worktree helper scripts, which no split can shorten,
+# so it is the floor under every full run (#1862). On a narrowed push it runs only the fragments
 # naming a changed path (tests/lib/fragment-select.sh, #1330); its
 # plugins/-walking checks live in the always-run tree-invariants stage.
 #
 # This leg reached 1041s of its 1200s cap (run 50945669159), so #1332 moved the
-# delivery and suite-infrastructure stages to 40-delivery. Because the dominant
-# stage already sits near the Shell-portability floor, prefer 40-delivery for a
-# new gate that is not about golems or hooks. Numbers per run:
-# docs/verification/shard-balance-e2e-1332.md.
+# delivery and suite-infrastructure stages to 40-delivery. Put a new gate that is
+# not about golems or hooks in another shard. Numbers per run:
+# docs/verification/shard-balance-e2e-1862.md.
 #
 # DO NOT MOVE A STAGE OUT OF HERE IF ITS SUITE SOURCES golem-sandbox.sh.
 # That sandbox creates and removes git worktrees in the repo under test, and two

@@ -4,10 +4,9 @@
 #
 # Split out of 30-scanners and 40-delivery because 30-scanners was cancelled at
 # its 1200s cap twice in a row on slow runners (run 51743142881) with every
-# stage passing. Three of the four stages average 170-204s (python-port parity,
-# 21s), so this leg is already full: measure all the leg sums within one run
-# before adding to it. Numbers per run:
-# docs/verification/shard-balance-e2e-1772.md.
+# stage passing. The pre-scan differential is more than half of the leg. Measure
+# all the leg sums within one run before adding to it. Numbers per run:
+# docs/verification/shard-balance-e2e-1862.md.
 #
 # Never put a suite that sources tests/lib/golem-sandbox.sh here: those stay
 # together in 20-golem (validate-shards.sh enforces it), because `--parallel`

@@ -853,6 +853,7 @@ run_fragment_test test_mode_verify_send_detects_swallowed "golem-mode-check: ver
 run_fragment_test test_mode_missing_verify_text_fragment_fails_loud "golem-mode-check: a missing verify-text fragment fails loud, executed and sourced (#1477)"
 run_fragment_test test_mode_verify_text_retries_second_enter "golem-mode-check: verify-text sends a second Enter when the first does not submit (#974)"
 run_fragment_test test_mode_verify_text_splits_payload_from_submit "golem-mode-check: verify-text sends payload and submit as separate send-keys calls (#974)"
+run_fragment_test test_mode_verify_text_waits_around_each_enter "golem-mode-check: verify-text waits 1s after the payload and after every Enter (#1862)"
 run_fragment_test test_mode_verify_text_unsubmitted_fails_loud "golem-mode-check: verify-text fails loud on a composer that never empties (#974)"
 run_fragment_test test_mode_verify_text_queued_mid_turn "golem-mode-check: verify-text reports a directive queued mid-turn as delivered, one Enter (#1464)"
 run_fragment_test test_mode_verify_text_stale_queue_swallowed_fails "golem-mode-check: verify-text does not read a stale queue as this directive (#1464)"

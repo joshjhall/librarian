@@ -1,28 +1,21 @@
 # shellcheck shell=bash
-# The Shell-portability shard: one indivisible stage, and whatever fits beside
-# it (#960, re-balanced #964 and #1332).
+# Shell portability and the small language-level gates, plus the CI waiters and
+# the check-repo-baseline fixtures (#960, re-balanced #964, #1332 and #1862).
 #
-# THIS SHARD IS SIZED BY ITS FLOOR, NOT BY A THEME. `Shell portability` cannot
-# be subdivided and is essentially the whole leg (554s of 557s in run
-# 50941280588), so no arrangement of the shards finishes sooner than that one
-# stage. The bound is STRUCTURAL, not a number: on near-identical code the stage
-# read 446s to 782s across two days of runs, because each leg gets its own
-# runner. Pair a stage time only with a leg total from the same run. Per-run
-# numbers: docs/verification/shard-balance-e2e-1772.md.
+# `Shell portability` used to be this whole leg. #1861 cut it to about 70s, so
+# #1862 filled the leg with stages from 30-scanners and 40-delivery. It is a full
+# leg again: measure all the leg sums within one run before adding to it. Per-run
+# numbers: docs/verification/shard-balance-e2e-1862.md.
 #
 # The other language-level gates (shellcheck, the bash<->python differential,
 # python-port parity) live in 50-lint-parity (#1772).
 #
 # TIERED (#1331): on a narrowed pre-push the stage runs its SMOKE subset
 # (changed scripts + canaries + every negative fixture; see tests/lib/tier.sh),
-# seconds instead of the full-sweep times above. A narrowed PR leg under CI
-# tiering (#1329) runs smoke too, but the full run of every merge head, main and
-# tags still pay the floor above. Those runs bound merge latency, so the balance
-# still matters there. The full sweep also runs weekly in
-# .github/workflows/regression-tier.yml.
-#
-# SO: add nothing heavy here. Any other shard is a better home for a new gate
-# unless it genuinely needs to sit beside Shell portability.
+# seconds instead of the full sweep. A narrowed PR leg under CI tiering (#1329)
+# runs smoke too, but every merge head, main and tag runs in full. Those runs
+# bound merge latency, so the balance matters there. The full sweep also runs
+# weekly in .github/workflows/regression-tier.yml.
 #
 # SOURCED by tests/run-all.sh (and by tests/validate-shards.sh with a stub
 # run_stage), never executed — hence no shebang. Sourcing with a stub run_stage
@@ -57,3 +50,14 @@ run_stage "Python lint + format (ruff)" bash "$SCRIPT_DIR/lint-python.sh"
 run_stage "Python tools have pytest modules (ratchet)" bash "$SCRIPT_DIR/lint-python-unit-tests.sh"
 run_stage "Spell check (typos)" bash "$SCRIPT_DIR/lint-typos.sh"
 run_stage "bounded-run.sh copy sync" bash "$SCRIPT_DIR/lint-bounded-run-sync.sh"
+
+# Here for BALANCE, not by theme (#1862): the CI and deploy waiters, from 40-delivery.
+run_stage "CI-wait stop decision" bash "$SCRIPT_DIR/validate-ci-wait-timeout.sh"
+run_stage "CI-wait bounded poll loop" bash "$SCRIPT_DIR/validate-ci-wait.sh"
+run_stage "CI-wait ignored checks (tiered CI)" bash "$SCRIPT_DIR/validate-ci-wait-ignore.sh"
+run_stage "CI-wait GitLab pipeline waiter" bash "$SCRIPT_DIR/validate-ci-wait-gitlab.sh"
+run_stage "bounded waiters (deploy, container, HTTP, command)" bash "$SCRIPT_DIR/validate-waiters.sh"
+# ...and the check-repo-baseline fixtures, from 30-scanners. Keep the three together.
+run_stage "check-repo-baseline detector fixtures" bash "$SCRIPT_DIR/validate-repo-baseline-detectors.sh"
+run_stage "check-repo-baseline test-selector rules" bash "$SCRIPT_DIR/validate-repo-baseline-selector.sh"
+run_stage "check-repo-baseline hook-entry and CI-config rules" bash "$SCRIPT_DIR/validate-repo-baseline-ci-hook-rules.sh"

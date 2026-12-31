@@ -214,12 +214,10 @@ jobs:
     # to track a balanced partition would convert normal growth into the opaque
     # cancellation described below.
     #
-    # THE FLOOR IS `Shell portability` — indivisible, and essentially the whole
-    # 10-portability leg (554s of 557s in run 50941280588). No partition
-    # finishes sooner than that one stage. It is a structural bound, not a fixed
-    # number: the stage read 446-782s across two days of runs, since each leg gets
-    # its own runner. Compare legs within one run, never across two. Per-run
-    # numbers: docs/verification/shard-balance-e2e-1772.md.
+    # THE FLOOR IS `golem/worktree helper scripts`, most of the 20-golem leg: it
+    # is one stage, so no partition finishes sooner. (It was `Shell portability`
+    # until #1861.) Each leg gets its own runner, so compare legs within one run,
+    # never across two. Per-run numbers: docs/verification/shard-balance-e2e-1862.md.
     #
     # SETUP IS NOT THE LEVER — measured for #964 AC1, because the issue proposed
     # per-shard conditional setup on an estimate of ~120s/leg. Summing every
@@ -1127,10 +1125,9 @@ jobs:
   # obvious worry is that promoting it makes every docs-only PR wait on a macOS
   # leg. Measured, it does not:
   #
-  #   - This job takes ~30-40s wall clock. merge-gate does not start until ~9
-  #     MINUTES later, because it also waits on quality-gates, whose
-  #     `10-portability` shard alone is ~8-12 min (481-730s, runs
-  #     50945669159 and 50945621877). The probe finishes long
+  #   - This job takes ~30-40s wall clock. merge-gate does not start until
+  #     minutes later, because it also waits on quality-gates, whose shards
+  #     each average ~8 min or more of stages on a full run. The probe finishes long
   #     inside that window, so promoting it adds ZERO time to the critical path —
   #     a docs-only PR was already waiting on the shard matrix, which strictly
   #     dominates.

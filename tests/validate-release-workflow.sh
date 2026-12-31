@@ -87,11 +87,11 @@ TRIGGERS='on:
 EXEMPT_STEPS="Restore cached agnix binary
 Install agnix (pinned)"
 
-# Slowest shard leg in the 42 full runs of docs/verification/shard-balance-e2e-1772.md
-# (10-portability, which is one indivisible stage). A cap must clear it by
+# Slowest passing shard leg in the runs of docs/verification/shard-balance-e2e-1862.md
+# (40-delivery in run 53033365903, before that issue's re-balance). A cap must clear it by
 # CAP_MARGIN_PCT, since a slow runner is normal. This is a floor for the cap, not a
 # prediction: raise it only when a slower PASSING leg is measured.
-SLOWEST_LEG_SECONDS=787
+SLOWEST_LEG_SECONDS=865
 CAP_MARGIN_PCT=25
 
 NL='

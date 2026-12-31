@@ -35,28 +35,28 @@ the pre-push hook are unchanged; `--shard <name>` runs one, which is what CI's
 
 | Shard | Area | Mean stage time |
 |---|---|---|
-| `10-portability` | shell portability (the indivisible floor), ruff, typos, regex probes | 622s |
-| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 581s |
-| `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates | 482s |
-| `40-delivery` | CI waiters, merge queue, pre-review gates, review/stop decisions, release, and the gates over the test runner itself | 547s |
-| `50-lint-parity` | shellcheck, bash↔python parity, and the gate over the lint gates | 578s |
+| `10-portability` | shell portability, ruff, typos, regex probes, the CI waiters, `check-repo-baseline` fixtures | 497s |
+| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 515s |
+| `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates | 499s |
+| `40-delivery` | merge queue, pre-review gates, review/stop decisions, release, and the gates over the test runner itself | 495s |
+| `50-lint-parity` | shellcheck, bash↔python parity, and the gate over the lint gates | 463s |
 
-Those are means over 42 full CI runs of 2026-12-24/25, with each run's stage
-times summed under the current split. A single run is **runner-dependent**,
+Those are means over 15 full CI runs of 2026-12-31, with each run's stage
+times summed under the current split, less the estimated 113s that #1862 took off
+`20-golem`. A single run is **runner-dependent**,
 because each leg gets its own runner, and a slow one takes about 1.6 times as
 long as a fast one. Compare sums within a single run, never across two. Every run
-is in `docs/verification/shard-balance-e2e-1772.md`.
+is in `docs/verification/shard-balance-e2e-1862.md`.
 
-`10-portability` sets the floor: its Shell portability stage cannot be
-subdivided and is essentially that whole leg (554s of 557s in
-run 50941280588), so no
-partition finishes sooner. The bound is **structural, not a number**: the stage
-read 446–782s across two days of runs.
+`20-golem` sets the floor: `golem/worktree helper scripts` is one stage and most of
+that leg, so no partition finishes sooner. Shell portability set it until #1861 cut
+that stage to about 70s.
 
 **#1332 added `40-delivery`** when `20-golem` reached 1041s of its 1200s cap (run
 50945669159). Run 50941280588's stages total ~2300s: ~767s per leg over three
-legs, ~575s over four, near the floor. **#1772 added `50-lint-parity`** when slow
-runners cancelled `30-scanners` at the cap with nothing failing. Measure all the
+legs, ~575s over four. **#1772 added `50-lint-parity`** when slow
+runners cancelled `30-scanners` at the cap with nothing failing. **#1862** moved
+stages into the emptied `10-portability`. Measure all the
 sums before adding a heavy gate anywhere.
 
 **Setup cost is not the lever** (#964 AC1). Summing every non-suite CI step per

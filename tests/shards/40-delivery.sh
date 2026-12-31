@@ -1,12 +1,13 @@
 # shellcheck shell=bash
 #
-# Delivery and suite-infrastructure stages (#1332): the CI waiters, merge queue,
+# Delivery and suite-infrastructure stages (#1332): the merge queue,
 # pre-review gates and review/stop decisions, label/forge helpers and release toolchain, plus the
 # gates over the test runner itself (skip visibility, narrowing, tiers,
-# --parallel, bounded_run). Lint-gate integrity moved to 50-lint-parity (#1772).
+# --parallel). Lint-gate integrity moved to 50-lint-parity (#1772), and the CI
+# waiters to 10-portability and bounded_run to 30-scanners (#1862).
 #
 # Split out of 20-golem and 30-scanners because 20-golem had reached 1041s of
-# its 1200s cap. Evidence: docs/verification/shard-balance-e2e-1332.md.
+# its 1200s cap. Numbers per run: docs/verification/shard-balance-e2e-1862.md.
 #
 # Never put a suite that sources tests/lib/golem-sandbox.sh here: those stay
 # together in 20-golem (validate-shards.sh enforces it), because `--parallel`
@@ -17,8 +18,8 @@
 #
 # Add a stage HERE, not in run-all.sh — and add it to exactly one shard.
 
-# A golem stage by theme, here for BALANCE (37s in run 50941280588): 20-golem is
-# already at the floor without it. It does not source golem-sandbox.sh.
+# A golem stage by theme, here for BALANCE (about 42s): 20-golem is the longest
+# leg without it. It does not source golem-sandbox.sh.
 run_stage "golem-gate-watch feed snapshot" bash "$SCRIPT_DIR/golem-gate-watch.sh"
 run_stage "Skip visibility (step summary + agnix install branches)" bash "$SCRIPT_DIR/validate-skip-visibility.sh"
 run_stage "run-all verdict reporting (pipe-safe failure)" bash "$SCRIPT_DIR/validate-run-all-reporting.sh"
@@ -26,11 +27,6 @@ run_stage "pre-push pure-delete guard" bash "$SCRIPT_DIR/validate-push-delete-gu
 run_stage "Release toolchain coverage" bash "$SCRIPT_DIR/validate-release.sh"
 run_stage "journal partial-recovery helper" bash "$SCRIPT_DIR/validate-recover-journal-partials.sh"
 run_stage "workflow wall-time stop decision" bash "$SCRIPT_DIR/validate-workflow-wall-timeout.sh"
-run_stage "CI-wait stop decision" bash "$SCRIPT_DIR/validate-ci-wait-timeout.sh"
-run_stage "CI-wait bounded poll loop" bash "$SCRIPT_DIR/validate-ci-wait.sh"
-run_stage "CI-wait ignored checks (tiered CI)" bash "$SCRIPT_DIR/validate-ci-wait-ignore.sh"
-run_stage "CI-wait GitLab pipeline waiter" bash "$SCRIPT_DIR/validate-ci-wait-gitlab.sh"
-run_stage "bounded waiters (deploy, container, HTTP, command)" bash "$SCRIPT_DIR/validate-waiters.sh"
 run_stage "merge-queue rebase-retry + lock" bash "$SCRIPT_DIR/validate-merge-queue.sh"
 run_stage "shared threshold-check library units" bash "$SCRIPT_DIR/validate-threshold-check.sh"
 run_stage "pre-review-gates scan categories + skip policy" bash "$SCRIPT_DIR/validate-pre-review-gates.sh"
@@ -62,13 +58,6 @@ run_stage "shared forge platform detector" bash "$SCRIPT_DIR/validate-forge-plat
 # subset still fires on a defect seeded in a changed file, and the weekly
 # regression-tier.yml's run/report logic (bin/regression-tier.sh).
 run_stage "Test tiers (smoke/full + weekly regression tier)" bash "$SCRIPT_DIR/validate-test-tiers.sh"
-# The BEHAVIOR of bounded_run, not just the byte-sync of its two copies (#961).
-# `bounded-run.sh copy sync` (still in 10-portability) pins that the copies match
-# and depend on no GNU coreutils; neither is a claim that the bound works. That
-# gap is what let a bound that had stopped bounding the CAPTURE sit unnoticed
-# until it cost a 15-minute CI stall. The two are now in different shards — they
-# check different things and neither depends on the other's outcome.
-run_stage "bounded_run behavior (capture bound)" bash "$SCRIPT_DIR/validate-bounded-run.sh"
 # The narrowed + parallel pre-push hook (#1020): the stage selection
 # (tests/lib/narrow.sh), the --parallel shard runner sliced out of run-all.sh,
 # and the bin/prepush-quality-gates.sh wrapper that turns git's pre-push stdin

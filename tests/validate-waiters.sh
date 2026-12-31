@@ -11,7 +11,7 @@
 # Add a case to the fragment that owns the area, never here. 90-mutation.sh
 # replays the *_tool_error_cases functions the waiter fragments define, so it
 # must stay last. Keep every case's ceiling at 1-2 s: this stage runs in
-# 40-delivery on every full CI run.
+# 10-portability on every full CI run.
 #
 # bash-3.2 clean; coreutils via `command`.
 

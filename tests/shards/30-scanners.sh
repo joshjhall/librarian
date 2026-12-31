@@ -1,16 +1,17 @@
 # shellcheck shell=bash
-# Scanner, detector, contract and prose stages (#960, re-balanced #964, #1332
-# and #1772).
+# Scanner, detector, contract and prose stages (#960, re-balanced #964, #1332,
+# #1772 and #1862).
 #
 # The long tail: the check-* detector fixtures, the skill and agent structural
 # gates, the doc/prose budgets and the manifest sync checks. This leg hit its
 # 1200s cap on slow runners, so #1772 moved shellcheck and the bash<->python
-# parity gates to 50-lint-parity.
+# parity gates to 50-lint-parity, and #1862 moved the check-repo-baseline fixtures
+# to 10-portability.
 #
 # NO SHARD ABSORBS A HEAVY GATE FOR FREE. Measure all the leg sums within one
 # run before adding one, and never compare across runs: each leg gets its own
 # runner, and this one's stages took 1.5 times as long on a slow runner as on a
-# fast one. Numbers: docs/verification/shard-balance-e2e-1772.md.
+# fast one. Numbers: docs/verification/shard-balance-e2e-1862.md.
 #
 # SOURCED by tests/run-all.sh (and by tests/validate-shards.sh with a stub
 # run_stage), never executed — hence no shebang. Sourcing with a stub run_stage
@@ -75,9 +76,6 @@ run_stage "OWASP Top 10 coverage map" bash "$SCRIPT_DIR/validate-owasp-coverage.
 run_stage "check-lifecycle detector fixtures" bash "$SCRIPT_DIR/validate-lifecycle-detectors.sh"
 run_stage "check-decomposition detector fixtures" bash "$SCRIPT_DIR/validate-decomposition-detectors.sh"
 run_stage "check-okf-conformance detector fixtures" bash "$SCRIPT_DIR/validate-okf-detectors.sh"
-run_stage "check-repo-baseline detector fixtures" bash "$SCRIPT_DIR/validate-repo-baseline-detectors.sh"
-run_stage "check-repo-baseline test-selector rules" bash "$SCRIPT_DIR/validate-repo-baseline-selector.sh"
-run_stage "check-repo-baseline hook-entry and CI-config rules" bash "$SCRIPT_DIR/validate-repo-baseline-ci-hook-rules.sh"
 run_stage "audit-memory semantic-pass contract" bash "$SCRIPT_DIR/validate-memory-semantics.sh"
 run_stage "okf-author + okf-librarian authoring loop" bash "$SCRIPT_DIR/validate-okf-authoring.sh"
 run_stage "okf-migrate migration engine" bash "$SCRIPT_DIR/validate-okf-migrate.sh"
@@ -276,6 +274,15 @@ run_stage "Python test-harness pins" bash "$SCRIPT_DIR/validate-python-test-pin.
 # 0-step cancellation is retried; a real failure, a cancellation after steps
 # ran, another red job, a superseded commit, or a run past its bound of lost
 # attempts is not) and its workflow's trust shape. Offline with a stubbed gh, ~1s.
-# Its thematic home is 10-portability beside validate-merge-gate, but that shard's
-# header asks for no new gates.
+# Its thematic home is 10-portability beside validate-merge-gate, but that leg was
+# full when this gate was added.
 run_stage "bsd-probe no-runner retry" bash "$SCRIPT_DIR/validate-bsd-probe-retry.sh"
+
+# Here for BALANCE, from 40-delivery (#1862).
+# The BEHAVIOR of bounded_run, not just the byte-sync of its two copies (#961).
+# `bounded-run.sh copy sync` (still in 10-portability) pins that the copies match
+# and depend on no GNU coreutils; neither is a claim that the bound works. That
+# gap is what let a bound that had stopped bounding the CAPTURE sit unnoticed
+# until it cost a 15-minute CI stall. The two are now in different shards — they
+# check different things and neither depends on the other's outcome.
+run_stage "bounded_run behavior (capture bound)" bash "$SCRIPT_DIR/validate-bounded-run.sh"

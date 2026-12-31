@@ -462,16 +462,16 @@ makes possible: a renamed gate or an unlisted leg can stop running while every
 shard stays green. Each direction has a negative fixture proving it fires.
 It runs as a stage in **every** shard, because the shard that owns a gate is
 exactly the shard that might not be running.
-(3) **The split is bounded by its largest stage.** Shell portability is
-indivisible and is essentially its whole leg (554s of 557s in run 50941280588),
-so `10-portability` sets the floor however the rest is arranged. That bound is
-**structural, not a number**: each leg gets its own runner, and the stage read
-446–782s across two days of runs. Compare sums within one run, never across two,
+(3) **The split is bounded by its largest stage.** `golem/worktree helper
+scripts` is one stage and most of `20-golem`, so that leg sets the floor however
+the rest is arranged. (Shell portability did, until #1861 cut it to about 70s.)
+Each leg gets its own runner, so compare sums within one run, never across two,
 and never pair a stage time with another run's leg total. #1332 added
 `40-delivery` when `20-golem` reached 1041s of its 1200s cap (run 50945669159),
 and #1772 added `50-lint-parity` when slow runners cancelled `30-scanners` at the
-cap. The legs average 622 / 581 / 482 / 547 / 578s over 42 full runs re-summed
-under this split (`docs/verification/shard-balance-e2e-1772.md`). A slow runner
+cap. #1862 refilled `10-portability`. The legs average 497 / 515 / 499 / 495 / 463s
+over 15 full runs re-summed under this split, less the estimated 113s that #1862 took
+off `20-golem` (`docs/verification/shard-balance-e2e-1862.md`). A slow runner
 takes about 1.6 times as long as a fast one, so keep every leg's mean far under
 the cap. **No shard is a free slot for a
 heavy gate**: re-measure all the sums before adding one. Setup is
