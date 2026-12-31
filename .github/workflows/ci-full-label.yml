@@ -46,14 +46,15 @@ jobs:
       github.event.label.name == 'ci::full-tests' &&
       vars.CI_TIERING == 'on' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # One job at a time per PR, so two quick label events cannot both re-run the
-    # same run (#1462). The second starts after the first has re-run it, and takes
-    # that attempt's result. Never cancel in progress: the first may be mid-call.
+    # One job at a time per PR head, so two quick label events cannot both re-run
+    # the same run (#1462). The second starts after the first has re-run it, and
+    # takes that attempt's result. A new head has its own run, so it does not queue
+    # behind an old one. Never cancel in progress: the first may be mid-call.
     # The label name is in the key so an unrelated label can never replace a
     # pending job here. The merge step's ci-full-run.sh is outside any group; the
     # step handles losing that race itself.
     concurrency:
-      group: ci-full-label-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+      group: ci-full-label-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.label.name }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     # Bounds the wait on an in-flight run plus the re-run call. The job that starts

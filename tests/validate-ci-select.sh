@@ -608,8 +608,8 @@ test_label_workflow_survives_a_rerun_race() {
     local job
     job="$(command grep -v '^[[:space:]]*#' "$LABEL_YML" | command awk '/^  rerun-full:/ { inb = 1 } inb { print } inb && /^    steps:/ { exit }')"
     assert_contains "$job" "    concurrency:
-      group: ci-full-label-\${{ github.event.pull_request.number }}-\${{ github.event.label.name }}
-      cancel-in-progress: false" "one job per PR and label, never cancelled mid-call"
+      group: ci-full-label-\${{ github.event.pull_request.number }}-\${{ github.event.pull_request.head.sha }}-\${{ github.event.label.name }}
+      cancel-in-progress: false" "one job per PR head and label, never cancelled mid-call"
     need_jq || return 0
     local narrowed
     narrowed="$(leg_job narrowed)"
