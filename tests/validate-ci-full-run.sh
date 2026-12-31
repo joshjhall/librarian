@@ -81,6 +81,8 @@ run_fragment_test test_in_flight_narrowed_run_is_cancelled_and_rerun "cancel: an
 run_fragment_test test_in_flight_full_run_is_never_cancelled "cancel: an in-flight full run is joined, never cancelled"
 run_fragment_test test_unknown_mode_is_read_again_not_cancelled "cancel: an unknown mode is read again on a later poll"
 run_fragment_test test_in_flight_prepush_run_counts_once_started "cancel: a prepush job counts as narrowed only once it started"
+run_fragment_test test_in_flight_prepush_run_is_cancelled_while_running "cancel: a prepush job still running is enough to cancel"
+run_fragment_test test_verdict_after_a_cancel_belongs_to_its_attempt "cancel: after a cancel, only the cancelled attempt is re-run"
 run_fragment_test test_changed_attempt_is_not_cancelled "cancel: an attempt that moved or finished since the mode read is not cancelled"
 run_fragment_test test_refused_cancel_falls_back_to_waiting "cancel: a refused cancel waits, asks once, and is never a pass by itself"
 run_fragment_test test_unreadable_mode_in_flight_keeps_waiting "cancel: an unreadable mode keeps waiting"

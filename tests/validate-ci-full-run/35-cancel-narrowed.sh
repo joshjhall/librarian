@@ -6,7 +6,8 @@
 # defines $CFR and sources tests/lib/ci-full-run-sandbox.sh first.
 
 # in_flight <view lines...> — run 300 is in flight. Its views come from the
-# arguments, and after a re-run it passes on attempt 2. The clock moves 1 s a read.
+# arguments, and after a re-run it passes on attempt 2. The clock moves 1 s a read,
+# so --timeout-min 1 ends a run that should have been cancelled and was not.
 in_flight() {
     reset "[$(run_json 300 in_progress "" pull_request 2026-12-07T11:00:00Z)]"
     command printf '%s\n' "$@" >"$SB/state/view.300"
@@ -15,6 +16,11 @@ in_flight() {
 }
 # count <gh verb> — how many times the script called it.
 count() { command grep -c "^$1" "$SB/state/gh.log" || true; }
+# running <attempt> <job name> — that attempt of run 300 has one job, still running.
+# Reads without --attempt keep answering from jobs.300.
+running() {
+    command printf '{"jobs":[{"name":"%s","status":"in_progress","conclusion":""}]}\n' "$2" >"$SB/state/jobs.300.a$1"
+}
 
 test_in_flight_narrowed_run_is_cancelled_and_rerun() {
     need_jq || return 0
@@ -25,7 +31,7 @@ test_in_flight_narrowed_run_is_cancelled_and_rerun() {
         view_json completed cancelled 1
     } >"$SB/state/view.300.cancel"
     legs 300 narrowed
-    run_cfr --repo o/r
+    run_cfr --repo o/r --timeout-min 1
     assert_exit 0 "$RC" "the full re-run passed"
     assert_contains "$OUT" "source=rerun" "reported as a re-run"
     assert_equals 1 "$(count 'run cancel 300 --repo o/r')" "cancelled once, in the named repo"
@@ -38,7 +44,7 @@ test_in_flight_full_run_is_never_cancelled() {
     in_flight "$(view_json in_progress "" 1)" "$(view_json in_progress "" 1)" \
         "$(view_json in_progress "" 1)" "$(view_json completed success 1)"
     legs 300 full
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "the joined full run passed"
     assert_contains "$OUT" "source=joined" "reported as joined"
     assert_equals 0 "$(count 'run cancel')" "never cancelled"
@@ -52,7 +58,7 @@ test_unknown_mode_is_read_again_not_cancelled() {
     view_json completed cancelled 1 >"$SB/state/view.300.cancel"
     command printf 'Select CI tier (full / narrowed / prepush)\n' >"$SB/state/jobs.300"
     legs 300.next narrowed
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "cancelled once its legs were listed, then passed in full"
     assert_equals 2 "$(count 'run view 300 --attempt 1 --json jobs')" "the mode was read twice"
     assert_equals 1 "$(count 'run cancel')" "and cancelled once"
@@ -60,7 +66,7 @@ test_unknown_mode_is_read_again_not_cancelled() {
     # A mode that stays unknown is never cancelled.
     in_flight "$(view_json in_progress "" 1)" "$(view_json in_progress "" 1)" "$(view_json completed success 1)"
     legs 300 ""
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "a run of unknown mode was waited for"
     assert_equals 0 "$(count 'run cancel')" "and never cancelled"
 }
@@ -69,16 +75,51 @@ test_in_flight_prepush_run_counts_once_started() {
     need_jq || return 0
     in_flight "$(view_json in_progress "" 1)" "$(view_json in_progress "" 1)" "$(view_json completed success 1)"
     command printf 'queued:Pre-push pass reused (prepush)\n' >"$SB/state/jobs.300"
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "the run was waited for"
     assert_equals 0 "$(count 'run cancel')" "a prepush job that has not started proves no mode"
 
     in_flight "$(view_json in_progress "" 1)"
     view_json completed cancelled 1 >"$SB/state/view.300.cancel"
     command printf 'Pre-push pass reused (prepush)\n' >"$SB/state/jobs.300"
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "re-run in full"
     assert_equals 1 "$(count 'run cancel')" "a started one is not a full run: cancelled"
+}
+
+test_in_flight_prepush_run_is_cancelled_while_running() {
+    need_jq || return 0
+    in_flight "$(view_json in_progress "" 1)"
+    view_json completed cancelled 1 >"$SB/state/view.300.cancel"
+    running 1 "Pre-push pass reused (prepush)"
+    run_cfr --timeout-min 1
+    assert_exit 0 "$RC" "re-run in full"
+    assert_equals 1 "$(count 'run cancel')" "a prepush job still running is enough to cancel"
+}
+
+test_verdict_after_a_cancel_belongs_to_its_attempt() {
+    need_jq || return 0
+    # Someone else re-ran the run after our cancel, and that full attempt failed.
+    # It is a real failure, not the attempt we cancelled.
+    in_flight "$(view_json in_progress "" 1)"
+    view_json completed failure 2 >"$SB/state/view.300.cancel"
+    running 1 "Skill/agent quality gates (20-golem, narrowed)"
+    legs 300 full
+    run_cfr --timeout-min 1
+    assert_equals 1 "$(count 'run cancel')" "attempt 1 was cancelled"
+    assert_exit 1 "$RC" "the full attempt's failure is reported"
+    assert_equals 0 "$(count 'run rerun')" "and not re-run"
+
+    # The attempt we cancelled is re-run even if its jobs no longer show a mode,
+    # which on attempt 2 would otherwise read as a full failure.
+    in_flight "$(view_json in_progress "" 2)"
+    view_json completed cancelled 2 >"$SB/state/view.300.cancel"
+    view_json completed success 3 >"$SB/state/view.300.rerun"
+    running 2 "Skill/agent quality gates (20-golem, narrowed)"
+    command printf 'Merge gate\n' >"$SB/state/jobs.300"
+    run_cfr --timeout-min 1
+    assert_exit 0 "$RC" "the cancelled attempt was re-run in full"
+    assert_equals 1 "$(count 'run rerun 300')" "once"
 }
 
 test_changed_attempt_is_not_cancelled() {
@@ -86,13 +127,13 @@ test_changed_attempt_is_not_cancelled() {
     # The second view is the check right before the cancel.
     in_flight "$(view_json in_progress "" 1)" "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
     legs 300 narrowed
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "the attempt someone else started passed"
     assert_equals 0 "$(count 'run cancel')" "the new attempt was not cancelled"
 
     in_flight "$(view_json in_progress "" 1)" "$(view_json completed failure 1)"
     legs 300 narrowed
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "a run that just finished is re-run as before"
     assert_equals 0 "$(count 'run cancel')" "and not cancelled"
     assert_equals 1 "$(count 'run rerun 300')" "re-run once"
@@ -105,7 +146,7 @@ test_refused_cancel_falls_back_to_waiting() {
     view_json completed failure 2 >"$SB/state/view.300.rerun"
     legs 300 narrowed
     command printf 'stub: cancel refused\n' >"$SB/state/refuse-cancel"
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 1 "$RC" "the verdict is the full run's own"
     assert_equals 1 "$(count 'run cancel')" "a refused cancel is not repeated"
     assert_equals 1 "$(count 'run rerun 300')" "the finished run was re-run"
@@ -126,7 +167,7 @@ test_unreadable_mode_in_flight_keeps_waiting() {
     in_flight "$(view_json in_progress "" 1)" "$(view_json completed success 1)"
     # Not JSON, so the jobs read fails.
     command printf 'garbage\n' >"$SB/state/jobs.300.a1"
-    run_cfr
+    run_cfr --timeout-min 1
     assert_exit 0 "$RC" "a mode that cannot be read does not end the wait"
     assert_equals 0 "$(count 'run cancel')" "and cancels nothing"
 }
