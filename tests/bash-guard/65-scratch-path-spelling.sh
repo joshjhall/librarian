@@ -91,7 +91,6 @@ mv --target-directory=live /tmp/a
 mv --t=live /tmp/a
 \mv -tlive /tmp/a
 "mv" -tlive /tmp/a
-/bin/mv -tlive /tmp/a
 rm /tmp/a -- -live
 rm -rf /tmp/a &>/dev/null live
 rm -rf /tmp/a &>> /dev/null live; ls
@@ -99,6 +98,39 @@ truncate -s 0 /tmp/a &>/tmp/log live/f
 rm /tmp/a &>/dev/null /tmp/b &>/dev/null live
 EOF
     spelling_is deny $'rm /tmp/a &\\\n>/dev/null live'
+    spelling_is deny '/bin/mv -tlive /tmp/a' # lint-allow-path: guard input DATA, not an invocation
+}
+
+# A writer agent may redirect anywhere, so for it only the operand check sees these.
+test_spelling_amp_redirect_writer() {
+    jq_required || return 0
+    local cmd want
+    while IFS=' ' read -r want cmd; do
+        assert_equals "$want" "$(typed_decision workflow:test-writer "$cmd")" "$want (writer): $cmd"
+    done <<'EOF'
+deny rm /tmp/a &>/dev/null live
+deny rm /tmp/a &>"x;" live
+deny rm /tmp/a &>'|' live
+deny rm /tmp/a &>/tmp/x\; live
+deny rm /tmp/a &>>"x&" live
+deny rm /tmp/a &>`echo x;echo y` live
+deny rm /tmp/a &>${v:-a;b} live
+allow rm /tmp/a &>/dev/null
+allow rm /tmp/a &>$log; ls
+allow rm /tmp/a &>>out-1.log && ls
+EOF
+}
+
+# The hook must read a glob as typed, not as the file names it matches.
+test_spelling_glob_that_matches() {
+    jq_required || return 0
+    local box
+    box="$(mktemp -d /tmp/bash-guard-glob.XXXXXX)"
+    : >"$box/.x"
+    assert_file_exists "$box/.x" "the sandbox has a file for the glob to match"
+    spelling_is deny "rm -rf $box/.*"
+    spelling_is deny "truncate -s 0 $box/.*"
+    rm -rf "$box"
 }
 
 # `>&` with a blank before a file name writes that file, like `>&file`.

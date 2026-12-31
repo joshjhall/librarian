@@ -175,6 +175,8 @@ run_fragment_test test_scratch_not_over_broad "scratch carve-out is not over-bro
 run_fragment_test test_mktemp_extractor_is_sed_flavor_portable "scratch: mktemp_var extractor is sed-flavor portable (#679)"
 run_fragment_test test_spelling_hidden_path_words "1912: a word that hides where it goes is denied"
 run_fragment_test test_spelling_operands "1912: operands the scratch check could not see are denied"
+run_fragment_test test_spelling_amp_redirect_writer "1912: an operand after &> is denied for a writer agent"
+run_fragment_test test_spelling_glob_that_matches "1912: a dot glob that matches files is denied"
 run_fragment_test test_spelling_amp_blank "1912: >& with a blank before a file name is denied"
 run_fragment_test test_spelling_ordinary_scratch_use "1912: ordinary scratch use stays allowed"
 run_fragment_test test_spelling_cut_mark_keeps_heads "1912: the cut mark does not hide a deny-head"
