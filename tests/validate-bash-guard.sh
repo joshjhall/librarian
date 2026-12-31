@@ -475,6 +475,57 @@ test_readonly_reason_keeps_wording() {
     assert_contains "$reason" "read-only" "a genuinely read-only agent keeps the original wording"
 }
 
+# The two issue agents hold Write only for their scratch files, so a redirect to a
+# tracked path is denied to them, while the other writers keep it (#1889).
+test_issue_agents_redirect_denied() {
+    jq_required || return 0
+    local agent
+    for agent in issue-filer workflow:issue-filer issue-writer review-audit:issue-writer; do
+        assert_equals "deny" "$(typed_decision "$agent" 'echo x > tracked.py')" "$agent may NOT redirect to a tracked path"
+        assert_equals "deny" "$(typed_decision "$agent" 'echo x >> src/app.py')" "$agent may NOT append to a tracked path"
+        assert_equals "allow" "$(typed_decision "$agent" 'gh label list 2>/dev/null; gh issue list > /tmp/out')" \
+            "$agent may discard output or write under /tmp"
+        assert_contains "$(typed_reason "$agent" 'echo x > tracked.py')" "with the Write tool" \
+            "$agent is told which tool to use"
+    done
+    for agent in agent-author artifact-writer ci-fixer debugger rebase-agent refactorer skill-author test-writer; do
+        assert_equals "allow" "$(typed_decision "$agent" 'echo x > tracked.py')" "$agent keeps its redirect"
+    done
+}
+
+# A redirect target ends at a separator, and /dev/null is not a tracked path. Before
+# #1889 only the writer exemption spared an agent from these false denials.
+test_redirect_target_ends_at_separator() {
+    jq_required || return 0
+    local cmd
+    while IFS= read -r cmd; do
+        assert_equals "allow" "$(typed_decision review-audit:checker "$cmd")" "allowed: $cmd"
+    done <<'EOF'
+ls 2>/dev/null
+ls >/dev/null 2>&1
+ls 2>&1; pwd
+x=$(git status 2>/dev/null)
+(ls 2>&1)
+ls >/dev/null|cat
+ls &>/dev/null&
+ls > /tmp/log; pwd
+EOF
+    while IFS= read -r cmd; do
+        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $cmd"
+    done <<'EOF'
+echo x >|tracked.py
+echo x >| tracked.py
+echo x >&tracked.py
+echo x &>tracked.py
+ls 2>/dev/null > tracked.py
+ls 2>/dev/null; echo x >tracked.py; pwd
+echo x > /dev/null.py
+echo x > /tmp/a\;b/../../repo/f
+echo x > /tmp/$(id)/../../repo/f
+echo x > /tmp/"a;b"/../../repo/f
+EOF
+}
+
 # DRIFT GUARD — the guard's writer allowlist must match the agents whose
 # frontmatter actually grants Edit or Write. Without this, adding a writer agent
 # (or removing Edit from an existing one) silently desynchronizes the carve-out:
@@ -739,6 +790,8 @@ run_test test_readonly_redirect_still_denied "720: read-only agent redirect stil
 run_test test_unknown_type_redirect_denied "720: unknown agent_type keeps enforcement"
 run_test test_writer_reason_omits_readonly "720: writer deny reason omits 'read-only'"
 run_test test_readonly_reason_keeps_wording "720: read-only deny reason unchanged"
+run_test test_issue_agents_redirect_denied "1889: issue agents lose the redirect exemption, other writers keep it"
+run_test test_redirect_target_ends_at_separator "1889: a redirect target ends at a separator"
 run_test test_writer_allowlist_matches_frontmatter "720: writer allowlist matches agent frontmatter"
 run_test test_main_rm "main-session: teardown rm allowed"
 run_test test_main_git_clean "main-session: git clean allowed"
