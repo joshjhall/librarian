@@ -278,6 +278,36 @@ test_a_long_list_is_cut() {
     assert_contains "$OUT" "matched=25" "and all are counted"
 }
 
+# On a filesystem that ignores case, a path spelled otherwise is the same file.
+test_letter_case() {
+    base "$(paths '"/bin/gate.sh"')" x
+    put bin/Gate.sh weaker
+    commit
+    human "a file in another case" bin/Gate.sh
+    base "$(paths '"/Scripts/"')" x
+    put scripts/run weaker
+    commit
+    human "a directory in another case" scripts/run
+    base "$(paths '"/bin/gate.sh"')" x
+    put Librarian.toml 'schema_version = 1'
+    commit
+    human "librarian.toml in another case" Librarian.toml
+    # Ignoring case, [!k] refuses K as well, so only the exact match finds this one.
+    base "$(paths '"/[!k]eep.sh"')" x
+    put Keep.sh weaker
+    commit
+    human "a negated bracket still counts case" Keep.sh
+    base "$(paths '"/bin/gate.sh"')" bin/gate.sh
+    put bin/gate.sh weaker
+    commit
+    check
+    assert_contains "$OUT" "matched=1" "a path that matches both ways counts once"
+    base "$(paths '"/bin/gate.sh"')" x
+    put bin/Gate.shx y
+    commit
+    free "another name is not another case"
+}
+
 # Settings of the host that would hide a path or change a match.
 test_hostile_settings() {
     local keep="$GIT_CONFIG_GLOBAL"
@@ -295,7 +325,7 @@ test_hostile_settings() {
     command git config --global diff.renames copies
     command git config --global diff.ignoreSubmodules all
     command git config --global init.templateDir "$SANDBOX"
-    human "hostile global settings" sub/gate.sh
+    human "hostile global settings" sub/GATE.sh sub/gate.sh
     RC=0
     OUT="$(cd "$REPO/sub2" && GIT_LITERAL_PATHSPECS=1 GIT_DIR="$REPO/.git" "$MP" check \
         --head "$(g rev-parse HEAD)" --base origin/main 2>&1)" || RC=$?
@@ -401,7 +431,7 @@ test_drift() {
     fi
     drift_repo '' operator
     drift not-configured "nothing expected"
-    assert_file_not_exists "$GH_DIR/log" "and GitHub is not asked"
+    assert_equals "" "$(command cat "$GH_DIR/log" 2>/dev/null)" "and GitHub is not asked"
     drift_repo '"required-checks"' operator
     drift none "a rule that nobody bypasses, on the first page"
     assert_file_contains "$GH_DIR/log" 'rules/branches/main$' "asks about the branch, without the remote's name"
@@ -472,6 +502,7 @@ test_protocols_route_to_a_human() {
     assert_file_contains "$skills/ship-issue/execute-protocol.md" 'L1–L2, or `human-merge-path` at any level — stop for a human merge' "the merge gate stops at every level"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "the train asks before the batch approval"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "the train warns about drift"
+    assert_file_contains "$skills/ship-issue/merge-step.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "and so does a single ship"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "merge #N asks first"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'gh pr merge N --squash --match-head-commit {head}' "and merges only the head it asked about"
 }
@@ -485,6 +516,7 @@ run_test test_every_merge_base_counts "every merge base counts"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
 run_test test_bracket_patterns "bracket expressions"
+run_test test_letter_case "letter case"
 run_test test_a_long_list_is_cut "a long list of paths"
 run_test test_hostile_settings "the host's git settings change nothing"
 run_test test_cannot_tell "what cannot be told is not 'free'"

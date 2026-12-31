@@ -311,6 +311,9 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
   pattern is refused when it is blank, starts with a space, `#` or `!`, has an empty,
   `.` or `..` path segment (`//x`, `./x`), ends in a lone backslash, or has a `[` that
   starts no complete `[...]`. Write a literal one as `\[`.
+- A path that differs from a reserved one only in the case of ASCII letters is reserved
+  too, because on a Mac `bin/Gate.sh` overwrites `bin/gate.sh`. Other spellings that a
+  filesystem may treat as the same name, such as `É` and `é`, are not recognised.
 - Every path that the PR changes counts: both sides of a rename, a deletion, a mode
   change and a submodule bump.
 - If the base's file or the diff cannot be read, nothing merges until that is fixed.

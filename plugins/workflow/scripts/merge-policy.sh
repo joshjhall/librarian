@@ -26,6 +26,8 @@
 # starts with a space, `#` or `!`, has an empty, `.` or `..` path segment (`//x`, `./x`,
 # `/`), ends in a lone backslash, or has a `[` that does not start a complete `[...]`: git
 # would skip it, never match it, or let it exempt a path. Write a literal `[` as `\[`.
+# A path is protected when it matches with or without regard to the case of ASCII letters:
+# in a checkout that ignores case, as on a Mac, `Gate.sh` overwrites `gate.sh`.
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   human_merge  true | false
@@ -102,12 +104,12 @@ trap 'command rm -rf "$work"' EXIT
 
 # scratch_git ARGS… — git in an empty repo whose only ignore rules are the patterns. The
 # caller's environment and settings must not reach it: GIT_DIR would point it at another
-# repo, a global excludes file would add rules, and case folding would change matches.
+# repo, and a global excludes file would add rules.
 scratch_git() {
     (
         unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_NAMESPACE GIT_PREFIX \
             GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
-        command git -C "$work/repo" -c core.excludesFile=/dev/null -c core.ignoreCase=false "$@"
+        command git -C "$work/repo" -c core.excludesFile=/dev/null "$@"
     )
 }
 command mkdir -p "$work/repo" &&
@@ -171,32 +173,35 @@ while IFS= read -r -d '' meta; do
 done <"$work/diff" >"$work/paths" || die 4 "cannot list the touched paths"
 [ -s "$work/paths" ] || die 4 "git printed a diff that cannot be read"
 
-rc=0
-scratch_git check-ignore --no-index -z --stdin <"$work/paths" >"$work/matches" 2>"$work/err" || rc=$?
-case "$rc" in
-    0) ;;
-    1)
-        command printf 'human_merge=false\nmatched=0\n'
-        exit 0
-        ;;
-    *) die 4 "git cannot match the patterns: $(command head -n 1 "$work/err")" ;;
-esac
+# Both ways, because neither finds everything: `gate.sh` matches `Gate.sh` only when case is
+# ignored, and `[!g]ate.sh` matches it only when case counts.
+matched=false
+for ignore_case in false true; do
+    rc=0
+    scratch_git -c "core.ignoreCase=$ignore_case" check-ignore --no-index -z --stdin \
+        <"$work/paths" 2>"$work/err" || rc=$?
+    case "$rc" in
+        0) matched=true ;;
+        1) ;;
+        *) die 4 "git cannot match the patterns: $(command head -n 1 "$work/err")" ;;
+    esac
+done >"$work/matches"
+if [ "$matched" = false ]; then
+    command printf 'human_merge=false\nmatched=0\n'
+    exit 0
+fi
+
+# A path can come up twice for each merge base. Quoted, it is one line whatever its name.
+while IFS= read -r -d '' path; do
+    command printf '%q\n' "${path#./}"
+done <"$work/matches" | command sort -u >"$work/touched" || die 4 "cannot list the matching paths"
 
 n=0
 shown=""
-seen=$'\n'
-while IFS= read -r -d '' path; do
-    path="$(command printf '%q' "${path#./}")"
-    # With several merge bases a path can come up once for each.
-    case "$merge_bases" in
-        *$'\n'*)
-            case "$seen" in *$'\n'"$path"$'\n'*) continue ;; esac
-            seen="$seen$path"$'\n'
-            ;;
-    esac
+while IFS= read -r path; do
     n=$((n + 1))
     [ "$n" -gt "$MAX_SHOWN" ] || shown="${shown}path=$path"$'\n'
-done <"$work/matches"
+done <"$work/touched"
 [ "$n" -gt 0 ] || die 4 "git reported a match and named no path"
 command printf 'human_merge=true\nmatched=%s\n%s' "$n" "$shown"
 exit 1
