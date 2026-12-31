@@ -649,6 +649,31 @@ test_the_changelog_trailer_is_not_an_option() {
     assert_equals "" "$(cd "$sb.d" && command find . -name 'written*')" "git writes no file"
 }
 
+test_a_release_that_cannot_be_rebuilt_is_not_merged() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    # The base's own stamper works for the release, and fails when --finish runs it.
+    command printf '\nif (process.cwd().endsWith("/files")) process.exit(1);\n' >>"$sb/bin/stamp-versions.mjs"
+    pr_git "$sb" commit -q -am "a stamper that fails"
+    pr_git "$sb" push -q origin main
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "no verdict is not 'only a release': $OUT"
+    assert_contains "$OUT" "cannot tell whether" "says so"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+}
+
+test_an_unreachable_origin_stops_a_release() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb
+    pr_git "$sb" remote set-url origin "$sb.d/absent.git"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "the route may be out of date: $OUT"
+    assert_contains "$OUT" "cannot fetch origin/main" "says so"
+    assert_equals 1.2.3 "$(command cat "$sb/VERSION")" "and nothing is changed"
+}
+
 test_an_open_pr_comes_first() {
     pr_runnable || return 0
     local sb

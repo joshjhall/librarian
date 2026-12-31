@@ -299,7 +299,8 @@ Load `mode-protocol.md` before starting.
 report access commands) or `/workflow:orchestrate teardown <agent>` (Mode 2 worktree golem
 via `worktree-rm.sh`, which removes worktree + branch + tmux session in one step;
 Mode 3 container golem via `docker compose stop`/`rm` + worktree removal + cache
-clean). Tear down only after the golem's PR is merged or abandoned.
+clean). Tear down only after the golem's PR is merged or abandoned
+(no PR, direct pushes only: the evidence in `golem/SKILL.md` Phase D, #1386).
 
 ## Local-Merge (OPT-IN, Legacy)
 

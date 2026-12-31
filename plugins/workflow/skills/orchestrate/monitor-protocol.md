@@ -139,8 +139,9 @@ Authoritative status comes from **PR + issue-label state**. The
    N golems, watch them to done), where gate-watch catches everything actionable.
    But Phase P's **pool refill** advances *on each Phase M sweep* — "the existing
    cadence is the clock" (`pool-train-protocol.md` § Refill loop): the sweep is
-   what periodically detects a merged PR, frees the slot, and refills from the
-   backlog. Gate-watch fires only on gate *transitions*, never on "PR merged / CI
+   what periodically detects a merged PR (or, where the repo allows only direct
+   pushes, a closed issue: `golem/SKILL.md` Phase D), frees the slot, and refills
+   from the backlog. Gate-watch fires only on gate *transitions*, never on "PR merged / CI
    green / slot freed," so with **no** periodic cadence a pool would never refill.
    Therefore, when `pool.queue == "accepting"` (a live worker pool), **do** arm a
    periodic cadence — the opt-in sweep below, or an equivalent `CronCreate`

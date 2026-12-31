@@ -169,6 +169,8 @@ run_fragment_test test_a_fast_forward_is_a_merge "release PR: a fast-forward is 
 run_fragment_test test_finish_again_after_a_later_release "release PR: --finish again after a later release"
 run_fragment_test test_a_late_commit_keeps_its_branch "release PR: a commit pushed after the merge keeps its branch"
 run_fragment_test test_the_changelog_trailer_is_not_an_option "release PR: the changelog trailer is not a git option"
+run_fragment_test test_a_release_that_cannot_be_rebuilt_is_not_merged "release PR: a release that cannot be rebuilt is not merged"
+run_fragment_test test_an_unreachable_origin_stops_a_release "release PR: an unreachable origin stops a release"
 run_fragment_test test_an_open_pr_comes_first "release PR: an open PR comes before a merged one"
 run_fragment_test test_a_failed_commit_says_how_to_go_on "release PR: a failed commit says how to go on"
 run_fragment_test test_the_policy_is_read_after_ci "release PR: the merge policy is read after CI"
