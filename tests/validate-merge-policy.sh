@@ -179,6 +179,37 @@ test_only_the_prs_own_changes_count() {
     human "a PR that puts the old version back" gate.sh
 }
 
+# Two merge bases: the base merged M1 and M2, and the head is the PR author's own merge of
+# the same two that keeps M1's weaker gate. Compared with M1 alone it changes nothing.
+test_every_merge_base_counts() {
+    local m1 m2 tree parents
+    base "$(paths '"/gate.sh"')" gate.sh
+    m1="$(g rev-parse HEAD)"
+    m1="$(g commit-tree -p "$m1" -m M1 "$m1^{tree}")"
+    put gate.sh stricter
+    commit
+    m2="$(g rev-parse HEAD)"
+    g update-ref refs/remotes/origin/main "$(g commit-tree -p "$m1" -p "$m2" -m merge "$m2^{tree}")"
+    g checkout -q "$m1"
+    put other 1
+    g add -A
+    tree="$(g write-tree)"
+    for parents in "-p $m1 -p $m2" "-p $m2 -p $m1"; do
+        # shellcheck disable=SC2086
+        g reset -q --hard "$(g commit-tree $parents -m 'own merge' "$tree")"
+        assert_equals 2 "$(g merge-base --all origin/main HEAD | command grep -c .)" "two merge bases"
+        human "the old gate is kept" gate.sh
+    done
+    # A path that differs from both is named once.
+    put gate.sh weaker
+    commit
+    human "changed against both" gate.sh
+    g checkout -q --orphan unrelated
+    commit
+    check
+    cannot_tell 4 "no merge base at all" "git cannot compare"
+}
+
 test_submodules() {
     local sha
     base "$(paths '"/vendor/lib/"')"
@@ -427,6 +458,7 @@ run_test test_the_ci_gate_paths "the CI gate's own files (#1368)"
 run_test test_the_pr_cannot_change_the_policy "a PR cannot change its own policy"
 run_test test_every_way_to_touch_a_file "renames, deletions and mode changes"
 run_test test_only_the_prs_own_changes_count "only the PR's own changes count"
+run_test test_every_merge_base_counts "every merge base counts"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
 run_test test_a_long_list_is_cut "a long list of paths"

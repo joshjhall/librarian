@@ -16,8 +16,9 @@
 #           adds or removes a path changes nothing until it merges. A local branch or a
 #           commit is refused: either can hold the PR author's copy of the list.
 #
-# What counts as touched: every path that differs between --head and its merge base with
-# --base. A rename counts as both of its paths, and a submodule bump as the submodule's
+# What counts as touched: every path that differs between --head and any of its merge
+# bases with --base. Usually there is one. A head built on two could match one of them
+# and still undo what the other brought. A rename counts as both of its paths, and a submodule bump as the submodule's
 # directory. While human_merge_paths has an entry, librarian.toml itself is protected
 # too, or one PR could remove the list and the next would be free.
 #
@@ -133,9 +134,13 @@ command printf '%s' "$patterns" >"$work/repo/.git/info/exclude" || die 4 "cannot
 # The flags undo settings that would hide a path: diff.renames, a submodule's `ignore =
 # all`, diff.relative.
 case "$base" in origin/*) full="refs/remotes/$base" ;; *) full="$base" ;; esac
-cr_git diff --raw -z --no-renames --ignore-submodules=none --no-relative --no-ext-diff \
-    "$full...$head" -- >"$work/diff" 2>"$work/err" ||
+merge_bases="$(cr_git merge-base --all "$full" "$head" 2>"$work/err")" && [ -n "$merge_bases" ] ||
     die 4 "git cannot compare $head with $base: $(command head -n 1 "$work/err")"
+for merge_base in $merge_bases; do
+    cr_git diff --raw -z --no-renames --ignore-submodules=none --no-relative --no-ext-diff \
+        "$merge_base" "$head" -- 2>"$work/err" ||
+        die 4 "git cannot compare $head with $base: $(command head -n 1 "$work/err")"
+done >"$work/diff"
 # An empty diff means --base already contains the head, so it is not the PR's base.
 [ -s "$work/diff" ] || die 4 "$base already contains $head, so it is not the base of an open PR"
 
@@ -163,9 +168,18 @@ esac
 
 n=0
 shown=""
+seen=$'\n'
 while IFS= read -r -d '' path; do
+    path="$(command printf '%q' "${path#./}")"
+    # With several merge bases a path can come up once for each.
+    case "$merge_bases" in
+        *$'\n'*)
+            case "$seen" in *$'\n'"$path"$'\n'*) continue ;; esac
+            seen="$seen$path"$'\n'
+            ;;
+    esac
     n=$((n + 1))
-    [ "$n" -gt "$MAX_SHOWN" ] || shown="${shown}path=$(command printf '%q' "${path#./}")"$'\n'
+    [ "$n" -gt "$MAX_SHOWN" ] || shown="${shown}path=$path"$'\n'
 done <"$work/matches"
 [ "$n" -gt 0 ] || die 4 "git reported a match and named no path"
 command printf 'human_merge=true\nmatched=%s\n%s' "$n" "$shown"
