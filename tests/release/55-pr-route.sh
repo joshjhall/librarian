@@ -571,6 +571,84 @@ test_an_old_merge_is_not_the_new_release() {
     assert_equals "" "$(pushed "$sb")" "and the old merge is not tagged"
 }
 
+# The new branch is only on origin: this clone never had it.
+test_a_new_release_on_origin_is_seen() {
+    pr_runnable || return 0
+    local sb old
+    merged_release sb
+    old="$(command cat "$sb.d/pr.merge")"
+    pr_git "$sb" fetch -q origin main
+    pr_git "$sb" clone -q "$sb.d/origin.git" "$sb.d/peer"
+    pr_git "$sb" -C "$sb.d/peer" checkout -q -B release/v1.2.4 origin/main
+    pr_git "$sb" -C "$sb.d/peer" commit -q --allow-empty -m "chore(release): release version 1.2.4"
+    pr_git "$sb" -C "$sb.d/peer" push -q -f origin release/v1.2.4
+    pr_git "$sb" checkout -q main
+    pr_git "$sb" branch -q -D release/v1.2.4
+    command rm -f "$sb.d/gh.log"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$(command cat "$sb.d/gh.log")" "pr create" "it gets a PR of its own: $OUT"
+    assert_not_contains "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "$old" "the old merge is not tagged"
+}
+
+test_a_fast_forward_is_a_merge() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    command cat >"$sb.d/merge.sh" <<'STUB'
+#!/usr/bin/env bash
+set -e
+git -C "$PR_SB/origin.git" update-ref refs/heads/main "$(cat "$PR_SB/pr.head")"
+cat "$PR_SB/pr.head" >"$PR_SB/pr.merge"
+echo MERGED >"$PR_SB/pr.state"
+STUB
+    pr_auto "$sb" patch
+    assert_exit 0 "$RC" "the branch contains the merge, which is its own head: $OUT"
+    assert_equals "$(command cat "$sb.d/pr.head")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "it is tagged"
+}
+
+test_finish_again_after_a_later_release() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    pr_auto "$sb" patch
+    pr_git "$sb" checkout -q main
+    pr_git "$sb" pull -q --ff-only origin main
+    echo 1.2.5 >"$sb/VERSION"
+    pr_git "$sb" commit -q -am "a later version"
+    pr_git "$sb" push -q origin main
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Tag v1.2.4 is on origin already" "a tagged release is not taken for a reverted one"
+}
+
+test_a_late_commit_keeps_its_branch() {
+    pr_runnable || return 0
+    local sb late
+    merged_release sb
+    pr_git "$sb" checkout -q release/v1.2.4
+    pr_git "$sb" commit -q --allow-empty -m "after the merge"
+    pr_git "$sb" push -q origin release/v1.2.4
+    late="$(pr_git "$sb" rev-parse HEAD)"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "the merge is tagged"
+    assert_equals "$late" "$(origin_ref "$sb" refs/heads/release/v1.2.4)" "the branch with the late commit stays"
+    assert_contains "$OUT" "was not deleted on origin" "and that is said"
+}
+
+test_the_changelog_trailer_is_not_an_option() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    pr_git "$sb" commit -q --allow-empty -m "chore(release): release version 1.2.4" -m "Changelog-Base: --output=$sb.d/written"
+    pr_git "$sb" push -q origin release/v1.2.4
+    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
+    command rm -f "$sb.d/merge_refused"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "cannot tell whether commits" "a trailer that is no commit: $OUT"
+    assert_equals "" "$(cd "$sb.d" && command find . -name 'written*')" "git writes no file"
+}
+
 test_an_open_pr_comes_first() {
     pr_runnable || return 0
     local sb

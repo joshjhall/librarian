@@ -281,6 +281,8 @@ _pr_warn_missed() {
     git cat-file -e "$PR_HEAD^{commit}" 2>/dev/null ||
         git fetch --quiet origin "refs/pull/$PR_NUM/head" 2>/dev/null || true
     since="$(git log -1 --format='%(trailers:key=Changelog-Base,valueonly)' --fixed-strings --grep="$subject" "$PR_HEAD" 2>/dev/null)" || since=""
+    # Anyone who can push to the branch can write that trailer, and git reads `-…` as an option.
+    [[ "$since" =~ ^[0-9a-f]{40,64}$ ]] || since=""
     # --invert-grep: a rebase merge puts a copy of the release commit in the range.
     if [ -z "$since" ] || ! missed="$(git log --format='  %h %s' --invert-grep --fixed-strings --grep="$subject" "$since..$PR_MERGE^" 2>/dev/null)"; then
         command echo "Warning: cannot tell whether commits merged while this release was open are missing from its changelog" >&2
@@ -323,7 +325,8 @@ pr_route_finish() {
         return 0
     fi
     _pr_tag "$version"
-    git push --quiet origin --delete "$branch" 2>/dev/null || command echo "Note: $branch is not deleted on origin, or was already"
+    git push --quiet --force-with-lease="refs/heads/$branch:$PR_HEAD" origin ":refs/heads/$branch" 2>/dev/null ||
+        command echo "Note: $branch was not deleted on origin: it is gone already, or has commits that the PR did not"
     [ "$AUTO_GITHUB_RELEASE" = true ] || return 0
     # The tag's own date: no run for it can be older, and a repeated --finish still finds it.
     verify_ci_release "$version" "$(git for-each-ref --format='%(taggerdate:unix)' "refs/tags/v$version")" || exit $?
