@@ -28,8 +28,8 @@ behavior is noted inline per check; environment variables referenced here
        create a PR with failing tests. The user must fix first or switch to
        Option 3 (commit only)
      - **Option 2/3**: test failure is **advisory** — warn but allow commit
-     - **When autonomous** (always Option 1): test failure stays **blocking**
-       — never open a PR with red tests — but do NOT prompt. Attempt an
+     - **When autonomous** (Option 1 or 2): test failure stays **blocking**
+       — never open a PR or push with red tests — but do NOT prompt. Attempt an
        autonomous fix in a capped loop (cap at 3 attempts), re-running tests
        each time. If still failing after the cap, STOP and emit the
        structured completion summary (see Option 1 "Autonomous completion

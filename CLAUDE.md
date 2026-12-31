@@ -583,8 +583,11 @@ just release-major   # 0.1.0 -> 1.0.0 (breaking changes)
 (`bin/stamp-versions.mjs`), and regenerates `CHANGELOG.md` from conventional
 commits (git-cliff, `cliff.toml`). It does **not** commit/tag/push by default —
 review the diff, commit on a branch, and open a PR. Cut the actual release from
-`main` with the auto flags (`bin/release.sh --full-auto patch`) or by pushing an
-annotated `vX.Y.Z` tag: the `release.yml` workflow validates the tagged tree,
+`main` with `bin/release.sh --full-auto --pr patch`: release PR, CI, merge, then the
+tag on the merge commit (#1386). Exit 3 means a human must merge it: then run
+`--finish X.Y.Z`. Without `--pr` it pushes `main`, which this repo's rulesets refuse,
+unless `commit.default_branch` is `pr-only`. An annotated `vX.Y.Z` tag that reaches
+origin starts the `release.yml` workflow, which validates the tagged tree,
 **cosign-keyless-signs a `git archive` tarball of the tag** and publishes it
 alongside the GitHub Release as `librarian-<version>.tar.gz` +
 `.tar.gz.sigstore.json` (the Sigstore bundle carrying both the signature and the

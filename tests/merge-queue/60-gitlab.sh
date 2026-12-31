@@ -113,6 +113,30 @@ test_arm_gitlab_reads_merge_when_pipeline_succeeds() {
     assert_no_field_violations
 }
 
+# #1386: squash is an option of the call; `merge` is refused for an MR that squashes.
+test_arm_gitlab_merge_method() {
+    glab_cases_runnable || return 0
+    local out rc=0
+    arm_repo 'schema_version = 1\n[merge]\nmethod = "squash"\n'
+    reset_logs
+    printf '{"merge_method":"merge","squash_option":"default_off"}\n' >"$SB/glab_project"
+    printf '%s\n' '{"state":"opened","merge_when_pipeline_succeeds":true}' >"$SB/glab_mr"
+    out="$(mq_arm 7 --platform gitlab --head "$HEAD40")"
+    assert_equals true "$(kv "$out" armed)" "squash is allowed"
+    assert_contains "$(command cat "$SB/glab.log")" "mr merge 7 --auto-merge --yes --squash --sha $HEAD40" "and asked for"
+    arm_repo 'schema_version = 1\n[merge]\nmethod = "merge"\n'
+    reset_logs
+    printf '{"merge_method":"merge","squash_option":"default_off"}\n' >"$SB/glab_project"
+    printf '%s\n' '{"state":"opened","squash":true}' >"$SB/glab_mr"
+    mq_arm 7 --platform gitlab --head "$HEAD40" >/dev/null 2>"$SB/arm.err" || rc=$?
+    assert_exit 3 "$rc" "an MR that squashes is not armed"
+    assert_contains "$(command cat "$SB/arm.err")" "MR !7 has squashing turned on" "and the reason is shown"
+    assert_equals 0 "$(command grep -c '^mr merge' "$SB/glab.log")" "GitLab is not asked to merge"
+    command rm -f "$SB/glab_project"
+    arm_repo
+    assert_no_field_violations
+}
+
 # #1603: `unarmed` permits a push, so an unread answer must never become one.
 test_armed_gitlab_needs_both_fields() {
     glab_cases_runnable || return 0

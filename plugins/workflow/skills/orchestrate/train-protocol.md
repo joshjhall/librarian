@@ -232,10 +232,12 @@ of it. Leave them open, and report each with the reason.
    `ci-*` reason drops the PR. Exit `2` or `3` is never a pass: drop the PR and
    report the message.
 
-1. **Merge that head:**
+1. **Merge that head**, with the `flag=` that the first command prints as `{flag}`. If it
+   does not exit `0`, drop the PR and report its message:
 
    ```bash
-   gh pr merge {pr} --squash --match-head-commit {head}
+   ${CLAUDE_PLUGIN_ROOT}/scripts/delivery-policy.sh merge-method --base 'origin/{base}' --pr {pr}
+   gh pr merge {pr} {flag} --match-head-commit {head}
    ```
 
    Then read the PR's state and prune the branch as `ship-issue/merge-step.md`

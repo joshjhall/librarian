@@ -79,11 +79,13 @@ as written for a newer librarian.
 | `inbox.poll` | int:1-86400 | system | `GOLEM_INBOX_POLL` | `3` | Seconds between its reads |
 | `mode_check.fix_attempts` | int:1-1000 | system | `GOLEM_MODE_FIX_ATTEMPTS` | `3` | Keystrokes `golem-mode-check.sh --fix` sends one golem before it escalates |
 | `mode_check.interval` | int:1-86400 | system | `GOLEM_MODE_CHECK_INTERVAL` | `60` | Seconds between `golem-mode-check.sh --watch` polls |
+| `commit.default_branch` | enum:direct,pr-only,either | repo | none | none | How work may reach the default branch: pushed to it (`direct`), only through a PR (`pr-only`), or `either`. Unset means `either`, except that `bin/release.sh` then pushes. Read from the remote's copy of that branch |
 | `merge.max_attempts` | int:1-1000 | system | `MERGE_QUEUE_MAX_ATTEMPTS` | `3` | Rebases tried when the base branch moves during a merge |
 | `merge.lock_max_age` | int:1-999999999 | system | `MERGE_QUEUE_LOCK_MAX_AGE` | `7200` | Seconds before another golem may take over the merge lock |
 | `merge.lock_wait` | int:0-86400 | system | `MERGE_QUEUE_WAIT` | `300` | Seconds one `merge-queue.sh acquire` call waits for the lock; keep it under the Bash tool's 600 |
 | `merge.unknown_polls` | int:0-1000 | system | `MERGE_QUEUE_UNKNOWN_POLLS` | `3` | Extra reads while GitHub has not yet computed whether a PR can merge |
 | `merge.unknown_sleep` | int:0-86400 | system | `MERGE_QUEUE_UNKNOWN_SLEEP` | `3` | Seconds between those reads |
+| `merge.method` | enum:squash,merge,rebase | repo | none | none | How a PR is merged. Checked against what the forge allows, and a mismatch stops the merge. Unset means squash on GitHub and each MR's own setting on GitLab. Read from the PR's base branch |
 | `merge.timeout` | int:1-86400 | system | `LIBRARIAN_MERGE_TIMEOUT` | `120` | Limit in seconds on one merge call of `merge-when-green.sh` |
 | `ci_wait.timeout` | int:1-10080 | system | `LIBRARIAN_CI_WAIT_TIMEOUT` | `15` | Minutes to wait for CI before the wait is extended or put to a human |
 | `ci_wait.max_extensions` | int:0-1000 | system | `LIBRARIAN_CI_WAIT_MAX_EXTENSIONS` | `2` | Extra intervals of that length granted at L3 and L4 |
@@ -346,6 +348,45 @@ and does nothing on GitLab.
 | `code-owner-review` | Require review from Code Owners |
 | `unattributed-approval` | Require an extra approval for unattributed changes |
 | `required-checks` | Require status checks to pass, with at least one check named |
+
+## How work reaches the default branch
+
+```toml
+schema_version = 1
+
+[commit]
+default_branch = "pr-only"
+
+[merge]
+method = "squash"
+```
+
+`scripts/delivery-policy.sh` answers both questions, from the **base branch** as last
+fetched, so a PR cannot loosen its own policy (#1386).
+
+| `commit.default_branch` | `/workflow:ship-issue` offers at L1-L2 | L3-L4 takes |
+| --- | --- | --- |
+| `pr-only` | Branch + PR, Commit only | Branch + PR |
+| `direct` | Commit to the default branch + push, Commit only | the push, if the tests pass, the review is clean and no `human_merge_paths` entry is touched; otherwise the commit stays local and the run stops |
+| `either`, or unset | all three | Branch + PR |
+
+- "Commit only" is always there, because it delivers nothing. Under `direct` no CI runs
+  before the push, so the review and the local tests are the only gate.
+- `merge.method` is `squash`, `merge` or `rebase`. Before a merge it is checked against
+  what the forge allows: on GitHub the repo's merge buttons and the branch's rulesets,
+  on GitLab the project's merge method and squash option. A mismatch stops the merge and
+  names both. GitHub's classic branch protection is not read; GitHub then refuses the
+  merge itself.
+- GitLab merges by the project's own method, so there `merge` means `merge` or
+  `rebase_merge`, and `rebase` means `ff`. Both are refused for an MR with squashing on.
+- Unset, `merge.method` is squash on GitHub and each MR's own setting on GitLab.
+- **Not covered:** `merge-when-green.sh`, the GitLab batch across projects, has no
+  checkout to read the keys from, and follows each MR's own setting. Nor do the keys stop
+  a person who pushes by hand: a forge rule does that.
+- The branch prefix and the ref that branches fork from are `branch.prefix` and
+  `branch.base_ref`.
+
+This repo's own `bin/release.sh` obeys both keys too.
 
 ## Moving from the YAML files
 

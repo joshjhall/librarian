@@ -1,0 +1,306 @@
+# shellcheck shell=bash
+# pr-route.sh — releasing through a PR (#1386).
+#
+# Sourced by tests/validate-release.sh after tests/lib/release-sandbox.sh.
+#
+# git is real here, with a bare repo as origin whose hook logs every ref it takes and who
+# sent it. gh is a stub that keeps one PR and merges it into that repo as GitHub would.
+# The CI waiters and the forge's answers about merge methods are stubs too; the policy
+# scripts are the real ones.
+
+# make_pr_sandbox VAR [POLICY] — a clone at 1.2.3 of an origin whose librarian.toml has
+# commit.default_branch = POLICY (none when empty).
+make_pr_sandbox() {
+    local __pr_out="$1" policy="${2:-}" dir="" s f made
+    make_full_sandbox made
+    dir="$made"
+    s="$dir.d"
+    # The policy scripts leave a __pycache__, which would make the tree unclean.
+    command cp "$REPO_ROOT/.gitignore" "$dir/.gitignore"
+    command mkdir -p "$s/bin" "$s/no-config"
+    [ -z "$policy" ] || command printf 'schema_version = 1\n[commit]\ndefault_branch = "%s"\n' "$policy" >"$dir/librarian.toml"
+    for f in ci-wait.sh ci-full-run.sh; do
+        command cat >"$dir/plugins/workflow/scripts/$f" <<'STUB'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$PR_SB/ci.log"
+exit "$(cat "$PR_SB/ci.rc" 2>/dev/null || echo 0)"
+STUB
+    done
+    command cat >"$s/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$PR_SB/gh.log"
+q="" prev="" title="" head=""
+for a in "$@"; do
+    case "$prev" in --jq) q="$a" ;; --title) title="$a" ;; --head) head="$a" ;; --match-head-commit) pin="$a" ;; esac
+    prev="$a"
+done
+origin="$PR_SB/origin.git"
+case "$1 $2" in
+    "pr list")
+        fork='{"number":6,"state":"OPEN","headRefOid":"f","mergeCommit":null,"url":"https://x/6","isCrossRepository":true}'
+        rows="$fork"
+        if [ -f "$PR_SB/pr.state" ]; then
+            merge=null
+            [ ! -f "$PR_SB/pr.merge" ] || merge="{\"oid\":\"$(cat "$PR_SB/pr.merge")\"}"
+            rows="$rows,{\"number\":7,\"state\":\"$(cat "$PR_SB/pr.state")\",\"headRefOid\":\"$(cat "$PR_SB/pr.head")\",\"mergeCommit\":$merge,\"url\":\"https://x/7\",\"isCrossRepository\":false}"
+        fi
+        printf '[%s]\n' "$rows" | jq -r "$q"
+        ;;
+    "pr create")
+        git -C "$origin" rev-parse "refs/heads/$head" >"$PR_SB/pr.head" || exit 1
+        printf '%s\n' "$title" >"$PR_SB/pr.title"
+        echo OPEN >"$PR_SB/pr.state"
+        ;;
+    "pr merge")
+        [ ! -f "$PR_SB/merge_refused" ] || exit 1
+        [ "$pin" = "$(cat "$PR_SB/pr.head")" ] || exit 1
+        "$PR_SB/merge.sh"
+        ;;
+    *) exit 1 ;;
+esac
+STUB
+    # A squash: a new commit on main with the head's tree.
+    command cat >"$s/merge.sh" <<'STUB'
+#!/usr/bin/env bash
+set -e
+o="$PR_SB/origin.git"
+new="$(git -C "$o" commit-tree "$(cat "$PR_SB/pr.head")^{tree}" -p refs/heads/main -m "$(cat "$PR_SB/pr.title")")"
+git -C "$o" update-ref refs/heads/main "$new"
+echo "$new" >"$PR_SB/pr.merge"
+echo MERGED >"$PR_SB/pr.state"
+STUB
+    command chmod +x "$s/bin/gh" "$s/merge.sh"
+    command printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' >"$s/gitconfig"
+    pr_git "$dir" init -q --bare "$s/origin.git"
+    command printf '#!/usr/bin/env bash\necho "$1" >>"%s/pushed"\n' "$s" >"$s/origin.git/hooks/update"
+    command chmod +x "$s/origin.git/hooks/update"
+    pr_git "$dir" init -q "$dir"
+    pr_git "$dir" add -A
+    pr_git "$dir" commit -q -m base
+    pr_git "$dir" remote add origin "$s/origin.git"
+    pr_git "$dir" push -q origin main
+    command rm -f "$s/pushed"
+    printf -v "$__pr_out" '%s' "$dir"
+}
+pr_git() { # SANDBOX ARGS…
+    local sb="$1"
+    shift
+    (cd "$sb" && scrubbed_git env GIT_CONFIG_GLOBAL="$sb.d/gitconfig" GIT_CONFIG_NOSYSTEM=1 git "$@")
+}
+scrubbed_git() { env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE -uGIT_COMMON_DIR -uGIT_PREFIX -uBASH_ENV "$@"; }
+
+# pr_release SANDBOX ARGS… — run release.sh there; sets RC and OUT.
+pr_release() {
+    local sb="$1"
+    shift
+    RC=0
+    OUT="$(cd "$sb" && scrubbed_git env PR_SB="$sb.d" PATH="$sb.d/bin:$PATH" GIT_CONFIG_GLOBAL="$sb.d/gitconfig" \
+        GIT_CONFIG_NOSYSTEM=1 CLAUDE_CONFIG_DIR="$sb.d/no-config" RELEASE_VERIFY_TIMEOUT=1 RELEASE_VERIFY_INTERVAL=1 \
+        RELEASE_VERIFY_COSIGN=cosign-absent-in-tests ./bin/release.sh --non-interactive --skip-changelog "$@" 2>&1)" || RC=$?
+}
+pr_auto() { # SANDBOX ARGS… — everything but the publish check, which has its own suites
+    local sb="$1"
+    shift
+    pr_release "$sb" --auto-commit --auto-tag --auto-push "$@"
+}
+pushed() { command cat "$1.d/pushed" 2>/dev/null || true; }
+origin_ref() { pr_git "$1" ls-remote origin "$2" | command cut -f1; }
+pr_runnable() {
+    command -v jq >/dev/null 2>&1 || { skip_test "jq not installed" && return 1; }
+    command -v node >/dev/null 2>&1 || { skip_test "node not installed" && return 1; }
+}
+
+test_pr_only_never_pushes_the_default_branch() {
+    pr_runnable || return 0
+    local sb before
+    make_pr_sandbox sb pr-only
+    before="$(origin_ref "$sb" refs/heads/main)"
+    pr_auto "$sb" patch
+    assert_exit 0 "$RC" "the release completes: $OUT"
+    # The whole list: the hook logs a push of main if there is one.
+    assert_equals $'refs/heads/release/v1.2.4\nrefs/tags/v1.2.4\nrefs/heads/release/v1.2.4' "$(pushed "$sb")" \
+        "it pushes the release branch and the tag, then deletes the branch"
+    assert_true "[ '$before' != '$(origin_ref "$sb" refs/heads/main)' ]" "main moved, by the PR's merge"
+    assert_equals "$(command cat "$sb.d/pr.merge")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "the tag is on the merge commit"
+    assert_equals 1.2.4 "$(pr_git "$sb" show v1.2.4:VERSION)" "which holds the new version"
+    assert_equals "" "$(origin_ref "$sb" refs/heads/release/v1.2.4)" "the release branch is gone"
+    assert_equals "chore(release): release version 1.2.4" "$(command cat "$sb.d/pr.title")" "the PR's title passes conform"
+    assert_contains "$(command cat "$sb.d/gh.log")" "pr merge 7 --squash --match-head-commit $(command cat "$sb.d/pr.head")" "merged at the head that CI judged"
+    assert_contains "$(command cat "$sb.d/ci.log")" "ci-wait.sh 7 --level 3 --expect-head $(command cat "$sb.d/pr.head")" "after waiting for CI on it"
+}
+
+test_direct_route_is_unchanged() {
+    pr_runnable || return 0
+    local sb policy
+    for policy in "" direct either; do
+        make_pr_sandbox sb "$policy"
+        pr_auto "$sb" patch
+        assert_exit 0 "$RC" "'$policy': the release completes: $OUT"
+        assert_equals $'refs/heads/main\nrefs/tags/v1.2.4' "$(pushed "$sb")" "'$policy': main, then the tag"
+        assert_true "[ ! -e '$sb.d/gh.log' ]" "'$policy': no PR"
+    done
+    pr_auto "$sb" --pr 1.2.5
+    assert_exit 0 "$RC" "either, with --pr: $OUT"
+    assert_not_contains "$(pushed "$sb" | command tail -n +3)" "refs/heads/main" "either, with --pr: main is not pushed"
+}
+
+test_pr_route_refusals_change_nothing() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb direct
+    pr_auto "$sb" --pr patch
+    refused_untouched "$sb" "does not allow a release through a PR" "--pr where only direct is allowed"
+    make_pr_sandbox sb pr-only
+    pr_release "$sb" --auto-commit --auto-tag patch
+    refused_untouched "$sb" "without --auto-push" "a tag that no merge would reach"
+    pr_release "$sb" --auto-push patch
+    refused_untouched "$sb" "needs --auto-commit" "a push without a commit"
+    # The policy is the remote's: a local edit does not lift it.
+    command printf 'schema_version = 1\n[commit]\ndefault_branch = "direct"\n' >"$sb/librarian.toml"
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "working tree is not clean" "a local edit of the policy"
+    pr_git "$sb" commit -q -am loosen
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "HEAD is not origin/main" "a local commit of it"
+    pr_git "$sb" reset -q --hard origin/main
+    pr_git "$sb" push -q origin main:refs/heads/release/v1.2.4
+    command rm -f "$sb.d/pushed"
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "--finish 1.2.4" "a release that is already under way"
+    make_pr_sandbox sb
+    command printf 'garbage\n' >"$sb/librarian.toml"
+    pr_git "$sb" add -A
+    pr_git "$sb" commit -q -m garbage
+    pr_git "$sb" push -q origin main
+    command rm -f "$sb.d/pushed"
+    pr_auto "$sb" patch
+    refused_untouched "$sb" "cannot tell how a release may reach main" "a policy that cannot be read"
+}
+refused_untouched() { # SANDBOX TEXT LABEL
+    assert_exit 1 "$RC" "$3"
+    assert_contains "$OUT" "$2" "$3: says why"
+    assert_equals 1.2.3 "$(command cat "$1/VERSION")" "$3: VERSION is unchanged"
+    assert_equals "" "$(pushed "$1")" "$3: nothing is pushed"
+}
+
+test_human_merge_then_finish() {
+    pr_runnable || return 0
+    local sb merge
+    make_pr_sandbox sb pr-only
+    command printf '[review]\nhuman_merge_paths = ["/VERSION"]\n' >>"$sb/librarian.toml"
+    pr_git "$sb" commit -q -am policy
+    pr_git "$sb" push -q origin main
+    pr_auto "$sb" patch
+    assert_exit 3 "$RC" "a path reserved for a human stops the release: $OUT"
+    assert_contains "$OUT" "https://x/7" "it names the PR"
+    assert_contains "$OUT" "--finish 1.2.4" "and how to go on"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "the forge is not asked to merge"
+    assert_equals "" "$(origin_ref "$sb" refs/tags/v1.2.4)$(pr_git "$sb" tag)" "no tag exists"
+
+    PR_SB="$sb.d" GIT_CONFIG_GLOBAL="$sb.d/gitconfig" scrubbed_git "$sb.d/merge.sh"
+    merge="$(command cat "$sb.d/pr.merge")"
+    pr_release "$sb" --finish 1.2.4
+    # The publish check runs, and this stub gh has no release.yml run to show it.
+    assert_exit 2 "$RC" "--finish goes on to the publish check: $OUT"
+    assert_contains "$OUT" "Pushed tag: v1.2.4 ($merge)" "after tagging the merge commit"
+    assert_equals "$merge" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "on origin"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 2 "$RC" "--finish again"
+    assert_contains "$OUT" "Tag v1.2.4 is on origin already" "does not tag twice"
+    pr_git "$sb" tag -d v1.2.4 >/dev/null
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Tag v1.2.4 is on origin already" "nor from a clone without the tag"
+}
+
+test_forge_refuses_the_merge() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    assert_exit 3 "$RC" "a merge that the forge refuses waits for a human: $OUT"
+    assert_equals "" "$(origin_ref "$sb" refs/tags/v1.2.4)" "no tag"
+    command rm -f "$sb.d/merge_refused"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "--finish merges an open PR itself"
+    assert_equals 2 "$(command grep -c 'ci-wait.sh' "$sb.d/ci.log")" "after asking CI again"
+}
+
+test_red_ci_stops_the_release() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    command printf '1\n' >"$sb.d/ci.rc"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "red CI"
+    assert_contains "$OUT" "CI did not pass" "says so"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "nothing is merged"
+    command printf '9\n' >"$sb.d/ci.rc"
+    : >"$sb.d/ci.log"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "CI that never ends"
+    assert_equals 3 "$(command grep -c . "$sb.d/ci.log")" "is waited for three times"
+}
+
+test_tiered_ci_gets_the_full_run() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    command printf '[ci_tiering]\nfull_run_workflow = "ci.yml"\n' >>"$sb/librarian.toml"
+    pr_git "$sb" commit -q -am tiered
+    pr_git "$sb" push -q origin main
+    pr_auto "$sb" patch
+    assert_exit 0 "$RC" "the release completes: $OUT"
+    assert_equals "ci-full-run.sh 7 --head $(command cat "$sb.d/pr.head") --base origin/main" "$(command cat "$sb.d/ci.log")" "on the full run"
+}
+
+test_finish_checks_what_it_tags() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "no release branch"
+    assert_contains "$OUT" "cannot open a PR for release/v1.2.4" "a fork's PR of that name is not taken for it"
+    pr_release "$sb" --finish patch
+    assert_exit 1 "$RC" "a bump word"
+    assert_contains "$OUT" "--finish needs the version" "is no version"
+    # A merged PR whose merge commit does not hold the version.
+    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.merge"
+    command cp "$sb.d/pr.merge" "$sb.d/pr.head"
+    echo MERGED >"$sb.d/pr.state"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "another VERSION at the merge"
+    assert_contains "$OUT" "VERSION is '1.2.3'" "is not tagged"
+    assert_equals "" "$(pr_git "$sb" tag)$(pushed "$sb")" "and nothing is pushed"
+}
+
+test_commits_missing_from_the_changelog_are_named() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    pr_git "$sb" checkout -q main
+    command printf 'x\n' >"$sb/other"
+    pr_git "$sb" add other
+    pr_git "$sb" commit -q -m "feat: came in between"
+    pr_git "$sb" push -q origin main
+    command rm -f "$sb.d/merge_refused"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "not in its changelog" "a warning"
+    assert_contains "$OUT" "feat: came in between" "names the commit"
+}
+
+test_prepare_prints_the_routes_steps() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    pr_release "$sb" patch
+    assert_exit 0 "$RC" "pr-only, no --auto flags: $OUT"
+    assert_contains "$OUT" "bin/release.sh --finish 1.2.4" "the PR route's steps"
+    assert_not_contains "$OUT" "git tag -a" "not a tag before the merge"
+    make_pr_sandbox sb
+    pr_release "$sb" patch
+    assert_contains "$OUT" "git tag -a v1.2.4" "unset: today's steps"
+    assert_equals "" "$(pushed "$sb")" "and nothing is pushed"
+}

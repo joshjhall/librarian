@@ -99,8 +99,8 @@ slow CI run never blocks indefinitely):
   refused (#815). **Without `--expect-head` a just-pushed head can pass on the
   previous commit's green checks** (#1271). GitHub's PR head lags the push, so
   the waiter warns once on stderr that the result is unpinned. Every verdict
-  prints `head=<sha>`. Merge only that commit, with
-  `gh pr merge {pr_number} --match-head-commit {head}`.
+  prints `head=<sha>`. Merge only that commit, as `merge-step.md` does with
+  `--match-head-commit {head}`.
   A repo with an aggregate gate job declares it once in its `librarian.toml`
   (`required_checks = ["Merge gate"]` under `[ci_wait]`; `.claude/ci-wait.yml` is
   deprecated). The waiter reads it from the PR's base branch, so this recipe stays as

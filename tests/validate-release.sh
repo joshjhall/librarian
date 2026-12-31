@@ -53,6 +53,7 @@ source_fragments "$SCRIPT_DIR/release" \
     45-release-verify.sh \
     46-release-verify-cosign.sh \
     50-changelog.sh \
+    55-pr-route.sh \
     60-git-cliff-install.sh \
     70-stamp-versions.sh \
     80-archive-modes.sh \
@@ -145,6 +146,17 @@ run_fragment_test test_changelog_success_trims_trailing_blanks "changelog: a val
 run_fragment_test test_release_changelog_failure_aborts_under_auto_commit "release.sh: a changelog failure aborts under --auto-commit"
 run_fragment_test test_release_changelog_failure_aborts_under_auto_tag "release.sh: a changelog failure aborts under --auto-tag (second OR leg)"
 run_fragment_test test_release_changelog_failure_tolerated_without_auto "release.sh: a changelog failure is tolerated without auto flags"
+
+run_fragment_test test_pr_only_never_pushes_the_default_branch "release PR: pr-only never pushes the default branch, and tags the merge"
+run_fragment_test test_direct_route_is_unchanged "release PR: without pr-only, today's direct route"
+run_fragment_test test_pr_route_refusals_change_nothing "release PR: a refusal changes and pushes nothing"
+run_fragment_test test_human_merge_then_finish "release PR: a human merge, then --finish, twice"
+run_fragment_test test_forge_refuses_the_merge "release PR: the forge refuses the merge"
+run_fragment_test test_red_ci_stops_the_release "release PR: red or endless CI"
+run_fragment_test test_tiered_ci_gets_the_full_run "release PR: a repo that narrows its CI gets the full run"
+run_fragment_test test_finish_checks_what_it_tags "release PR: --finish checks what it tags"
+run_fragment_test test_commits_missing_from_the_changelog_are_named "release PR: commits merged in between are named"
+run_fragment_test test_prepare_prints_the_routes_steps "release PR: a prepare-only run prints its route's steps"
 
 run_fragment_test test_ensure_git_cliff_short_circuits_when_present "git-cliff: ensure_git_cliff short-circuits when git-cliff is already on PATH"
 run_fragment_test test_verify_sha512_download_failure_refuses "git-cliff: verify refuses when the .sha512 cannot be downloaded"

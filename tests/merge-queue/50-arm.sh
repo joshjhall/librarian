@@ -215,3 +215,33 @@ test_never_server_side_rebase() {
     assert_not_contains "$(command grep -vE '^[[:space:]]*#' "$MQ")" "--rebase" \
         "merge-queue.sh never passes --rebase to a forge merge"
 }
+
+# The method is the repo's merge.method, checked against the forge first (#1386).
+test_arm_uses_the_repos_merge_method() {
+    local out rc=0 err
+    reset_logs
+    arm_repo 'schema_version = 1\n[merge]\nmethod = "octopus"\n'
+    # On the base only, as in the case above.
+    printf 'schema_version = 1\n' >"$ARM_REPO/librarian.toml"
+    arm_states armed
+    err="$(mq_arm 7 --platform github --head "$HEAD40" 2>&1 >/dev/null)" || rc=$?
+    assert_exit 3 "$rc" "an unusable policy stops the arm"
+    assert_contains "$err" "this call did not arm it" "and arm says so"
+    assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "the forge is not asked to merge"
+    # The stub answers neither the repo's buttons nor its rules: unread is not allowed.
+    reset_logs
+    rc=0
+    arm_repo 'schema_version = 1\n[merge]\nmethod = "merge"\n'
+    err="$(mq_arm 7 --platform github --head "$HEAD40" 2>&1 >/dev/null)" || rc=$?
+    assert_exit 3 "$rc" "an unread forge stops the arm"
+    assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "still nothing merged"
+    printf '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":false}\n' >"$SB/repo_api"
+    printf '[]\n' >"$SB/rules_api"
+    reset_logs
+    arm_states armed
+    out="$(mq_arm 7 --platform github --head "$HEAD40")"
+    assert_equals true "$(kv "$out" armed)" "an allowed method arms"
+    assert_contains "$(command cat "$SB/gh.log")" "pr merge 7 --auto --merge --match-head-commit $HEAD40" "with that method"
+    command rm -f "$SB/repo_api" "$SB/rules_api"
+    arm_repo
+}

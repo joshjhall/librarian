@@ -74,7 +74,18 @@ repeat its stderr lines in the completion summary, and carry on whatever it prin
 <skill-base-dir>/../../scripts/merge-policy-drift.sh check --base 'origin/{base}'
 ```
 
-Merge the PR yourself (squash), then do the cleanup inline.
+Then ask how this repo merges (#1386):
+
+```bash
+<skill-base-dir>/../../scripts/delivery-policy.sh merge-method --base 'origin/{base}' --pr {pr}
+```
+
+`{flag}` below is its `flag=` value, `--squash` unless the repo's `merge.method` says
+otherwise. It is empty on some GitLab projects: then leave it out. Any other exit than
+`0` is a **dead-end**: report its message, which on `1` names the configured method and
+what the forge allows. Never pick another method.
+
+Merge the PR yourself with it, then do the cleanup inline.
 
 **Decide `--delete-branch` on whether a worktree HOLDS the branch — not on
 where this session is (#653).** `--delete-branch` makes `gh` prune the local
@@ -99,9 +110,9 @@ wt_list="$(git worktree list --porcelain)"
 # {head} is the LITERAL `head=` value ci-wait.sh printed with its pass verdict
 # (#1291) — the one commit CI judged. Never a `$(…)`, never omitted.
 if command grep -qFx "branch refs/heads/$BRANCH" <<<"$wt_list"; then
-    gh pr merge "$PR_NUM" --squash --match-head-commit {head}   # a worktree holds it: local prune would fail
+    gh pr merge "$PR_NUM" {flag} --match-head-commit {head}   # a worktree holds it: local prune would fail
 else
-    gh pr merge "$PR_NUM" --squash --delete-branch --match-head-commit {head}
+    gh pr merge "$PR_NUM" {flag} --delete-branch --match-head-commit {head}
 fi
 ```
 
@@ -111,8 +122,8 @@ merge without CI ever judging it. A pin refusal means **the head moved**: re-run
 `ci-wait.sh` with `--expect-head` set to the new head, then the `merge-ready.sh`
 check above for it. No reviewer has seen that commit, so expect
 `review-other-head` and another review cycle; a CI pass alone never merges it.
-Never drop the pin to get past the refusal. (GitLab: `glab mr merge {pr} --sha
-{head}`.)
+Never drop the pin to get past the refusal. (GitLab: `glab mr merge {pr} {flag}
+--sha {head}`.)
 
 **Next, establish the PR's REAL state — before touching any branch.** Do
 this whatever `gh pr merge` returned, because its exit code answers a

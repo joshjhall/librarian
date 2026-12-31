@@ -51,8 +51,8 @@ then compute the scope — the review needs a diff to read.
   local and `origin/main` does not advance, so `origin/main...HEAD` stays
   non-empty; run the review at this point in Step 3.5, before the push (Option 1)
   or before finishing (Option 3).
-- **Option 2 (commit to main + push)** — commit to main first, then run this
-  review **BEFORE `git push origin main`** (Step 4 Option 2's push step). Once
+- **Option 2 (commit to the default branch + push)** — commit first, then run this
+  review **BEFORE the push** (Step 4 Option 2's push step). Once
   pushed, `origin/main` fast-forwards to your commit and the three-dot
   `origin/main...HEAD` diff **empties**, leaving the reviewers nothing to read.
   If a blocking finding requires a fix, amend/add the commit and re-review, all
