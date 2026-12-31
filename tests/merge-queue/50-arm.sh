@@ -126,10 +126,27 @@ test_arm_refuses_a_human_merge_path() {
         arm_states armed
         rc=0
         out="$(mq_arm 7 --platform "$p" --head "$head")" || rc=$?
-        assert_equals "1 false human-merge-path" "$rc $(kv "$out" armed) $(kv "$out" read_back)" "$p: refused by name"
+        assert_equals "1 human-merge-path" "$rc $(kv "$out" read_back)" "$p: refused by name"
         assert_contains "$out" "path=gate.sh" "$p: names the path"
-        assert_equals "" "$(command cat "$SB/gh.log" "$SB/glab.log" 2>/dev/null)" "$p: the forge is never asked"
+        assert_equals 0 "$(command cat "$SB/gh.log" "$SB/glab.log" | command grep -cE '^(pr|mr) merge')" "$p: the forge is never asked to merge"
     done
+    # An earlier arm covered another head, and is still on.
+    local want
+    for want in "unarmed false" "armed true" "queued true" "merged false"; do
+        reset_logs
+        arm_states "${want% *}"
+        out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || true
+        assert_equals "$want" "$(kv "$out" state) $(kv "$out" armed)" "${want% *}: the state it found"
+        case "$want" in
+            *true) assert_contains "$(command cat "$SB/arm.err")" "disarm it now" "${want% *}: says to disarm" ;;
+            *) assert_equals "" "$(command cat "$SB/arm.err")" "${want% *}: quiet" ;;
+        esac
+    done
+    reset_logs
+    : >"$SB/graphql_fail"
+    out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || true
+    assert_equals "unreadable" "$(kv "$out" state)" "a state that cannot be read"
+    assert_contains "$(command cat "$SB/arm.err")" "disarm it now" "is not taken for unarmed"
     # A policy that cannot be read is not an absent one.
     arm_repo 'garbage\n'
     reset_logs

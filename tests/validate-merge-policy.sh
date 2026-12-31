@@ -251,6 +251,20 @@ line.lock' 1
     assert_contains "$OUT" "path=\$'\\303\\251.sh'" "a non-ASCII name is escaped"
 }
 
+test_bracket_patterns() {
+    # shellcheck disable=SC1003
+    base "$(paths '"/a[bc]", "/d[[:digit:]_]", "/e[]x]", "/f[!g]", '"'"'/h\[i'"'")"
+    put ab 1
+    put d7 1
+    put 'e]' 1
+    put fx 1
+    put 'h[i' 1
+    put fg 1
+    commit
+    check
+    assert_equals "1 5" "$RC $(command printf '%s\n' "$OUT" | command sed -n 's/^matched=//p')" "complete brackets still work"
+}
+
 test_a_long_list_is_cut() {
     local i=0
     base "$(paths '"/d/"')"
@@ -293,13 +307,15 @@ test_hostile_settings() {
 test_cannot_tell() {
     local bad
     base "$(paths '"/gate.sh"')" gate.sh
-    put x 1
+    put gate.sh 1
     commit
     check origin/gone
     cannot_tell 3 "a base that is not in the clone" "cannot read origin/gone"
     g tag origin/gone
     check origin/gone
     cannot_tell 3 "a tag of that name is not the base" "cannot read origin/gone"
+    check refs/remotes/origin/main
+    assert_equals "1 human_merge=true" "$RC ${OUT%%$'\n'*}" "the full name of the base is accepted"
     g update-ref refs/remotes/origin/same HEAD
     check origin/same
     cannot_tell 4 "a base that contains the head" "not the base of an open PR"
@@ -307,12 +323,17 @@ test_cannot_tell() {
     OUT="$(cd "$REPO" && "$MP" check --head 0123456789abcdef0123456789abcdef01234567 --base origin/main 2>"$SANDBOX/err")" || RC=$?
     ERR="$(command cat "$SANDBOX/err")"
     cannot_tell 4 "a head that is not in the clone" "git cannot compare"
+    # Commits that cancel out leave the head ahead of the base with nothing changed.
+    g reset -q --hard origin/main
+    g commit -q --allow-empty -m empty
+    free "a PR that changes no file"
     base 'garbage\n'
     check
     cannot_tell 4 "an unusable file" "unusable"
     # git would skip each of these, never match it, or let it exempt a path.
     for bad in '" "' '"#x"' '"!gate.sh"' '" gate.sh"' '"./gate.sh"' '"../gate.sh"' '"/./gate.sh"' '"/../gate.sh"' '"//gate.sh"' \
-        '"a/../gate.sh"' '"a//gate.sh"' '"/"' '"."' '"a/.."' "'gate.sh\\\\'"; do
+        '"a/../gate.sh"' '"a//gate.sh"' '"/"' '"."' '"a/.."' '"gate.s[h"' '"gate.[!]"' '"gate.[[:foo:]]h"' \
+        '"gate.[[:alpha:]"' "'gate.sh\\\\'"; do
         base "$(paths "\"/ok\", $bad")" gate.sh
         put gate.sh weaker
         commit
@@ -407,6 +428,8 @@ test_drift() {
     drift_repo '"code-owner-review"' operator
     command rm "$GH_DIR/ruleset-2"
     drift unknown "a ruleset that cannot be read" "cannot read whether"
+    command printf '{"id":2}\n' >"$GH_DIR/ruleset-2"
+    drift unknown "a ruleset that does not say" "cannot read whether"
     # A warning outranks "unknown" in either order.
     local rules
     for rules in '"unattributed-approval", "code-owner-review"' '"code-owner-review", "unattributed-approval"'; do
@@ -461,6 +484,7 @@ run_test test_only_the_prs_own_changes_count "only the PR's own changes count"
 run_test test_every_merge_base_counts "every merge base counts"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
+run_test test_bracket_patterns "bracket expressions"
 run_test test_a_long_list_is_cut "a long list of paths"
 run_test test_hostile_settings "the host's git settings change nothing"
 run_test test_cannot_tell "what cannot be told is not 'free'"

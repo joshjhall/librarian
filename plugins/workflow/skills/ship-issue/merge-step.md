@@ -207,6 +207,9 @@ operator's own account inherits the operator's bypass.
 
 - Do not merge, arm or enqueue the PR by any route, and do not edit the list or
   split the PR to get past it. There is no flag for an approval.
+- An earlier arm may still be on. Run `<skill-base-dir>/../../scripts/merge-queue.sh armed {pr}`:
+  on anything but exit `0`, disarm as in step 5 below and run it again. If it is still
+  not `state=unarmed`, tell the operator at once.
 - Take the **L1–L2** branch of the merge gate (`execute-protocol.md`): leave the PR
   open with `status/pr-pending`. Give the operator the PR URL and the `path=` lines
   the check printed, and say that CI and the review are done.
@@ -303,8 +306,8 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    The script reads the armed state back (GitHub `autoMergeRequest` /
    merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
    once on a false read, because a re-arm right after a push was observed to
-   no-op silently. `read_back=human-merge-path` means it never armed: § *A path
-   reserved for a human*.
+   no-op silently. `read_back=human-merge-path` means this call armed nothing:
+   § *A path reserved for a human*.
 
    **Once `arm` has run, whatever it printed** (`armed=false` can be a failed
    read-back), before pushing anything run

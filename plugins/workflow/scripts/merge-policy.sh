@@ -24,8 +24,8 @@
 #
 # Patterns are gitignore-style and matched by git. A pattern is refused when it is blank,
 # starts with a space, `#` or `!`, has an empty, `.` or `..` path segment (`//x`, `./x`,
-# `/`), or ends in a lone backslash: git would skip it, never match it, or let it exempt
-# a path.
+# `/`), ends in a lone backslash, or has a `[` that does not start a complete `[...]`: git
+# would skip it, never match it, or let it exempt a path. Write a literal `[` as `\[`.
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   human_merge  true | false
@@ -115,6 +115,17 @@ command mkdir -p "$work/repo" &&
     command mkdir -p "$work/repo/.git/info" ||
     die 4 "cannot create a scratch repo to match the patterns in"
 
+# brackets_ok PATTERN — whether every unescaped `[` starts an expression git can read.
+bracket_class='\[:(alnum|alpha|blank|cntrl|digit|graph|lower|print|punct|space|upper|xdigit):\]'
+bracket_re="^[^[]*\\[([!^](\\]|[^][]|$bracket_class)|(\\]|[^][!^]|$bracket_class))([^][]|$bracket_class)*\\]"
+brackets_ok() {
+    local rest="$1"
+    while [[ "$rest" == *\\?* ]]; do rest="${rest%%\\*}x${rest#*\\?}"; done
+    # Left to right: from the inside, `[[:foo:]]` would look like two good ones.
+    while [[ "$rest" =~ $bracket_re ]]; do rest="${rest#"${BASH_REMATCH[0]}"}"; done
+    case "$rest" in *'['*) return 1 ;; esac
+}
+
 patterns="/$CR_TOML"$'\n'
 CR_REST="$CR_VALUE"
 while cr_next_item; do
@@ -124,9 +135,10 @@ while cr_next_item; do
     esac
     segments="${CR_ITEM#/}"
     case "/${segments%/}/" in *//* | */./* | */../*) tail='\' ;; esac
+    brackets_ok "$CR_ITEM" || tail='\'
     # An odd number of backslashes at the end escapes nothing.
     [ $((${#tail} % 2)) -eq 0 ] ||
-        die 4 "$CR_TOML at $base: $KEY: '$CR_ITEM' is not a usable pattern: it may not be blank, start with a space, # or !, have an empty, . or .. path segment, or end in a lone backslash"
+        die 4 "$CR_TOML at $base: $KEY: '$CR_ITEM' is not a usable pattern: it may not be blank, start with a space, # or !, have an empty, . or .. path segment, end in a lone backslash, or have a [ that starts no complete [...]"
     patterns="$patterns$CR_ITEM"$'\n'
 done
 command printf '%s' "$patterns" >"$work/repo/.git/info/exclude" || die 4 "cannot write the patterns"
@@ -141,8 +153,12 @@ for merge_base in $merge_bases; do
         "$merge_base" "$head" -- 2>"$work/err" ||
         die 4 "git cannot compare $head with $base: $(command head -n 1 "$work/err")"
 done >"$work/diff"
-# An empty diff means --base already contains the head, so it is not the PR's base.
-[ -s "$work/diff" ] || die 4 "$base already contains $head, so it is not the base of an open PR"
+[ "$merge_bases" != "$head" ] || die 4 "$base already contains $head, so it is not the base of an open PR"
+# The PR's commits cancel out, so it changes no file.
+if [ ! -s "$work/diff" ]; then
+    command printf 'human_merge=false\nmatched=0\n'
+    exit 0
+fi
 
 # `./` keeps a name such as `:(top)x` from being read as a pathspec.
 while IFS= read -r -d '' meta; do
