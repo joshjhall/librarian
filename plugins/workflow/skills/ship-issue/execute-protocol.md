@@ -167,7 +167,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    *because* CI is green AND the review loop ran AND came back clean, **on the
    same head**: `scripts/merge-ready.sh` printed `ready=true` for it (#1603), or on
    a tiered repo only `reasons=ci-full-run-missing`. That is enough to dispatch
-   below, and never enough to merge (#1618).
+   below, and never enough to merge (#1618). `human-merge-path` dispatches too, but
+   to the **L1–L2** branch at every level, after any missing full run (#1387,
+   `merge-step.md` § *A path reserved for a human*).
 
    **The merge invariant is checked first, at every level (incl. L4):** if the
    loop did **not** reach green + clean — CI still red after `ci-fixer`'s cap, an
@@ -254,7 +256,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      e. Show the PR URL, then **exit** — skip the L1–L2 labeling/comment steps
      below and Step 5.
 
-   - **L1–L2 — stop for a human merge.** Do NOT merge. Emit the completion
+   - **L1–L2, or `human-merge-path` at any level — stop for a human merge.** Do NOT merge. Emit the completion
      summary (CI green, review clean, PR URL) and hand off to a human to merge —
      today's default behavior. On `ci-full-run-missing` nothing here runs the full
      run, so the summary must say CI passed **narrowed only** and give the

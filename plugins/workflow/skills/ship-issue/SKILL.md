@@ -52,7 +52,7 @@ removed in #215 (and GitHub's `gh pr merge --auto` / the harness's
 
 | Level | Shipping mode (Step 3) | CI | Merge (Step 4) |
 | ----- | ---------------------- | -- | -------------- |
-| **L3–L4** | no prompt — always Branch + PR (Option 1) | always wait + auto-fix | **auto-merge** squash pinned to the CI-judged head (+`--delete-branch` unless a worktree holds the branch); a base that moved under a green PR is rebased + retried (`merge-step.md`, #1277); prune remote, then prune |
+| **L3–L4** | no prompt — always Branch + PR (Option 1) | always wait + auto-fix | **auto-merge** squash pinned to the CI-judged head (+`--delete-branch` unless a worktree holds the branch); a base that moved under a green PR is rebased + retried (`merge-step.md`, #1277); prune remote, then prune. A PR on a `human-merge-path` stops for a human instead (#1387) |
 | **L1–L2** | prompt for mode | wait | **stop** at green+clean with the completion summary — human merges |
 
 <!-- contract: ship-merge-invariant -->

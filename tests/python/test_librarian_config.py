@@ -18,6 +18,7 @@ STRING = lc.Key("t.s", "string", "both", "T_S", "-")
 LIST = lc.Key("t.l", "list", "both", "T_L", "a b")
 INT = lc.Key("t.i", "int:1-4", "both", "T_I", "4")
 BOOL = lc.Key("t.b", "bool", "both", "T_B", "-")
+ENUM = lc.Key("t.e", "enum:one,two", "both", "T_E", "-")
 SYSTEM_ONLY = lc.Key("h.d", "string", "system", "H_D", "x")
 KEYS = {k.name: k for k in (STRING, LIST, INT, SYSTEM_ONLY)}
 
@@ -75,6 +76,8 @@ def test_missing_registry_is_refused(tmp_path):
         (INT, 4, "4"),
         (BOOL, True, "true"),
         (BOOL, False, "false"),
+        (ENUM, "one", "one"),
+        (ENUM, "two", "two"),
     ],
 )
 def test_from_toml_accepts(key, raw, expected):
@@ -103,6 +106,11 @@ def test_from_toml_accepts(key, raw, expected):
         (INT, 5),
         (BOOL, "true"),
         (BOOL, 1),
+        (ENUM, "three"),
+        (ENUM, "one,two"),
+        (ENUM, ""),
+        (ENUM, 1),
+        (ENUM, ["one"]),
     ],
 )
 def test_from_toml_refuses(key, raw):
@@ -152,6 +160,12 @@ def test_from_text_accepts(key, raw, expected):
 def test_from_text_refuses_int(raw):
     with pytest.raises(lc.ConfigError):
         lc.from_text(raw, INT, "w")
+
+
+def test_from_text_checks_enum():
+    assert lc.from_text("two", ENUM, "w") == "two"
+    with pytest.raises(lc.ConfigError, match="must be one of one, two"):
+        lc.from_text("One", ENUM, "w")
 
 
 @pytest.mark.parametrize("raw", ["True", "1", "yes", " true", ""])

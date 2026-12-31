@@ -200,6 +200,28 @@ reset_logs() {
 
 mq() { "$MQ" "$@"; }
 
+# mq_arm ARGS… — `arm` in a repo whose base has no human-merge paths, or those that
+# arm_repo was given.
+ARM_REPO="$SB/arm-repo"
+mq_arm() { (cd "$ARM_REPO" && CLAUDE_CONFIG_DIR="$SB/no-config" mq arm "$@" --base origin/main); }
+
+# arm_repo [TOML] — (re)create that repo: origin/main holds TOML as librarian.toml, and
+# HEAD changes gate.sh.
+# shellcheck disable=SC2120 # tests/merge-queue/50-arm.sh passes the TOML
+arm_repo() {
+    command rm -rf "$ARM_REPO"
+    command git init -q "$ARM_REPO"
+    printf 'x\n' >"$ARM_REPO/README"
+    [ $# -eq 0 ] || printf '%b' "$1" >"$ARM_REPO/librarian.toml"
+    command git -C "$ARM_REPO" add -A
+    command git -C "$ARM_REPO" commit -q -m base
+    command git -C "$ARM_REPO" update-ref refs/remotes/origin/main HEAD
+    printf 'x\n' >"$ARM_REPO/gate.sh"
+    command git -C "$ARM_REPO" add -A
+    command git -C "$ARM_REPO" commit -q -m change
+}
+arm_repo
+
 # kv <output> <key> — the value of key= in key=value output.
 kv() {
     printf '%s\n' "$1" | command awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); print; exit }'

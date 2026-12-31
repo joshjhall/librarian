@@ -29,8 +29,10 @@
 #              when that cycle's diff was captured.
 #   --verdict  the `verdict=` review-convergence.sh printed for that cycle. A
 #              clean cycle with verdict=continue has not ended the review.
-#   --base     the PR's base ref, e.g. origin/main. Read only for tiering: without
-#              it, a PR into a non-default branch is judged by the default one.
+#   --base     the PR's base ref, e.g. origin/main. Read for tiering and for the
+#              repo's human-merge paths (merge-policy.sh): without it, a PR into a
+#              non-default branch is judged by the default one. A remote-tracking ref,
+#              as merge-policy.sh requires; so is --rebased's when --base is omitted.
 #   --rebased  only after merge-queue.sh rebased the branch: accept a review of
 #              the pre-rebase head IF the branch's own diff against BASE (e.g.
 #              origin/main) is byte-identical at both heads. The diff carries full
@@ -46,6 +48,9 @@
 #              ci-full-run.sh's: CI may have passed only a narrowed run)
 #              | review-not-clean | review-partial
 #              | review-not-converged | review-other-head
+#              | human-merge-path (the PR touches a path that the base's librarian.toml
+#              reserves for a human, #1387; stderr names it. No later check clears
+#              it: leave the PR open for a human)
 #   head, review_head
 #   ci_head  the head CI judged; with several --ci-out, the first that is not --head
 #   review   exact | rebased | none — how the review covers --head
@@ -57,7 +62,8 @@
 #   0  ready     -> merge with --match-head-commit <head>
 #   1  not ready -> act on reasons= (ci-review-protocol.md step g)
 #   2  usage error
-#   3  evidence missing or unreadable. Fail loud, NEVER read as ready.
+#   3  evidence missing or unreadable, the human-merge policy included. Fail loud,
+#      NEVER read as ready.
 #
 # Runtime: bash-3.2 clean, needs jq and git, run from inside the repo's checkout.
 set -euo pipefail
@@ -194,7 +200,6 @@ tiering=none
 bases=(origin/HEAD origin/main origin/master)
 named_base="${base:-$rebased}"
 [ -z "$named_base" ] || bases=("$named_base")
-base_seen=false
 unread=""
 unusable=""
 tiering_of() { "${BASH:-bash}" "$SCRIPT_DIR/ci-tiering.sh" "$@" --quiet; }
@@ -203,9 +208,7 @@ for ref in "${bases[@]}" "$head"; do
     entry="$(tiering_of --ref "$ref" 2>/dev/null)" || rc=$?
     if [ "$rc" -eq 0 ]; then
         [ -z "$entry" ] || [ "$tiering" != none ] || tiering="$ref"
-        [ "$ref" = "$head" ] || base_seen=true
     elif [ "$rc" -ne 3 ]; then
-        [ "$ref" = "$head" ] || base_seen=true
         unusable="${unusable:-$ref}"
     elif [ "$ref" = "$head" ] || [ -n "$named_base" ]; then
         unread="${unread:+$unread, }$ref"
@@ -222,12 +225,39 @@ if [ "$tiering" = none ] && [ -n "$unusable" ]; then
     die_evidence "cannot use the CI-tiering settings at $unusable, so cannot tell whether the repo tiers its CI"
 fi
 if [ "$tiering" = none ]; then
-    # A commit the caller named must be readable. The default bases are guesses,
-    # and an untiered clone may have none, so for those it is only said on stderr.
+    # A commit the caller named must be readable. The default bases are guesses: one of
+    # them is enough, and the human-merge check below stops when there is none.
     [ -z "$unread" ] || die_evidence "cannot read $unread in this clone, so cannot tell whether the repo tiers its CI — git fetch it and re-run"
-    [ "$base_seen" = true ] ||
-        command printf 'merge-ready: no base ref found (%s) — read as untiered from the checkout and --head only\n' "${bases[*]}" >&2
 fi
+
+# Asked of the bases only: the head and the checkout are the PR author's. A default
+# base that is not in this clone is skipped, unless they all are. Any other failure to
+# tell stops.
+human_merge=false
+policy_read=false
+for ref in "${bases[@]}"; do
+    rc=0
+    policy="$("${BASH:-bash}" "$SCRIPT_DIR/merge-policy.sh" check --head "$head" --base "$ref" 2>&1)" || rc=$?
+    case "$rc:$policy" in
+        0:*human_merge=false*) policy_read=true ;;
+        1:*human_merge=true*)
+            human_merge=true
+            policy_read=true
+            command printf 'merge-ready: a human must merge this, says librarian.toml at %s:\n%s\n' "$ref" "$policy" >&2
+            break
+            ;;
+        3:*)
+            # Only a default base whose ref does not resolve is skipped, not one whose
+            # commit git could not read this time.
+            if [ -n "$named_base" ] || command git rev-parse --verify --quiet "refs/remotes/$ref" >/dev/null; then
+                die_evidence "$policy"
+            fi
+            ;;
+        *) die_evidence "merge-policy.sh failed at $ref (exit $rc): $policy" ;;
+    esac
+done
+[ "$policy_read" = true ] ||
+    die_evidence "none of ${bases[*]} is in this clone, so cannot tell whether a human must merge this — git fetch, and name the PR's base with --base"
 
 ci_result=pass
 ci_head="$head"
@@ -287,6 +317,7 @@ elif [ -n "$rebased" ]; then
     [ "$before" != "$after" ] || review=rebased
 fi
 [ "$review" != none ] || add review-other-head
+[ "$human_merge" = false ] || add human-merge-path
 
 ready=true
 [ -z "$reasons" ] || ready=false

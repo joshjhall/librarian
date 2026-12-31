@@ -95,6 +95,9 @@ run_stage "CI auto-retry predicate parity" bash "$SCRIPT_DIR/validate-ci-retry-p
 # The other half of the same step (#1603): CI and the review run concurrently, so
 # merge-ready.sh checks that both passed on the exact head being merged. ~1s.
 run_stage "merge readiness on the exact head" bash "$SCRIPT_DIR/validate-merge-ready.sh"
+# Which PRs a human must merge (#1387): merge-policy.sh, which merge-ready.sh and
+# `merge-queue.sh arm` ask, and the merge-policy-drift.sh warning. ~10s.
+run_stage "human-merge paths" bash "$SCRIPT_DIR/validate-merge-policy.sh"
 # The orchestrate train is the other merge path (#1616): review-scratch.sh evidence
 # finds the golem's last review cycle, and the protocol runs merge-ready.sh on the
 # exact head before every train merge. ~1s.

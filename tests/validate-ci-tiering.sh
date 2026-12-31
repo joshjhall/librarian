@@ -237,6 +237,15 @@ test_the_hosts_own_file_is_not_a_repos() {
     check_untiered "--ref"
     run 1 --checkout "$R"
     check_untiered "--checkout"
+    # It may not hold a repo's key, and one that does is an error, never "untiered".
+    fresh
+    toml '[ci_tiering]\nmerge_gate_check = "Gate"\n'
+    commit
+    g reset -q --hard
+    H="$R"
+    run 1 --ref "$SHA"
+    assert_equals "4:" "$RC:$OUT" "a repo's key in the host's file"
+    assert_contains "$ERR" "this host's own settings file" "and says why"
 }
 
 # A PR's checkout can hold a symlink to the host's file. It must not hide the base's.

@@ -152,19 +152,13 @@ cw_trim() {
 # cw_toml_names ARRAY — declare the names of a list as `librarian-config.sh list`
 # prints it: ["a", "b"].
 cw_toml_names() {
-    local rest="${1#\[}" name
-    rest="${rest%]}"
-    # The loader escapes only a quote and a backslash, and no check name may hold
-    # either, so without a backslash every quote delimits an item.
-    case "$rest" in
+    # The loader escapes only a quote and a backslash, so a backslash shows either.
+    case "$1" in
         *'\'*) die_usage "$CR_TOML: ci_wait.required_checks: a check name may not contain a quote or a backslash" ;;
     esac
-    while [ -n "$rest" ]; do
-        rest="${rest#\"}"
-        name="${rest%%\"*}"
-        rest="${rest#*\"}"
-        rest="${rest#, }"
-        cw_trim "$name"
+    CR_REST="$1"
+    while cr_next_item; do
+        cw_trim "$CR_ITEM"
         [ -n "$TRIMMED" ] || die_usage "$CR_TOML: ci_wait.required_checks has a blank name"
         cw_add_file_name "$TRIMMED"
     done

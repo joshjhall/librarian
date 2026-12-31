@@ -21,7 +21,8 @@
 #   release <issue> [--owner-pid N] [--lock-dir D]
 #   status [--lock-dir D]
 #   rebase <base> [--remote R]         local rebase + --force-with-lease push
-#   arm <pr> --head SHA [--platform P]  enable auto-merge, then READ IT BACK
+#   arm <pr> --head SHA --base REF [--platform P]
+#                                      enable auto-merge, then READ IT BACK
 #   armed <pr> [--platform P]          read-only: will the forge merge it itself?
 #
 # --platform is github|gitlab; omitted, it is detected by forge-platform.sh's
@@ -97,7 +98,7 @@ usage: merge-queue.sh <subcommand> [args]
   release <issue> [--owner-pid N] [--lock-dir D]
   status [--lock-dir D]
   rebase <base> [--remote R]
-  arm <pr> --head SHA [--platform github|gitlab]
+  arm <pr> --head SHA --base REF [--platform github|gitlab]
   armed <pr> [--platform github|gitlab]
 EOF
     exit 2
@@ -908,11 +909,15 @@ armed_gitlab() {
 }
 
 cmd_arm() {
-    local pr="" head="" platform="" attempt=0 read_back
+    local pr="" head="" base="" platform="" attempt=0 read_back policy rc=0 armed=false
     while [ $# -gt 0 ]; do
         case "$1" in
             --head)
                 head="${2:-}"
+                shift 2 || usage
+                ;;
+            --base)
+                base="${2:-}"
                 shift 2 || usage
                 ;;
             --platform)
@@ -933,7 +938,29 @@ cmd_arm() {
         '' | *[!0-9a-f]*) usage ;;
     esac
     [ "${#head}" -eq 40 ] || [ "${#head}" -eq 64 ] || usage
+    case "$base" in '' | -*) usage ;; esac
     platform="$(resolve_platform "$platform")" || exit $?
+    # An arm is a merge, so a path the repo reserves for a human stops it here (#1387),
+    # before the forge is asked to merge: with the operator's own account it may say yes.
+    # An earlier arm, of another head, can still be on, so each refusal says so.
+    policy="$("${BASH:-bash}" "$SCRIPT_DIR/merge-policy.sh" check --head "$head" --base "$base")" || rc=$?
+    case "$rc:$policy" in
+        0:human_merge=false*) ;;
+        *)
+            read_back="$("armed_$platform" "$pr")" || read_back=""
+            case "$read_back" in armed | queued) armed=true ;; esac
+            case "$read_back" in
+                unarmed | merged) ;;
+                *) printf 'merge-queue: #%s may not be merged here, and its auto-merge is %s: disarm it now\n' "$pr" "${read_back:-unreadable}" >&2 ;;
+            esac
+            case "$rc:$policy" in
+                1:human_merge=true*) ;;
+                *) die "cannot tell whether a human must merge #$pr; this call did not arm it" ;;
+            esac
+            printf 'armed=%s\nread_back=human-merge-path\nstate=%s\nattempts=0\n%s\n' "$armed" "${read_back:-unreadable}" "$policy"
+            return 1
+            ;;
+    esac
     while [ "$attempt" -lt 2 ]; do
         attempt=$((attempt + 1))
         if [ "$platform" = github ]; then

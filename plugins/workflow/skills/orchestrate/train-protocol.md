@@ -33,6 +33,25 @@ authorization** layered over the existing pieces: the order is computed by
    from the train (the train lands approved work; it does not wait on red CI or
    open review). Report the excluded PRs so the human sees what is held back.
 
+   Leave out every PR that a human must merge (#1387). After `git fetch origin`,
+   ask for each one, with its full head SHA:
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base 'origin/{base}'
+   ```
+
+   Only exit `0` may join the batch. Exit `1` lists the paths that
+   `review.human_merge_paths` reserves: report the PR with them. The batch approval
+   below never covers it. Any other exit means unknown: leave the PR out and report
+   the message.
+
+   Then check once per base that GitHub has the rules the repo expects. This never
+   blocks: repeat its stderr lines in the train report.
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy-drift.sh check --base 'origin/{base}'
+   ```
+
 1. **One up-front batch approval.** Authorize "**land this batch**" **once** via
    `AskUserQuestion` (skipped when autonomous — see below). This single consent
    replaces the per-step merge/rebase/push prompts. It does **not** dissolve the
@@ -201,13 +220,14 @@ of it. Leave them open, and report each with the reason.
 
    ```bash
    ${CLAUDE_PLUGIN_ROOT}/scripts/review-scratch.sh evidence --issue {N}
-   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} --base origin/{base} \
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} --base 'origin/{base}' \
      --ci-out {ci_out} --result {result} --verdict {verdict}
    ```
 
    Run `git fetch origin` first, since an unread head is exit `3`. After a Phase
    R rebase add `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
    `review-*` reasons go to *A PR that needs a new review*;
+   `human-merge-path` drops the PR for a human to merge, with the paths printed;
    `ci-full-run-missing` alone means do that full run and check again; any other
    `ci-*` reason drops the PR. Exit `2` or `3` is never a pass: drop the PR and
    report the message.
@@ -233,10 +253,11 @@ of it. Leave them open, and report each with the reason.
    run this check. The one exception is a native merge queue, which accepts
    nothing else: if `merge-queue.sh native {base}` prints
    `native=github-merge-queue` or `native=gitlab-merge-train`, run
-   `merge-queue.sh arm {pr} --head {head}` instead, only after `ready=true`,
-   and wait for `MERGED` before you advance that chain. If it prints
-   `armed=false`, or the queue ejects the PR, disarm it
-   (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it.
+   `merge-queue.sh arm {pr} --head {head} --base 'origin/{base}'` instead, only after `ready=true`,
+   and wait for `MERGED` before you advance that chain. If it
+   exits non-zero, whatever `armed=` says, or the queue ejects the PR, disarm it
+   (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it. On
+   `read_back=human-merge-path`, report the PR for a human with the paths printed.
 
 ### A PR that needs a new review
 

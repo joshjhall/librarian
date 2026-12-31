@@ -6,7 +6,7 @@
 #
 # Columns, TAB-separated: key, type, scope, env, default, description.
 #   key      <table>.<name>
-#   type     string | list | bool | int:MIN-MAX
+#   type     string | list | bool | int:MIN-MAX | enum:VALUE,VALUE
 #   scope    which file may set it: system | repo | both | both:min (integers only:
 #            the smaller value wins, so a repo can lower the host's but not raise it)
 #   env      the variable that overrides it, or `-` for none
@@ -63,6 +63,9 @@ review.route	string	system	LIBRARIAN_REVIEW_ROUTE	auto	`auto` lets a documentati
 review.route_max_lines	int:0-999999999	system	LIBRARIAN_REVIEW_ROUTE_MAX_LINES	2000	Diff lines above which the cheap review is refused
 review.surface_ratio	int:1-100	system	REVIEW_CONVERGENCE_SURFACE_RATIO	50	Percent of the previous cycle's reviewed lines that a cycle with no findings must cover to count as converged
 review.max_attempts	int:1-1000	system	REVIEW_MAX_ATTEMPTS	-	Ceiling on review attempts, including ones that produced no review; unset means twice the cycle cap
+review.human_merge_paths	list	repo	-	-	Gitignore-style patterns. A PR that touches a matching file, or `librarian.toml` itself, is merged by a human at every autonomy level. Read from the PR's base branch
+review.expected_rules	list	repo	-	-	GitHub rules the base branch should have: `code-owner-review`, `unattributed-approval`, `required-checks`. A missing one is a warning before the merge, never a refusal
+identity.golem	enum:operator,separate	repo	-	-	Whose GitHub account golems use: the `operator`'s own, or a `separate` bot or app. Decides which bypasses that warning reports
 pre_review.test_skip_patterns	list	repo	-	-	Gitignore-style patterns of files that need no test of their own, added to the built-in ones
 pre_review.test_patterns	list	repo	-	-	Gitignore-style patterns of files that are tests
 pre_review.test_discovery	list	repo	-	-	Paths where a source file's test is found; each holds `{name}`, the file's name without its extension

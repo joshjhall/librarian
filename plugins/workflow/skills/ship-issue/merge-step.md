@@ -16,7 +16,7 @@ so a narrowed-only head cannot merge, by a golem or a human. Before **every**
 merge or `arm` below, on the exact head you will merge:
 
 ```bash
-<skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --base origin/{base}
+<skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --base 'origin/{base}'
 ```
 
 Run `git fetch origin` first. The script reads `full_run_workflow` from the
@@ -53,7 +53,7 @@ the base too, and a stale ref can miss it.
 
 ```bash
 git fetch origin
-<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} --base origin/{base} \
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} --base 'origin/{base}' \
   --ci-out {ci_out} --result {attempt_json} --verdict {verdict}
 ```
 
@@ -62,9 +62,17 @@ git fetch origin
 neither replaces the other, and leaving it out is refused as
 `ci-full-run-missing` (#1618). `{attempt_json}`
 and `{verdict}` come from the last review cycle (`ci-review-protocol.md` step g).
-Merge only on exit `0`. On `ci-full-run-missing` alone, do the full run above and
-check again. Otherwise go back to that step; a fix made after a failed
+Merge only on exit `0`. On `ci-full-run-missing`, alone or beside
+`human-merge-path`, do the full run above and check again. On `human-merge-path`
+alone, stop: § *A path reserved for a human*. Otherwise go back to that step; a fix made after a failed
 full run always lands there, because its head is unreviewed.
+
+Then check that GitHub has the rules the repo expects (#1387). This never blocks:
+repeat its stderr lines in the completion summary, and carry on whatever it prints.
+
+```bash
+<skill-base-dir>/../../scripts/merge-policy-drift.sh check --base 'origin/{base}'
+```
 
 Merge the PR yourself (squash), then do the cleanup inline.
 
@@ -191,6 +199,24 @@ hides the failure — a message must not assert a cause it did not verify.
 > in-session, the backstop is `docs/verification/` evidence from a live run
 > plus PR review. Treat edits here with the care that implies.
 
+## A path reserved for a human (#1387)
+
+`human-merge-path` means the PR touches a file that `librarian.toml` on the base
+lists in `review.human_merge_paths`, or that file itself. It holds at **every**
+level, L4 included, and even if GitHub would accept your merge: a golem on the
+operator's own account inherits the operator's bypass.
+
+- Do not merge, arm or enqueue the PR by any route, and do not edit the list or
+  split the PR to get past it. There is no flag for an approval.
+- An earlier arm may still be on. Run `<skill-base-dir>/../../scripts/merge-queue.sh armed {pr}`:
+  on anything but exit `0`, disarm as in step 5 below and run it again. If it is still
+  not `state=unarmed`, tell the operator at once.
+- Take the **L1–L2** branch of the merge gate (`execute-protocol.md`): leave the PR
+  open with `status/pr-pending`. Give the operator the PR URL and the `path=` lines
+  the check printed, and say that CI and the review are done.
+- It is not a failure, so there is nothing to fix. Release the merge lock if you
+  hold it.
+
 ## Rebase-retry on a moved base (#1277)
 
 When `main` only takes up-to-date merges, every merge by one golem leaves every
@@ -275,13 +301,15 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    `merge-ready.sh` check (§ *Merge, then prune*) exited `0`:
 
    ```bash
-   <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head}
+   <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head} --base 'origin/{base}'
    ```
 
    The script reads the armed state back (GitHub `autoMergeRequest` /
    merge-queue membership, GitLab `merge_when_pipeline_succeeds`) and re-arms
    once on a false read, because a re-arm right after a push was observed to
-   no-op silently.
+   no-op silently. `read_back=human-merge-path` means this call armed nothing:
+   § *A path reserved for a human*. A failure with no `armed=` line means it could not
+   tell: disarm as below, then dead-end with its message.
 
    **Once `arm` has run, whatever it printed** (`armed=false` can be a failed
    read-back), before pushing anything run

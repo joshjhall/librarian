@@ -102,6 +102,9 @@ as written for a newer librarian.
 | `review.route_max_lines` | int:0-999999999 | system | `LIBRARIAN_REVIEW_ROUTE_MAX_LINES` | `2000` | Diff lines above which the cheap review is refused |
 | `review.surface_ratio` | int:1-100 | system | `REVIEW_CONVERGENCE_SURFACE_RATIO` | `50` | Percent of the previous cycle's reviewed lines that a cycle with no findings must cover to count as converged |
 | `review.max_attempts` | int:1-1000 | system | `REVIEW_MAX_ATTEMPTS` | none | Ceiling on review attempts, including ones that produced no review; unset means twice the cycle cap |
+| `review.human_merge_paths` | list | repo | none | none | Gitignore-style patterns. A PR that touches a matching file, or `librarian.toml` itself, is merged by a human at every autonomy level. Read from the PR's base branch |
+| `review.expected_rules` | list | repo | none | none | GitHub rules the base branch should have: `code-owner-review`, `unattributed-approval`, `required-checks`. A missing one is a warning before the merge, never a refusal |
+| `identity.golem` | enum:operator,separate | repo | none | none | Whose GitHub account golems use: the `operator`'s own, or a `separate` bot or app. Decides which bypasses that warning reports |
 | `pre_review.test_skip_patterns` | list | repo | none | none | Gitignore-style patterns of files that need no test of their own, added to the built-in ones |
 | `pre_review.test_patterns` | list | repo | none | none | Gitignore-style patterns of files that are tests |
 | `pre_review.test_discovery` | list | repo | none | none | Paths where a source file's test is found; each holds `{name}`, the file's name without its extension |
@@ -124,6 +127,7 @@ runtimes read. To add a key, add its row there and run `just gen-config-docs`.
 - A **list** is an array of strings. In an env override or a default, its items
   are separated by whitespace. `[]` is a set, empty list.
 - A **bool** is `true` or `false`, without quotes.
+- An **enum** is a string that must be one of the values listed after `enum:`.
 - An empty string is refused. Remove the key to get the default.
 - Control characters are refused in every value. So are Unicode line separators and
   invisible format characters (category Cf): bidirectional controls, zero-width
@@ -134,7 +138,8 @@ runtimes read. To add a key, add its row there and run `just gen-config-docs`.
 - Most keys belong to the system-level file: they run a program, send data out, or
   name a directory that gets deleted. A repo's file is written by whoever can commit
   to it, so it may set only `branch.*`, `golem.model`, `golem.level`, `ci_tiering.*`,
-  `pre_review.*`, `ci_wait.required_checks` and `ci_wait.allow_unverified_required`.
+  `pre_review.*`, `ci_wait.required_checks`, `ci_wait.allow_unverified_required`,
+  `review.human_merge_paths`, `review.expected_rules` and `identity.golem`.
 - Nothing else about a string is checked by `get`, so a caller must quote the value
   and refuse a leading `-` before passing it to `git`. `env` refuses one itself, and
   in a repo's file it accepts only letters, digits and `. _ / : @ + [ ] -` in a string,
@@ -231,7 +236,9 @@ itself, the repo-level one from its own worktree.
 
 The keys with no variable are read by the scripts that need them.
 `scripts/ci-tiering.sh` is the one reader of `ci_tiering.*`, and
-`scripts/ci-wait-config.sh` of the two below.
+`scripts/ci-wait-config.sh` of the two `ci_wait` keys below. `scripts/merge-policy.sh`
+reads `review.human_merge_paths`, and `scripts/merge-policy-drift.sh` reads
+`review.expected_rules` and `identity.golem`.
 
 ## The checks a CI wait requires
 
@@ -272,6 +279,73 @@ Four `ci-wait.sh` variables have no key:
 | `LIBRARIAN_CI_WAIT_ALLOW_UNVERIFIED_REQUIRED` | It covers every name, and the key only the file's |
 | `LIBRARIAN_CI_WAIT_IGNORED_CHECKS` | It loosens one wait, so it is the caller's choice. A file must not make it for them |
 | `LIBRARIAN_CI_WAIT_REQUIRE_CHECKS_API` | A repo gets the same protection by naming its external checks in `ci_wait.required_checks`: a token that cannot read checks then fails the wait |
+
+## Paths that only a human merges
+
+```toml
+schema_version = 1
+
+[review]
+human_merge_paths = [
+  "/.github/workflows/",
+  "/bin/ci-select.sh",
+  "/tests/lib/narrow.sh",
+  "/plugins/workflow/scripts/ci-full-run.sh",
+]
+expected_rules = ["code-owner-review", "unattributed-approval", "required-checks"]
+
+[identity]
+golem = "operator"
+```
+
+This example reserves the files that decide whether a narrowed CI run may merge
+(#1368). A PR that touches one is reviewed and tested as usual, then left open for a
+human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path`, and
+`merge-queue.sh arm` does not arm it. Neither has a flag to override that.
+
+- The list is read from the PR's **base branch**, as last fetched. A PR that adds,
+  edits or removes it changes nothing until it merges. The scripts take the base only
+  as a remote-tracking ref (`origin/main`), not as a local branch or a commit.
+- While the list has an entry, `librarian.toml` itself is reserved too.
+- Patterns are gitignore-style. Start one with `/` to match only from the repo root. A
+  pattern is refused when it holds a `[`, `]` or backslash, is blank, starts or ends with
+  a space, starts with `#` or `!`, or has an empty, `.` or `..` path segment (`//x`,
+  `./x`). `?` stands for one ASCII character, so `/app/?id?/` reserves `app/[id]/`. Write
+  any other character, such as `é`, as it is, or cover it with `*`.
+- The case of ASCII letters does not count, because on a Mac `bin/Gate.sh` overwrites
+  `bin/gate.sh`. Other spellings that a filesystem may treat as the same name, such as
+  `É` and `é`, are not recognised.
+- Every path that the PR changes counts: both sides of a rename, a deletion, a mode
+  change and a submodule bump. If the base moved a file while the PR was open, its new
+  place counts too, because the merge puts the change there. This needs git 2.38 or later.
+- If the base's file or the diff cannot be read, nothing merges until that is fixed.
+- **Not covered:** `merge-when-green.sh`, the GitLab batch across projects, has no
+  checkout to read the list from. On a native merge queue the check runs when the PR is
+  put on it, not again when the queue merges: a path that the base reserves in between is
+  missed. Nor is anything that merges without librarian's
+  scripts. The list guides golems that follow the protocol. It cannot stop someone
+  with a token that GitHub lets merge.
+
+### Which account golems use
+
+`identity.golem` records a choice that decides what GitHub's own rules can do:
+
+| Value | What it means for rulesets |
+| --- | --- |
+| `operator` | Golems use your account, so every bypass you have is theirs. A ruleset with an admin bypass does not hold their merges, and GitHub cannot tell your approval from theirs. A rule with no bypass holds you as well |
+| `separate` | Golems use a bot or app that is on no bypass list. Code-owner review then holds their PRs, and you approve as yourself. You must create the account and give golems its token |
+
+Before a merge, `merge-policy-drift.sh` compares `expected_rules` with the active
+rulesets of the base branch. It warns when a rule is missing, and when the token in
+use can bypass every ruleset that has it. The warning never stops a merge, and nothing
+here changes a GitHub setting. It reads rulesets only, not classic branch protection,
+and does nothing on GitLab.
+
+| `expected_rules` value | Ruleset setting |
+| --- | --- |
+| `code-owner-review` | Require review from Code Owners |
+| `unattributed-approval` | Require an extra approval for unattributed changes |
+| `required-checks` | Require status checks to pass, with at least one check named |
 
 ## Moving from the YAML files
 
