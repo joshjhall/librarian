@@ -63,7 +63,7 @@ case "$1 $2" in
         rows="$(pr 6 OPEN f t o/fork)"
         [ ! -f "$PR_SB/pr.state" ] ||
             rows="$rows,$(pr 7 "$(cat "$PR_SB/pr.state")" "$(cat "$PR_SB/pr.head")" "$(cat "$PR_SB/pr.merge" 2>/dev/null || echo test-merge)" o/r)"
-        [ ! -f "$PR_SB/merged_too" ] || rows="$(pr 5 MERGED e e o/r),$rows"
+        [ ! -f "$PR_SB/merged_too" ] || rows="$(pr 5 MERGED e e o/r),$rows,$(pr 4 MERGED e e o/r)"
         printf '[%s]\n' "$rows" | jq -r "$q"
         ;;
     "api "*)
