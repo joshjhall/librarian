@@ -761,6 +761,20 @@ test_human_merge_path() {
     run --head "$gate_sha" --verdict stop --base origin/develop
     assert_equals "1 ci-full-run-missing,human-merge-path" "$RC $(val reasons)" "naming it finds the list"
     command rm "$SANDBOX/repo/.claude/ci-tiering.yml"
+    # Every default base is asked: the first has no list, the second does.
+    g update-ref refs/remotes/origin/main main
+    g update-ref refs/remotes/origin/trunk "$(sha main^)"
+    g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+    run --head "$gate_sha" --verdict stop
+    assert_equals "1 human-merge-path" "$RC $(val reasons)" "origin/HEAD without a list does not hide origin/main's"
+    # A default base that exists but cannot be read is not one that is missing.
+    g update-ref refs/remotes/origin/main "$(sha main^)"
+    command printf '%s\n' cccccccccccccccccccccccccccccccccccccccc >"$SANDBOX/repo/.git/refs/remotes/origin/master"
+    run --head "$gate_sha" --verdict stop
+    assert_exit 3 "$RC" "a default base that cannot be read"
+    assert_contains "$OUT" "merge-policy: cannot read origin/master" "names it"
+    command rm "$SANDBOX/repo/.git/refs/remotes/origin/master"
+    g symbolic-ref -d refs/remotes/origin/HEAD
     g update-ref refs/remotes/origin/main main
 
     g checkout -q -b other "$base_sha"

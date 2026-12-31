@@ -246,7 +246,13 @@ for ref in "${bases[@]}"; do
             command printf 'merge-ready: a human must merge this, says librarian.toml at %s:\n%s\n' "$ref" "$policy" >&2
             break
             ;;
-        3:*) [ -z "$named_base" ] || die_evidence "$policy" ;;
+        3:*)
+            # Only a default base that does not exist is skipped, not one that git
+            # could not read this time.
+            if [ -n "$named_base" ] || command git rev-parse --verify --quiet "refs/remotes/$ref" >/dev/null; then
+                die_evidence "$policy"
+            fi
+            ;;
         *) die_evidence "merge-policy.sh failed at $ref (exit $rc): $policy" ;;
     esac
 done

@@ -192,6 +192,10 @@ test_submodules() {
     g update-index --cacheinfo "160000,$(g rev-parse HEAD),vendor/lib"
     g commit -q -m bump
     human "a bump that .gitmodules hides" vendor/lib/
+    g update-ref refs/remotes/origin/main HEAD
+    g rm -q --cached vendor/lib
+    g commit -q -m remove
+    human "a submodule removed" vendor/lib/
 }
 
 test_odd_names() {
@@ -347,6 +351,10 @@ test_drift() {
     assert_file_not_exists "$GH_DIR/log" "and GitHub is not asked"
     drift_repo '"required-checks"' operator
     drift none "a rule that nobody bypasses, on the first page"
+    assert_file_contains "$GH_DIR/log" 'rules/branches/main$' "asks about the branch, without the remote's name"
+    g update-ref refs/remotes/origin/release/1.0 HEAD
+    (cd "$REPO" && PATH="$STUB:$PATH" "$DRIFT" check --base refs/remotes/origin/release/1.0) >/dev/null 2>&1
+    assert_file_contains "$GH_DIR/log" 'rules/branches/release%2F1.0$' "a full ref, and a slash in the branch name"
     drift_repo '"code-owner-review", "required-checks"' operator
     drift warn "an admin's bypass" "Only review.human_merge_paths does"
     drift_repo '"code-owner-review"' separate
@@ -405,6 +413,7 @@ test_protocols_route_to_a_human() {
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "the train asks before the batch approval"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "the train warns about drift"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "merge #N asks first"
+    assert_file_contains "$skills/orchestrate/SKILL.md" 'gh pr merge N --match-head-commit {head}' "and merges only the head it asked about"
 }
 
 run_test test_no_policy "no list: nothing is held"
