@@ -32,7 +32,8 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #                   `queued:` that status and no conclusion.
 #   jobs.<id>.next  replaces jobs.<id> after it has been read once
 #   jobs.<id>.a<N>  the whole `{"jobs": [...]}` answer for `run view <id> --attempt N
-#                   --json jobs` (absent: jobs.<id>, as without --attempt)
+#                   --json jobs` (absent: jobs.<id>, as without --attempt).
+#                   jobs.<id>.a<N>.next replaces it after one read
 #   raced.<id>      present: the next `run rerun <id>` is refused because someone
 #                   else re-ran it first (the attempt still moves:
 #                   view.<id>.rerun). Used up by that one refusal.
@@ -116,8 +117,10 @@ case "$verb" in
     "run view")
         if [[ "$*" == *"--json jobs"* ]]; then
             if [ -n "$att" ] && [ -e "$sb/jobs.$3.a$att" ]; then
-                "$jq" -r "$jqx" "$sb/jobs.$3.a$att"
-                exit
+                rc=0
+                "$jq" -r "$jqx" "$sb/jobs.$3.a$att" || rc=$?
+                [ ! -e "$sb/jobs.$3.a$att.next" ] || mv "$sb/jobs.$3.a$att.next" "$sb/jobs.$3.a$att"
+                exit "$rc"
             fi
             {
                 if [ -e "$sb/jobs.$3" ]; then

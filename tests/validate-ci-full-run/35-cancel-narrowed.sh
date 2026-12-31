@@ -22,6 +22,12 @@ running() {
     command printf '{"jobs":[{"name":"%s","status":"in_progress","conclusion":""}]}\n' "$2" >"$SB/state/jobs.${3:-300}.a$1"
 }
 
+# mode_gone <attempt> [run id] — after one read, that attempt's jobs show no mode.
+mode_gone() {
+    command printf '{"jobs":[{"name":"Merge gate","status":"completed","conclusion":"failure"}]}\n' \
+        >"$SB/state/jobs.${2:-300}.a$1.next"
+}
+
 test_in_flight_narrowed_run_is_cancelled_and_rerun() {
     need_jq || return 0
     # Without a cancel this run never completes, so only the cancel can pass.
@@ -116,10 +122,19 @@ test_verdict_after_a_cancel_belongs_to_its_attempt() {
     view_json completed cancelled 2 >"$SB/state/view.300.cancel"
     view_json completed success 3 >"$SB/state/view.300.rerun"
     running 2 "Skill/agent quality gates (20-golem, narrowed)"
-    command printf 'Merge gate\n' >"$SB/state/jobs.300"
+    mode_gone 2
     run_cfr --timeout-min 1
     assert_exit 0 "$RC" "the cancelled attempt was re-run in full"
     assert_equals 1 "$(count 'run rerun 300')" "once"
+
+    # The same when the cancel call failed: it may have landed all the same.
+    in_flight "$(view_json in_progress "" 2)" "$(view_json in_progress "" 2)" "$(view_json completed cancelled 2)"
+    view_json completed success 3 >"$SB/state/view.300.rerun"
+    running 2 "Skill/agent quality gates (20-golem, narrowed)"
+    mode_gone 2
+    command printf 'stub: no answer\n' >"$SB/state/refuse-cancel"
+    run_cfr --timeout-min 1
+    assert_exit 0 "$RC" "an attempt whose cancel failed was re-run in full"
 }
 
 test_a_second_narrowed_attempt_is_cancelled_too() {
@@ -155,7 +170,7 @@ test_narrowed_attempt_joined_after_a_lost_race_is_cancelled() {
         command mv "$SB/state/jobs.100.raced" "$SB/state/raced-jobs.100"
         if [ "$mode" = gone ]; then
             running 2 "Skill/agent quality gates (20-golem, narrowed)" 100
-            command printf 'Merge gate\n' >"$SB/state/raced-jobs.100"
+            mode_gone 2 100
         fi
         run_cfr
         want=0
@@ -164,6 +179,19 @@ test_narrowed_attempt_joined_after_a_lost_race_is_cancelled() {
         assert_equals "$((want + 1))" "$(count 'run rerun 100')" "$mode attempt: $want re-run(s) after the refused one"
         assert_exit "$((1 - want))" "$RC" "$mode attempt: a full one that did not pass is a fail, a narrowed one is re-run"
     done
+}
+
+test_mode_is_read_from_the_attempt_that_finished() {
+    need_jq || return 0
+    # A narrowed attempt 1 is red, and someone re-runs it in full before its jobs
+    # are read. The refused re-run then joins attempt 2, which passes.
+    narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed success 2)"
+    : >"$SB/state/raced.100"
+    running 1 "Skill/agent quality gates (20-golem, narrowed)" 100
+    legs 100 full
+    run_cfr
+    assert_exit 0 "$RC" "attempt 1 was judged by its own jobs, not by the newer attempt's"
+    assert_contains "$OUT" "joining it" "and the newer attempt was joined"
 }
 
 test_our_own_rerun_is_never_cancelled() {

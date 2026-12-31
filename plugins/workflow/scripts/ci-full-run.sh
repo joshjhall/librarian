@@ -452,7 +452,8 @@ rerun() {
 }
 
 # cancel_narrowed <attempt> — cancel the in-flight attempt if it is narrowed; true
-# once gh accepted the cancel, which CANCELLED then names. Each attempt is asked at
+# once gh accepted the cancel. CANCELLED names the attempt from the moment it is
+# asked, since a call that timed out may still have landed. Each attempt is asked at
 # most once, and only a mode that could not be read yet is read again. Nothing here
 # ends the wait: a failed read or a refused cancel leaves the run to finish.
 # `gh run cancel` takes no attempt number, so the attempt is read again right before
@@ -460,6 +461,7 @@ rerun() {
 # is a fail, never a pass.
 CANCELLED=""
 cancel_settled=""
+cancel_end=""
 cancel_narrowed() {
     local att="$1" m st c_status c_sha c_att rc=0
     is_nonneg_int "$att" && [ "$cancel_settled" != "$att" ] || return 1
@@ -472,23 +474,25 @@ cancel_narrowed() {
     fi
     cancel_settled="$att"
     [ "$m" = narrowed ] || return 1
+    CANCELLED="$att"
+    cancel_end=""
     bounded_run "$POLL_TIMEOUT_SECS" gh run cancel "$run_id" ${repo_args[@]+"${repo_args[@]}"} >/dev/null 2>"$GH_ERR" || rc=$?
     if [ "$rc" -ne 0 ]; then
         command printf 'ci-full-run: could not cancel narrowed run %s (gh exit %s: %s); waiting for it to finish\n' \
             "$run_id" "$rc" "$(command cat "$GH_ERR")" >&2
         return 1
     fi
-    CANCELLED="$att"
     command printf 'ci-full-run: run %s attempt %s is narrowed, so it cannot pass; cancelled it to re-run it in full\n' "$run_id" "$att" >&2
 }
 
-# finished_mode <attempt> — run_mode of the run's finished latest attempt. One this
-# script cancelled was narrowed, whatever its jobs still show.
+# finished_mode <attempt> — run_mode of that finished attempt, never of a newer one
+# someone may have started since. One this script asked to cancel was narrowed,
+# whatever its jobs still show.
 finished_mode() {
     if [ -n "$CANCELLED" ] && [ "$1" = "$CANCELLED" ]; then
         command printf 'narrowed\n'
     else
-        run_mode "$run_id"
+        run_mode "$run_id" "$1"
     fi
 }
 
@@ -621,7 +625,6 @@ deadline=$((start + timeout_min * 60))
 if [ "$s_status" != "completed" ]; then
     src=joined
     command printf 'ci-full-run: joining in-flight run %s (attempt %s)\n' "$run_id" "$s_att" >&2
-    cancel_end=""
     while [ "$s_status" != "completed" ]; do
         if [ "$(command date +%s)" -ge "$deadline" ]; then
             ! confirm_conflict || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"

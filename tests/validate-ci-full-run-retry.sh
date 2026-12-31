@@ -51,6 +51,13 @@ jobs() {
         >"$SB/state/jobs.100.a$att"
 }
 
+# narrowed_jobs <attempt> [row...] — the same, with NARROWED legs.
+narrowed_jobs() {
+    jobs "$@"
+    command sed 's/, full)/, narrowed)/' "$SB/state/jobs.100.a$1" >"$SB/renamed"
+    command mv "$SB/renamed" "$SB/state/jobs.100.a$1"
+}
+
 # failed_full <view line...> — run 100 is a FULL run; its views, in order.
 failed_full() {
     local l
@@ -201,14 +208,14 @@ test_failure_seen_while_waiting_gets_the_window() {
     assert_true "[ '$(waits)' -ge 2 ]" "after waiting for it"
     # The narrowed attempt lost its runner as well: two lost, nothing to wait for.
     narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)"
-    jobs 1 "$NO_RUNNER"
+    narrowed_jobs 1 "$NO_RUNNER"
     jobs 2 "$NO_RUNNER"
     run_declared
     assert_immediate_fail "two lost attempts with a bound of 2"
     # A bound of 3 allows that one.
     narrowed_then "$(view_json queued "" 2)" "$(view_json completed failure 2)" "$(view_json completed failure 2)" \
         "$(view_json queued "" 3)" "$(view_json completed success 3)"
-    jobs 1 "$NO_RUNNER"
+    narrowed_jobs 1 "$NO_RUNNER"
     jobs 2 "$NO_RUNNER"
     CONFIG="${DECLARED/attempts: 2/attempts: 3}"
     run_declared
