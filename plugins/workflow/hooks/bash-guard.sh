@@ -665,7 +665,10 @@ _neutralize_quoted_gt_bash() {
 # a parity test written that way passes while comparing awk against itself.
 # Mirrors the PATTERNS_FORCE_BASH knob the skill code tools use for the same
 # reason.
-_redir_src="$(printf '%s' "$command_str" | "$TR" '\n\r' ';;')"
+#
+# A carriage return is NOT folded here, unlike in $norm: bash keeps it inside a word,
+# so `;` would end the redirect target early and hide a later `..` (#1889).
+_redir_src="$(printf '%s' "$command_str" | "$TR" '\n' ';')"
 norm_redir=""
 if [ "${BASH_GUARD_FORCE_BASH:-0}" != "1" ] && command -v "$AWK" >/dev/null 2>&1; then
     norm_redir="$(_neutralize_quoted_gt_awk "$_redir_src")"
@@ -699,11 +702,13 @@ case "$norm_redir" in
             # (`>>`, `>|`, `>&`) and any whitespace, so `_tgt` is the redirect's
             # actual file token.
             _rest="${_rest#*>}"
-            _rest="${_rest#>}"                         # second `>` of `>>`
-            _rest="${_rest#|}"                         # `>|` still writes a file
-            _rest="${_rest#&}"                         # `>&2` fd-dup, or `>&file`
-            _rest="${_rest#"${_rest%%[![:space:]]*}"}" # trim leading spaces
-            _tgt="${_rest%%[[:space:]]*}"              # token up to next whitespace
+            _rest="${_rest#>}" # second `>` of `>>`
+            _rest="${_rest#|}" # `>|` still writes a file
+            _rest="${_rest#&}" # `>&2` fd-dup, or `>&file`
+            # Only a space or tab ends a word in bash. `[[:space:]]` also matches CR,
+            # VT, FF and Unicode spaces, and would hide a `..` after one (#1889).
+            _rest="${_rest#"${_rest%%[!$' \t']*}"}" # trim leading blanks
+            _tgt="${_rest%%[$' \t']*}"              # token up to the next blank
             # A separator or another redirect ends the token too: `2>/dev/null; ls`,
             # `2>&1)`, `>/dev/null<<EOF` (#1889). The loop reaches a later `>` itself.
             # After an escape, quote or expansion it may be part of the name, and

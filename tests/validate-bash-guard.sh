@@ -534,6 +534,15 @@ cat >tracked.py<<X
 x=`ls 2>/dev/null; echo x >tracked.py`
 echo x >/dev/null`echo .py`
 EOF
+    # Bash keeps these inside a word, so a `..` after one is still part of the path.
+    local ch
+    for ch in $'\r' $'\v' $'\f' $'\xe2\x80\x83'; do
+        for cmd in "echo x > /tmp/x${ch}/../../repo/f" "echo x >${ch}/tmp/f" "ls >/dev/null${ch}"; do
+            assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
+        done
+    done
+    assert_equals "allow" "$(typed_decision review-audit:checker $'ls >\t/dev/null\tx\nls > /tmp/log\npwd')" \
+        "a tab or a newline ends the target"
 }
 
 # DRIFT GUARD — the guard's writer allowlist must match the agents whose
