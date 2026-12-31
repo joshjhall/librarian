@@ -320,7 +320,9 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
   place counts too, because the merge puts the change there. This needs git 2.38 or later.
 - If the base's file or the diff cannot be read, nothing merges until that is fixed.
 - **Not covered:** `merge-when-green.sh`, the GitLab batch across projects, has no
-  checkout to read the list from. Nor is anything that merges without librarian's
+  checkout to read the list from. On a native merge queue the check runs when the PR is
+  put on it, not again when the queue merges: a path that the base reserves in between is
+  missed. Nor is anything that merges without librarian's
   scripts. The list guides golems that follow the protocol. It cannot stop someone
   with a token that GitHub lets merge.
 

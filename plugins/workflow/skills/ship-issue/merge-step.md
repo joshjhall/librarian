@@ -16,7 +16,7 @@ so a narrowed-only head cannot merge, by a golem or a human. Before **every**
 merge or `arm` below, on the exact head you will merge:
 
 ```bash
-<skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --base origin/{base}
+<skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --base 'origin/{base}'
 ```
 
 Run `git fetch origin` first. The script reads `full_run_workflow` from the
@@ -52,7 +52,7 @@ the base too, and a stale ref can miss it.
 
 ```bash
 git fetch origin
-<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} --base origin/{base} \
+<skill-base-dir>/../../scripts/merge-ready.sh check --head {head} --base 'origin/{base}' \
   --ci-out {ci_out} --result {attempt_json} --verdict {verdict}
 ```
 
@@ -70,7 +70,7 @@ Then check that GitHub has the rules the repo expects (#1387). This never blocks
 repeat its stderr lines in the completion summary, and carry on whatever it prints.
 
 ```bash
-<skill-base-dir>/../../scripts/merge-policy-drift.sh check --base origin/{base}
+<skill-base-dir>/../../scripts/merge-policy-drift.sh check --base 'origin/{base}'
 ```
 
 Merge the PR yourself (squash), then do the cleanup inline.
@@ -300,7 +300,7 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
    `merge-ready.sh` check (§ *Merge, then prune*) exited `0`:
 
    ```bash
-   <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head} --base origin/{base}
+   <skill-base-dir>/../../scripts/merge-queue.sh arm {pr} --head {head} --base 'origin/{base}'
    ```
 
    The script reads the armed state back (GitHub `autoMergeRequest` /

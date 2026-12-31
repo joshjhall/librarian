@@ -253,8 +253,9 @@ At any point during monitor/watch, the live session accepts:
   allows. The orchestrator does not merge into its own branch. First run
   `git fetch origin`, read `{head}` and `{base}` from
   `gh pr view N --json headRefOid,baseRefName`, and run
-  `${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base origin/{base}`.
-  On exit `0`, run `gh pr merge N --squash --match-head-commit {head}`. If it says the
+  `${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base 'origin/{base}'`.
+  Keep the quotes: git allows `;` and `$(…)` in a branch name. If the name holds a `'`,
+  report it instead. On exit `0`, run `gh pr merge N --squash --match-head-commit {head}`. If it says the
   head moved, start over; report any other error. On any other exit of the check,
   report its paths or message and leave the merge to the human (#1387).
 - **`rebase #N`** — run Phase R scoped to PR #N.

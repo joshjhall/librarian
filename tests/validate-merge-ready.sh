@@ -500,7 +500,7 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'no run has registered yet: re-invoke it once' "and retries a full run that found no CI run (#1626)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`6`, or any other exit, drops the PR' "but only once"
-    assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base origin/{base}$' "the script, not the caller, reads the workflow name"
+    assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base .origin/{base}.$' "the script, not the caller, reads the workflow name"
     # A PR that supplies the file could excuse its own red check.
     assert_file_contains "$SHIP/ci-monitor-protocol.md" 'ci-tiering.sh --ref origin/{base}' "the ignored gate's name comes from the base"
     assert_file_contains "$SHIP/ci-monitor-protocol.md" 'take the name from the head or the checkout' "and never from the PR"
@@ -508,10 +508,10 @@ test_protocol_routes_the_missing_full_run() {
     # A fetch after the check, or none, leaves a stale base to read tiering from.
     local doc
     for doc in ship-issue/merge-step ship-issue/ci-review-protocol; do
-        assert_equals "git fetch origin" "$(command grep -B1 'merge-ready.sh check --head {head} --base origin/{base}' "$SHIP/../$doc.md" |
+        assert_equals "git fetch origin" "$(command grep -B1 'merge-ready.sh check --head {head} --base .origin/{base}.' "$SHIP/../$doc.md" |
             command sed -n '1s/ *#.*//;1p')" "$doc fetches the base right before the check"
     done
-    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'check --head {head} --base origin/{base}' "the train names the PR's base"
+    assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'check --head {head} --base .origin/{base}.' "the train names the PR's base"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'Run `git fetch origin` first' "and fetches it"
 }
 
@@ -704,7 +704,7 @@ test_protocol_never_arms_past_the_check() {
     # Step 5: the readiness check gates arm, and the disarm precedes a push.
     step="$(command sed -n '/^1\. \*\*Arm on a native queue only/,/^1\. \*\*Re-check/p' "$f")"
     # An absent marker makes each slice below the whole step, so pin both first.
-    assert_contains "$step" 'scripts/merge-queue.sh arm {pr} --head {head} --base origin/{base}' "step 5 arms on a pinned head"
+    assert_contains "$step" "scripts/merge-queue.sh arm {pr} --head {head} --base 'origin/{base}'" "step 5 arms on a pinned head"
     assert_contains "$step" 'scripts/merge-queue.sh armed {pr}' "step 5 reads the disarm back"
     assert_contains "${step%%merge-queue.sh arm \{pr\}*}" '`merge-ready.sh` check (§ *Merge, then prune*) exited `0`' "arm needs a passed check"
     step="${step#*merge-queue.sh arm \{pr\}}"

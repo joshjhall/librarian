@@ -37,7 +37,7 @@ authorization** layered over the existing pieces: the order is computed by
    ask for each one, with its full head SHA:
 
    ```bash
-   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base origin/{base}
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base 'origin/{base}'
    ```
 
    Only exit `0` may join the batch. Exit `1` lists the paths that
@@ -49,7 +49,7 @@ authorization** layered over the existing pieces: the order is computed by
    blocks: repeat its stderr lines in the train report.
 
    ```bash
-   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy-drift.sh check --base origin/{base}
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy-drift.sh check --base 'origin/{base}'
    ```
 
 1. **One up-front batch approval.** Authorize "**land this batch**" **once** via
@@ -220,7 +220,7 @@ of it. Leave them open, and report each with the reason.
 
    ```bash
    ${CLAUDE_PLUGIN_ROOT}/scripts/review-scratch.sh evidence --issue {N}
-   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} --base origin/{base} \
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-ready.sh check --head {head} --base 'origin/{base}' \
      --ci-out {ci_out} --result {result} --verdict {verdict}
    ```
 
@@ -253,7 +253,7 @@ of it. Leave them open, and report each with the reason.
    run this check. The one exception is a native merge queue, which accepts
    nothing else: if `merge-queue.sh native {base}` prints
    `native=github-merge-queue` or `native=gitlab-merge-train`, run
-   `merge-queue.sh arm {pr} --head {head} --base origin/{base}` instead, only after `ready=true`,
+   `merge-queue.sh arm {pr} --head {head} --base 'origin/{base}'` instead, only after `ready=true`,
    and wait for `MERGED` before you advance that chain. If it
    exits non-zero, whatever `armed=` says, or the queue ejects the PR, disarm it
    (`ship-issue/merge-step.md` step 5, *Once `arm` has run*) and drop it. On

@@ -56,8 +56,7 @@ finish() { # ANSWER [NOTE]
 [ "$#" -eq 3 ] && [ "$1" = check ] && [ "$2" = --base ] || die_usage "expected: check --base REF"
 base="$3"
 case "$base" in
-    -* | /* | */ | '') die_usage "--base must be a remote-tracking ref such as origin/main, got '$base'" ;;
-    */*) branch="${base#refs/remotes/}" ;;
+    origin/?* | refs/remotes/?*/?*) branch="${base#refs/remotes/}" ;;
     *) die_usage "--base must be a remote-tracking ref such as origin/main, got '$base'" ;;
 esac
 branch="${branch#*/}"

@@ -282,20 +282,26 @@ test_the_checkout_is_the_config_directory() {
     CLAUDE_CONFIG_DIR="$keep"
 }
 
-# An older git has no `merge-tree --write-tree`.
-test_an_old_git() {
-    local real
-    real="$(command -v git)"
+# with_git_failing SUBCOMMAND CODE — check, with a git that fails that one subcommand.
+with_git_failing() {
+    command mkdir -p "$SANDBOX/stub-git"
+    command printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" != %s ] || { echo "stub: %s" >&2; exit %s; }; done\nexec "%s" "$@"\n' \
+        "$1" "$1" "$2" "$(command -v git)" >"$SANDBOX/stub-git/git"
+    command chmod +x "$SANDBOX/stub-git/git"
+    RC=0
+    OUT="$(cd "$REPO" && PATH="$SANDBOX/stub-git:$PATH" "$MP" check --head "$(g rev-parse HEAD)" --base origin/main 2>"$SANDBOX/err")" || RC=$?
+    ERR="$(command cat "$SANDBOX/err")"
+}
+
+test_git_fails() {
     base "$(paths '"/gate.sh"')"
     put x 1
     commit
-    command mkdir -p "$SANDBOX/old"
-    command printf '#!/bin/sh\nfor a in "$@"; do [ "$a" != merge-tree ] || { echo "usage: git merge-tree" >&2; exit 129; }; done\nexec "%s" "$@"\n' "$real" >"$SANDBOX/old/git"
-    command chmod +x "$SANDBOX/old/git"
-    RC=0
-    OUT="$(cd "$REPO" && PATH="$SANDBOX/old:$PATH" "$MP" check --head "$(g rev-parse HEAD)" --base origin/main 2>"$SANDBOX/err")" || RC=$?
-    ERR="$(command cat "$SANDBOX/err")"
+    # An older git has no `merge-tree --write-tree`.
+    with_git_failing merge-tree 129
     cannot_tell 4 "a git without merge-tree --write-tree" "needs git 2.38 or later"
+    with_git_failing check-ignore 128
+    cannot_tell 4 "a pattern match that fails" "git cannot match the patterns"
 }
 
 test_submodules() {
@@ -581,7 +587,7 @@ test_drift() {
 
 test_drift_usage() {
     local args
-    for args in "" "check" "check --base" "check --base main" "check --base -x/y" "check --base origin/"; do
+    for args in "" "check" "check --base" "check --base main" "check --base -x/y" "check --base release/1.0" "check --base refs/heads/a/b" "check --base origin/"; do
         RC=0
         # shellcheck disable=SC2086
         (cd "$REPO" && "$DRIFT" $args) >/dev/null 2>&1 || RC=$?
@@ -597,12 +603,12 @@ test_protocols_route_to_a_human() {
         assert_file_contains "$skills/$f" 'human-merge-path' "$f names the reason"
     done
     assert_file_contains "$skills/ship-issue/execute-protocol.md" 'L1–L2, or `human-merge-path` at any level — stop for a human merge' "the merge gate stops at every level"
-    assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "the train asks before the batch approval"
-    assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "the train warns about drift"
-    assert_file_contains "$skills/ship-issue/merge-step.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "and so does a single ship"
+    assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy.sh check --head {head} --base .origin/{base}.' "the train asks before the batch approval"
+    assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy-drift.sh check --base .origin/{base}.' "the train warns about drift"
+    assert_file_contains "$skills/ship-issue/merge-step.md" 'scripts/merge-policy-drift.sh check --base .origin/{base}.' "and so does a single ship"
     assert_file_contains "$skills/ship-issue/merge-step.md" 'A failure with no `armed=` line' "and so does a single ship"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'exits non-zero, whatever `armed=` says' "the train disarms after any refused arm"
-    assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "merge #N asks first"
+    assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base .origin/{base}.' "merge #N asks first"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'gh pr merge N --squash --match-head-commit {head}' "and merges only the head it asked about"
 }
 
@@ -614,7 +620,7 @@ run_test test_only_the_prs_own_changes_count "only the PR's own changes count"
 run_test test_every_merge_base_counts "every merge base counts"
 run_test test_the_base_moved_a_file "a file that the base moved"
 run_test test_the_checkout_is_the_config_directory "a config directory that is a repo"
-run_test test_an_old_git "a git that is too old"
+run_test test_git_fails "a git that is too old, or fails"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
 run_test test_bracket_in_a_path "a bracket in a path"
