@@ -133,15 +133,21 @@ pr_route_steps() {
 }
 
 # _pr_find BRANCH — set PR_NUM, PR_STATE, PR_HEAD, PR_MERGE and PR_URL, or PR_NUM="" when
-# there is no such PR. A fork may use the same branch name, so its PRs do not count.
+# there is no such PR. A fork may use the same branch name, so its PRs do not count. Nor
+# does a merged PR once the branch is back with another head: that is a new release of the
+# same version, and the old merge must not be tagged as it.
 _pr_find() {
-    local row
+    local row at
     row="$(bounded_run "$RELEASE_CALL_BOUND" gh pr list --head "$1" --base "$RELEASE_BASE_BRANCH" --state all \
         --json number,state,headRefOid,mergeCommit,url,isCrossRepository \
-        --jq '[.[] | select(.isCrossRepository == false and .state != "CLOSED")][0] // empty | "\(.number) \(.state) \(.headRefOid) \(.mergeCommit.oid // "-") \(.url)"')" ||
+        --jq '[.[] | select(.isCrossRepository == false and .state != "CLOSED")] | sort_by(.state != "OPEN")[0] // empty | "\(.number) \(.state) \(.headRefOid) \(.mergeCommit.oid // "-") \(.url)"')" ||
         _pr_die 1 "gh cannot list the PRs of $1"
     PR_NUM="" PR_STATE="" PR_HEAD="" PR_MERGE="" PR_URL=""
     [ -z "$row" ] || read -r PR_NUM PR_STATE PR_HEAD PR_MERGE PR_URL <<<"$row"
+    [ "$PR_STATE" = MERGED ] || return 0
+    at="$(git ls-remote origin "refs/heads/$1")" || _pr_die 1 "cannot read $1 on origin"
+    at="${at%%[[:space:]]*}"
+    [ -z "$at" ] || [ "$at" = "$PR_HEAD" ] || PR_NUM="" PR_STATE="" PR_HEAD="" PR_MERGE="" PR_URL=""
 }
 
 # _pr_wait_for_ci — on the PR's head. A repo that narrows its CI needs the full run.

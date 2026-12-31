@@ -372,6 +372,7 @@ test_finish_verifies_from_the_tags_date() {
     pr_release "$sb" --finish 1.2.4
     assert_exit 0 "$RC" "a published release: $OUT"
     assert_equals "1.2.4 1000000000" "$(command cat "$sb.d/verify")" "runs since the tag's date count"
+    assert_contains "$(pushed "$sb")" "refs/tags/v1.2.4" "a tag that only this clone had is pushed"
 }
 
 test_finish_asks_first() {
@@ -401,10 +402,12 @@ test_commits_missing_from_the_changelog_are_named() {
     assert_contains "$OUT" "not in its changelog" "a warning"
     assert_contains "$OUT" "feat: came in between" "names the commit"
 
-    # The PR's head got a commit on the forge, which this clone has never seen.
+    # The PR's head got a commit on the forge, which this clone has never seen. The merge
+    # deleted the branch.
     merged_release sb
     foreign="$(pr_git "$sb" -C "$sb.d/origin.git" commit-tree 'refs/heads/main^{tree}' -p refs/heads/release/v1.2.4 -m "added on the forge")"
     command printf '%s\n' "$foreign" >"$sb.d/pr.head"
+    pr_git "$sb" -C "$sb.d/origin.git" update-ref -d refs/heads/release/v1.2.4
     pr_release "$sb" --finish 1.2.4
     assert_contains "$OUT" "cannot tell whether commits" "a head that cannot be read is not 'nothing missed'"
     pr_git "$sb" -C "$sb.d/origin.git" update-ref refs/pull/7/head "$foreign"
@@ -520,6 +523,27 @@ test_a_closed_pr_is_replaced() {
     pr_release "$sb" --finish 1.2.4
     assert_contains "$(command cat "$sb.d/gh.log")" "pr create" "a closed PR does not count"
     assert_contains "$OUT" "Pushed tag: v1.2.4" "the new one is merged"
+}
+
+# v1.2.4 was merged, then reverted before it was tagged. It is released again.
+test_an_old_merge_is_not_the_new_release() {
+    pr_runnable || return 0
+    local sb old
+    make_pr_sandbox sb pr-only
+    pr_release "$sb" --auto-commit --auto-push patch
+    old="$(command cat "$sb.d/pr.merge")"
+    pr_git "$sb" checkout -q main
+    pr_git "$sb" pull -q --ff-only origin main
+    pr_git "$sb" revert --no-edit HEAD >/dev/null
+    pr_git "$sb" push -q origin main
+    pr_git "$sb" branch -q -D release/v1.2.4
+    pr_git "$sb" push -q origin --delete release/v1.2.4 2>/dev/null || true
+    command rm -f "$sb.d/gh.log"
+    pr_auto "$sb" patch
+    assert_exit 0 "$RC" "the version is released again: $OUT"
+    assert_contains "$(command cat "$sb.d/gh.log")" "pr create" "through a PR of its own"
+    assert_not_contains "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "$old" "the old merge is not tagged"
+    assert_equals "$(command cat "$sb.d/pr.merge")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "the new one is"
 }
 
 test_the_policy_is_read_after_ci() {
