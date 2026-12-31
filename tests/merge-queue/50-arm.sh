@@ -226,7 +226,7 @@ test_arm_uses_the_repos_merge_method() {
     arm_states armed
     err="$(mq_arm 7 --platform github --head "$HEAD40" 2>&1 >/dev/null)" || rc=$?
     assert_exit 3 "$rc" "an unusable policy stops the arm"
-    assert_contains "$err" "this call did not arm it" "and arm says so"
+    assert_contains "$err" "cannot tell whether a human must merge #7; this call did not arm it" "at the first read of it"
     assert_contains "$err" "its auto-merge is armed: disarm it now" "an earlier arm is still on"
     rc=0
     arm_states unarmed
@@ -240,6 +240,14 @@ test_arm_uses_the_repos_merge_method() {
     arm_repo 'schema_version = 1\n[merge]\nmethod = "merge"\n'
     err="$(mq_arm 7 --platform github --head "$HEAD40" 2>&1 >/dev/null)" || rc=$?
     assert_exit 3 "$rc" "an unread forge stops the arm"
+    assert_contains "$err" "cannot use the repo's merge method for #7; this call did not arm it" "for the method"
+    assert_not_contains "$err" "disarm it now" "with nothing to disarm"
+    rc=0
+    arm_states armed
+    err="$(mq_arm 7 --platform github --head "$HEAD40" 2>&1 >/dev/null)" || rc=$?
+    assert_exit 3 "$rc" "nor is an earlier arm renewed"
+    assert_contains "$err" "cannot use the repo's merge method for #7" "for the same reason"
+    assert_contains "$err" "its auto-merge is armed: disarm it now" "and that arm is reported"
     assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "still nothing merged"
     printf '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":false}\n' >"$SB/repo_api"
     printf '[]\n' >"$SB/rules_api"
