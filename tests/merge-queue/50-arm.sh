@@ -177,7 +177,7 @@ test_arm_refuses_a_human_merge_path() {
 # #1911: under merge.closing_keywords = "forbid", an arm that would close an issue stops
 # before the forge is asked to merge.
 test_arm_refuses_a_closing_keyword() {
-    local out rc head
+    local out rc head want
     arm_repo 'schema_version = 1\n[merge]\nclosing_keywords = "forbid"\n'
     command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Closes #12'
     head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
@@ -209,6 +209,19 @@ test_arm_refuses_a_closing_keyword() {
     assert_exit 3 "$rc" "an unreadable PR"
     assert_contains "$(command cat "$SB/arm.err")" "cannot tell whether merging #7 closes an issue" "and arm is what stops"
     assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "nor is the forge asked to merge then"
+
+    # The base has all of the branch, so there is no commit to check. That is fine only
+    # when the PR has merged.
+    command git -C "$ARM_REPO" update-ref refs/remotes/origin/main HEAD
+    for want in "merged 0 merged" "unarmed 3 "; do
+        reset_logs
+        printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+        arm_states "${want%% *}"
+        rc=0
+        out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+        assert_equals "${want#* }" "$rc $(kv "$out" mode)" "nothing left to merge, and the PR is ${want%% *}"
+        assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "and the forge is not asked to merge it"
+    done
     command rm -f "$SB/gh_pr_json"
     arm_repo
 }

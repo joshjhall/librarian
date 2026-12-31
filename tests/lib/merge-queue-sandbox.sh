@@ -159,6 +159,8 @@ serve() {
     cat "$2"
 }
 case "$1 $2" in
+    # An empty list has no fields to check.
+    "api projects/:id/merge_requests/"*/closes_issues) echo '[]' ;;
     "api projects/:id/merge_requests/"*)
         "$sb/bin/_pop" "$sb/glab_mr" >"$sb/glab_mr.served" || exit 1
         serve "$2" "$sb/glab_mr.served"

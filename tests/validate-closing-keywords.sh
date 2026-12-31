@@ -238,6 +238,8 @@ https://git.example.com/acme/widgets.git|Closing issue #12
 git@code.example.com:acme/widgets.git|Closing issue #12
 git@github.com:acme/widgets.git|
 https://ghe.example.com/acme/widgets.git|
+ssh://git@ssh.github.com:443/acme/widgets.git|
+https://acme.ghe.com/acme/widgets.git|
 ROWS
 }
 
