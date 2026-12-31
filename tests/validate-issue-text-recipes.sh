@@ -34,7 +34,8 @@ workflow/agents/issue-filer.md
 review-audit/agents/issue-writer.md
 review-audit/skills/codebase-audit/issue-templates.md"
 
-# Paths, numbers and label names. None of them carries issue text.
+# Paths, numbers and label names. None of them carries issue text. `{search_path}`
+# is a finding's path after shellSafeSearch; a raw path token must not come back.
 ALLOWED='{dir}
 {host}
 {owner}
@@ -50,8 +51,7 @@ ALLOWED='{dir}
 {severity}
 {effort}
 {audit label}
-{file path}
-{primary_file}
+{search_path}
 <name>
 <label>
 <category-label>'
@@ -156,6 +156,9 @@ EOF
         "file-issue updates a GitLab body from a file"
     assert_equals "yes" "$(has_fixed "$PLUGINS/workflow/agents/issue-filer.md" 'premise-check.sh exists --title-file {dir}/title.txt')" \
         "issue-filer checks for duplicates from the title file"
+    # The agent preloads the skill, whose cleanup step the bash-guard hook denies it.
+    assert_equals "yes" "$(has_fixed "$si" 'A subagent skips')" \
+        "file-issue tells a subagent to skip the rm"
 }
 
 # Without the Write tool the agent could only build the files through the shell.
@@ -238,11 +241,11 @@ EOF
 test_placeholder_scan_fires() {
     local f="$WORKDIR/ph.md"
     command printf '%s\n' '```bash' "gh api x --input - <<'EOF'" '{issue body from template}' 'EOF' \
-        'gh label create "{labels}"' '```' 'run `gh issue comment {N} {audit label} <finding text>`' \
+        'gh label create "{labels}"' 'gh issue list --search "{primary_file}"' '```' 'run `gh issue comment {N} {audit label} <finding text>`' \
         '```json' '{"title": "<issue title>"}' '```' >"$f"
-    assert_equals '<finding text>|{issue body from template}|' \
+    assert_equals '<finding text>|{issue body from template}|{primary_file}|' \
         "$(unknown_placeholders "$f" | command tr '\n' '|')" \
-        "issue text in a heredoc or code span is listed; labels and json output are not"
+        "issue text or a raw file path is listed; labels and json output are not"
     command printf '%s\n' '```bash' '${CLAUDE_PLUGIN_ROOT}/x.sh' 'gh issue create "$(cat f)"' '```' >"$f"
     assert_equals '$' "$(unknown_placeholders "$f")" \
         "the plugin root is allowed; any other expansion is not"

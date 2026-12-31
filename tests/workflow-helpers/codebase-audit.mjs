@@ -57,6 +57,22 @@ export async function run() {
       ok(prompt.includes('"labels":["audit/x-id"]'), "issueWriterPrompt: sends the safe labels");
     }
 
+    // shellSafeSearch: a file name in the audited repo reaches the quoted --search argument (#1849).
+    {
+      const { shellSafeSearch, issueWriterPrompt } = extractHelpers(CA, ["shellSafeSearch", "issueWriterPrompt"]);
+      eq(shellSafeSearch("src/a_b-c/user.test.py"), "src/a_b-c/user.test.py", "shellSafeSearch: ordinary path unchanged");
+      eq(
+        shellSafeSearch('src/$(id)`x`"\'\\/[slug] a.ts'),
+        "src/ id x / slug a.ts",
+        "shellSafeSearch: quotes, expansions and backslashes become spaces",
+      );
+      eq(shellSafeSearch("--web $-x"), "web x", "shellSafeSearch: leading dashes removed from every word");
+      eq(shellSafeSearch(undefined), "", "shellSafeSearch: a missing path is empty");
+      const prompt = issueWriterPrompt("github", { title: "t", labels: [] }, [{ file: "a$(id).py" }]);
+      ok(prompt.includes('"search_path":"a id .py"'), "issueWriterPrompt: sends the safe search path");
+      ok(issueWriterPrompt("github", { title: "t", labels: [] }, []).includes('"search_path":""'), "issueWriterPrompt: no finding, empty path");
+    }
+
     // sanitize: the prompt-injection control. CR/LF/TAB and other C0/C1 control
     // chars must become spaces (a smuggled newline must not start a new prompt
     // line), runs of whitespace collapse to one, and the result is trimmed.

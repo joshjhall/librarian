@@ -151,6 +151,7 @@ const issueWriterPrompt = (platform, group, findings) =>
     },
     issue_template: ISSUE_TEMPLATE,
     labels: shellSafeLabels(group.labels),
+    search_path: shellSafeSearch(findings[0] && findings[0].file),
     create_label: group.create_label,
   }) + '\n'
 

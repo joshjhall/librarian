@@ -114,7 +114,8 @@ only as an argument, so use the `api` commands here instead.
    newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
    which keeps git from picking the files up. If a write fails, stop and report it.
 
-1. After the issue is created or updated, remove what you wrote:
+1. After the issue is created or updated, remove what you wrote. A subagent skips
+   this, because it may not run `rm` in the working tree:
 
    ```bash
    rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}

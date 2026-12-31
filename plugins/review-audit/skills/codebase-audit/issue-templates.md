@@ -178,17 +178,20 @@ rm -f {dir}/title.txt {dir}/body.md {dir}/.gitignore && rmdir {dir}
 Before creating each issue, search for existing open issues. `{audit label}` is
 the `audit/*` entry of the group's `labels`, never built from the category: the
 two differ (`repo-baseline` findings carry `audit/missing-baseline`).
+`{search_path}` is the first finding's file path with every character except letters,
+digits and `_./-` changed to a space, because a file name can hold `$(...)`. The
+harness sends it ready to use. If it is empty, leave out `--search`.
 
 ### GitHub
 
 ```bash
-gh issue list --state open --label "{audit label}" --search "{file path}" --json number,title
+gh issue list --state open --label "{audit label}" --search "{search_path}" --json number,title
 ```
 
 ### GitLab
 
 ```bash
-glab issue list --opened --label "{audit label}" --search "{file path}"
+glab issue list --opened --label "{audit label}" --search "{search_path}"
 ```
 
 If a matching issue exists (same label + overlapping files):
@@ -234,6 +237,7 @@ prompt:
   },
   "issue_template": "<full Markdown template from Issue Template section>",
   "labels": ["audit/code-health", "severity/high", "effort/small"],
+  "search_path": "src/handlers/user.py",
   "create_label": false
 }
 ```

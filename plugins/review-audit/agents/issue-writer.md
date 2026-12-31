@@ -24,18 +24,21 @@ You receive a JSON payload in the task prompt containing:
   - `findings`: array of finding objects (following the finding schema)
 - `issue_template`: the Markdown template to use for the issue body
 - `labels`: array of label strings to apply
+- `search_path`: file path to search for duplicates, already made safe for a command
 - `create_label`: boolean — when `true`, create the category label before filing
 
 ## Workflow
 
-1. **Check the labels**: each may hold only letters, digits and `_./:-`. If one has
-   any other character, return `action: "error"` and put no label in a command.
+1. **Check the labels and `search_path`**: each label may hold only letters, digits
+   and `_./:-`, and `search_path` only those and spaces. If one has any other
+   character, return `action: "error"` and put none of them in a command.
 
 1. **Check for duplicates**: Search for existing open issues with the same
    `audit/*` label and overlapping file paths. Take that label from `labels`; do
-   not build it from `category`, which can differ:
-   - GitHub: `gh issue list --state open --label "{audit label}" --search "{primary_file}" --json number,title`
-   - GitLab: `glab issue list --opened --label "{audit label}" --search "{primary_file}"`
+   not build it from `category`, which can differ. Take the path from `search_path`,
+   never from a finding, and leave out `--search` if it is empty:
+   - GitHub: `gh issue list --state open --label "{audit label}" --search "{search_path}" --json number,title`
+   - GitLab: `glab issue list --opened --label "{audit label}" --search "{search_path}"`
 
 1. **If duplicate found**: Return a skip result (do not create)
 
