@@ -744,6 +744,19 @@ test_work_count_unresolvable_worktree_is_not_the_caller() {
     assert_equals "2" "$RUN_OUT" "--status-dir alone takes the id from the worktree name"
     count_as_golem_9 "$sb" --worktree "$outside/issue-7" --golem golem-9
     assert_equals "0" "$RUN_OUT" "--golem alone does not borrow the caller's status dir"
+
+    # With a worktree that does resolve, --golem alone reads that repo's status dir.
+    # golem-8 has no jobs in the caller's, so a skipped derivation would count 0.
+    local other wt
+    new_sandbox other
+    wt="$(make_golem_worktree "$other" 42)" || {
+        skip_test "git worktree add unavailable"
+        return 0
+    }
+    plant_work_registry "$other" golem-8 \
+        "$(work_register_line work-5-eeee bash "in the subject repo" "$now")"
+    count_as_golem_9 "$sb" --worktree "$wt" --golem golem-8
+    assert_equals "1" "$RUN_OUT" "--golem alone takes the status dir from the worktree"
 }
 
 # --- the writer's identity ladder (work_default_golem) ----------------------

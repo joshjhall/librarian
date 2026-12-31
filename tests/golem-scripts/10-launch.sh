@@ -1162,13 +1162,13 @@ test_launch_print_quotes_status_dir() {
 }
 
 # The worktree path is a repo path too, so the pasted line must hand tmux exactly
-# that directory whatever the repo is called (#1850). Read per ARG after `-c`, since a
-# space-split path still contains itself as a substring of the joined log.
+# that directory, with no shell expansion of the repo name (#1850). Read per ARG after
+# `-c`, since a space-split path still contains itself as a substring of the joined log.
 test_launch_print_quotes_worktree_path() {
     local sb repo got
     new_sandbox sb
     plant_tmux_stub "$sb"
-    repo="$sb/"'my $HOME "x`id`'
+    repo="$sb/"'my $HOME "x`id` o'\''b'
     command mkdir -p "$repo"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$repo" init -q 2>/dev/null || return 1
     run_in "$repo" "$LAUNCH" print 5
