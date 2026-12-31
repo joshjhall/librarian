@@ -103,6 +103,7 @@ run_fragment_test test_rebase_requires_a_configured_remote "rebase: --remote mus
 run_fragment_test test_rebase_refuses_a_dirty_tree "rebase: dirty tree refused"
 run_fragment_test test_rebase_guards_signatures "rebase: signature loss pushes nothing"
 run_fragment_test test_arm_reads_back_and_rearms_once "arm (GitHub): read-back + one re-arm"
+run_fragment_test test_arm_refuses_a_human_merge_path "arm: a path reserved for a human is refused before the forge is asked (#1387)"
 run_fragment_test test_armed_reads_queue_and_auto_merge "armed (GitHub): queue membership and auto-merge, read-only"
 run_fragment_test test_armed_gitlab_needs_both_fields "armed (GitLab): an unread field is exit 3, never unarmed"
 run_fragment_test test_arm_gitlab_reads_merge_when_pipeline_succeeds "arm (GitLab): merge_when_pipeline_succeeds read-back"

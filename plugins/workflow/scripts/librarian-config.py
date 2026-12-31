@@ -139,6 +139,13 @@ def check_int(number: int, key: Key, where: str) -> str:
     return str(number)
 
 
+def check_enum(text: str, key: Key, where: str) -> str:
+    allowed = key.type.removeprefix("enum:").split(",")
+    if text not in allowed:
+        raise ConfigError(f"{where}: must be one of {', '.join(allowed)}")
+    return text
+
+
 def from_toml(raw: object, key: Key, where: str) -> Value:
     """Check a parsed TOML value against the key's type."""
     if key.type == "string":
@@ -153,6 +160,10 @@ def from_toml(raw: object, key: Key, where: str) -> Value:
         if not isinstance(raw, bool):
             raise ConfigError(f"{where}: must be true or false")
         return str(raw).lower()
+    if key.type.startswith("enum:"):
+        if not isinstance(raw, str):
+            raise ConfigError(f"{where}: must be a string")
+        return check_enum(raw, key, where)
     if not isinstance(raw, int) or isinstance(raw, bool):
         raise ConfigError(f"{where}: must be an integer")
     return check_int(raw, key, where)
@@ -168,6 +179,8 @@ def from_text(raw: str, key: Key, where: str) -> Value:
         if raw not in ("true", "false"):
             raise ConfigError(f"{where}: must be true or false")
         return raw
+    if key.type.startswith("enum:"):
+        return check_enum(raw, key, where)
     if not re.fullmatch(r"0|-?[1-9][0-9]{0,8}", raw):
         raise ConfigError(f"{where}: must be an integer")
     return check_int(int(raw), key, where)

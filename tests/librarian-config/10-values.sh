@@ -154,6 +154,16 @@ test_bool_values() {
     expect "false" 0 "false" get ci_wait.allow_unverified_required
 }
 
+test_enum_values() {
+    fresh
+    toml "$REPO" '[identity]\ngolem = "separate" # a bot\n'
+    expect "the last value" 0 "separate" get identity.golem
+    toml "$REPO" "[identity]\\ngolem = 'operator'\\n"
+    expect "the first value" 0 "operator" get identity.golem
+    command rm "$REPO"
+    expect "unset" 3 "" get identity.golem
+}
+
 # A partial table would read as a complete one.
 test_list_command_refuses() {
     local rt

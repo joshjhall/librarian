@@ -28,7 +28,7 @@ test_arm_reads_back_and_rearms_once() {
     local out rc=0
     reset_logs
     arm_states unarmed armed
-    out="$(mq arm 7 --platform github --head "$HEAD40")"
+    out="$(mq_arm 7 --platform github --head "$HEAD40")"
     assert_equals true "$(kv "$out" armed)" "a silent first arm is caught and re-armed"
     assert_equals 2 "$(kv "$out" attempts)" "on the second attempt"
     assert_equals 2 "$(command grep -c '^pr merge 7 --auto --squash --match-head-commit' "$SB/gh.log")" \
@@ -36,14 +36,14 @@ test_arm_reads_back_and_rearms_once() {
 
     reset_logs
     arm_states unarmed
-    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    out="$(mq_arm 7 --platform github --head "$HEAD40")" || rc=$?
     assert_exit 1 "$rc" "never armed -> exit 1"
     assert_equals false "$(kv "$out" armed)" "armed=false"
     assert_equals unarmed "$(kv "$out" read_back)" "with the read-back that proved it"
 
     reset_logs
     arm_states queued
-    out="$(mq arm 7 --platform github --head "$HEAD40")"
+    out="$(mq_arm 7 --platform github --head "$HEAD40")"
     assert_equals queued "$(kv "$out" mode)" "in a merge queue counts as armed"
 
     # #1316: the read-back must use a query real gh answers. The stub's
@@ -53,7 +53,7 @@ test_arm_reads_back_and_rearms_once() {
     reset_logs
     arm_states merged
     rc=0
-    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    out="$(mq_arm 7 --platform github --head "$HEAD40")" || rc=$?
     assert_exit 0 "$rc" "merged on arm is a success"
     assert_equals merged "$(kv "$out" mode)" "a PR that merged on arm reads back merged"
     assert_equals 0 "$(command grep -c '^pr view' "$SB/gh.log")" "the read-back never asks gh pr view"
@@ -72,14 +72,14 @@ test_arm_reads_back_and_rearms_once() {
     reset_logs
     printf '{"data":{"repository":{"pullRequest":null}}}\n' >"$SB/arm_states"
     rc=0
-    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    out="$(mq_arm 7 --platform github --head "$HEAD40")" || rc=$?
     assert_exit 1 "$rc" "a null pullRequest (wrong PR/repo) is not armed"
     assert_equals unreadable "$(kv "$out" read_back)" "and reads back unreadable, never unarmed"
     reset_logs
     : >"$SB/repo_view_fail"
     arm_states armed
     rc=0
-    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    out="$(mq_arm 7 --platform github --head "$HEAD40")" || rc=$?
     assert_exit 1 "$rc" "an unresolvable repo slug is not armed"
     assert_equals unreadable "$(kv "$out" read_back)" "it reads back unreadable"
     assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "and never queries GraphQL blind"
@@ -89,7 +89,7 @@ test_arm_reads_back_and_rearms_once() {
         printf '%s\n' "$bad" >"$SB/repo_view_out"
         arm_states armed
         rc=0
-        out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+        out="$(mq_arm 7 --platform github --head "$HEAD40")" || rc=$?
         assert_exit 1 "$rc" "a slash-less slug ('$bad') is not armed"
         assert_equals 0 "$(command grep -c '^api graphql' "$SB/gh.log")" "nor queried blind ('$bad')"
     done
@@ -97,22 +97,50 @@ test_arm_reads_back_and_rearms_once() {
     : >"$SB/graphql_fail"
     arm_states armed
     rc=0
-    out="$(mq arm 7 --platform github --head "$HEAD40")" || rc=$?
+    out="$(mq_arm 7 --platform github --head "$HEAD40")" || rc=$?
     assert_exit 1 "$rc" "an unreadable read-back is never read as armed"
     assert_equals unreadable "$(kv "$out" read_back)" "and says so"
 
     rc=0
-    mq arm 7 --platform github --head abc >/dev/null 2>&1 || rc=$?
+    mq_arm 7 --platform github --head abc >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "a short --head is a usage error"
     rc=0
-    mq arm 7 --platform github >/dev/null 2>&1 || rc=$?
+    mq_arm 7 --platform github >/dev/null 2>&1 || rc=$?
     assert_exit 2 "$rc" "an unpinned arm (no --head) is refused — never merge an unjudged commit"
     reset_logs
     arm_states armed
-    out="$(mq arm 7 --platform github --head "$HEAD40$HEAD40" 2>&1 || true)"
+    out="$(mq_arm 7 --platform github --head "$HEAD40$HEAD40" 2>&1 || true)"
     assert_contains "$out" "usage" "an 80-hex head is refused"
-    out="$(mq arm 7 --platform github --head "${HEAD40}0123456789abcdef01234567")"
+    out="$(mq_arm 7 --platform github --head "${HEAD40}0123456789abcdef01234567")"
     assert_equals true "$(kv "$out" armed)" "a 64-hex SHA-256 head is accepted"
+}
+
+# #1387: the gh stub accepts every merge, as GitHub does for an admin's token whose
+# ruleset bypass covers it. The arm must stop before it asks.
+test_arm_refuses_a_human_merge_path() {
+    local out rc=0 head p
+    arm_repo 'schema_version = 1\n[review]\nhuman_merge_paths = ["/gate.sh"]\n'
+    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    for p in github gitlab; do
+        reset_logs
+        arm_states armed
+        rc=0
+        out="$(mq_arm 7 --platform "$p" --head "$head")" || rc=$?
+        assert_equals "1 false human-merge-path" "$rc $(kv "$out" armed) $(kv "$out" read_back)" "$p: refused by name"
+        assert_contains "$out" "path=gate.sh" "$p: names the path"
+        assert_equals "" "$(command cat "$SB/gh.log" "$SB/glab.log" 2>/dev/null)" "$p: the forge is never asked"
+    done
+    # A policy that cannot be read is not an absent one.
+    arm_repo 'garbage\n'
+    reset_logs
+    rc=0
+    mq_arm 7 --platform github --head "$HEAD40" >/dev/null 2>&1 || rc=$?
+    assert_exit 3 "$rc" "an unusable librarian.toml on the base"
+    assert_equals "" "$(command cat "$SB/gh.log")" "nor is the forge asked then"
+    arm_repo
+    rc=0
+    mq arm 7 --platform github --head "$HEAD40" >/dev/null 2>&1 || rc=$?
+    assert_exit 2 "$rc" "--base is required"
 }
 
 # #1603: asked before pushing to a PR the forge may merge on its own.
@@ -146,7 +174,7 @@ test_armed_reads_queue_and_auto_merge() {
 test_never_server_side_rebase() {
     reset_logs
     arm_states armed
-    mq arm 7 --platform github --head "$HEAD40" >/dev/null
+    mq_arm 7 --platform github --head "$HEAD40" >/dev/null
     # Non-vacuity: the log must actually hold the arm call being inspected.
     assert_contains "$(command cat "$SB/gh.log")" "pr merge 7 --auto" "gh log captured the arm"
     assert_not_contains "$(command cat "$SB/gh.log")" "update-branch" "gh: never update-branch"

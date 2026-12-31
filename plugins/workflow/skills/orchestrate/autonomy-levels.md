@@ -147,6 +147,12 @@ The L3–L4 "merge = auto" cell above is auto **subject to** this invariant: the
 level decides *whether merging needs a human keystroke*, never *whether an
 un-green or un-reviewed PR may merge*.
 
+**A repo can reserve paths for a human merge (#1387).** A PR that touches a file in
+`review.human_merge_paths` (`librarian.toml` on the base branch) is merged by a human
+at **every** level, L4 included. `merge-ready.sh` and `merge-queue.sh arm` refuse it
+as `human-merge-path`. It is not a dead-end: the work is done and parked with
+`status/pr-pending`, and the train's batch approval does not cover it.
+
 ---
 
 ## The dead-end rule

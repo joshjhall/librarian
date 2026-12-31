@@ -3,8 +3,8 @@
 # Sourced, not executed.
 #
 # A check that a PR must not be able to change reads its settings from the PR's base
-# branch, not from the checkout, which is the PR author's. ci-tiering.sh and
-# ci-wait-config.sh both do that here. Each adds its own ending and exit code to
+# branch, not from the checkout, which is the PR author's. ci-tiering.sh,
+# ci-wait-config.sh and the merge-policy scripts do that here. Each adds its own ending and exit code to
 # CR_WHY.
 #
 # Needs SCRIPT_DIR. bash-3.2 clean, BSD-clean.
@@ -40,6 +40,34 @@ cr_repo_value() {
     row="${row%%$'\n'*}"
     [ "${row##*$'\t'}" = repo ] || return 1
     CR_VALUE="${row%$'\t'*}"
+}
+
+# cr_next_item — take the next item off CR_REST, a list as `list` prints it: ["a", "b"].
+# Sets CR_ITEM and shortens CR_REST; returns 1 when no item is left. Set CR_REST to the
+# list first. No here-string, for the reason above.
+cr_next_item() {
+    local special='["\\]' chunk
+    CR_ITEM=""
+    CR_REST="${CR_REST#\[}"
+    [ "${CR_REST:0:1}" = '"' ] || return 1
+    CR_REST="${CR_REST:1}"
+    while :; do
+        case "$CR_REST" in
+            '' | '"'*) break ;;
+            '\'*) # the loader escapes a quote and a backslash
+                CR_ITEM="$CR_ITEM${CR_REST:1:1}"
+                CR_REST="${CR_REST:2}"
+                ;;
+            *)
+                # shellcheck disable=SC2295 # a pattern: a quote or a backslash
+                chunk="${CR_REST%%$special*}"
+                CR_ITEM="$CR_ITEM$chunk"
+                CR_REST="${CR_REST:${#chunk}}"
+                ;;
+        esac
+    done
+    CR_REST="${CR_REST#\"}"
+    CR_REST="${CR_REST#, }"
 }
 
 # cr_git ARGS… — git without input or prompts, and with a time limit: a partial clone
@@ -110,8 +138,8 @@ cr_read_yaml() {
     }
 }
 
-# cr_read REF YAML — read librarian.toml and the deprecated file YAML at REF. Call it
-# bare: it answers in globals.
+# cr_read REF [YAML] — read librarian.toml at REF, and the deprecated file YAML if a
+# setting can still be in one. Call it bare: it answers in globals.
 #   CR_ROWS      the loader's `list` rows; empty when REF has no librarian.toml
 #   CR_HAS_YAML  true | false
 #   CR_YAML      the YAML file as it is
@@ -120,7 +148,7 @@ cr_read_yaml() {
 # Returns 0 when read, whether the files are there or not; 3 when REF cannot be read in
 # this clone; 4 when a file is unusable. NEVER read 3 or 4 as "no settings".
 cr_read() {
-    local full="$1" shown="${1#refs/remotes/}" yaml="$2" names root copy rc=0
+    local full="$1" shown="${1#refs/remotes/}" yaml="${2:-}" names root copy rc=0
     CR_ROWS=""
     CR_HAS_YAML=false
     CR_YAML=""
@@ -170,5 +198,5 @@ cr_read() {
             fi
             ;;
     esac
-    cr_read_yaml "$full" "$shown" "$yaml"
+    [ -z "$yaml" ] || cr_read_yaml "$full" "$shown" "$yaml"
 }

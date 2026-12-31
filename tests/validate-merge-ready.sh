@@ -451,8 +451,10 @@ test_tiering_from_librarian_toml() {
     assert_exit 3 "$RC" "nor is one that the caller did not name"
     assert_contains "$OUT" "cannot use the CI-tiering settings at origin/main" "names that ref"
     g update-ref -d refs/remotes/origin/main
+    # Tiering is known from the head, but the base may hold a human-merge list (#1387).
     run --head "$tiered_sha" --verdict stop --base main
-    assert_equals "$tiered_sha" "$(val tiering)" "tiering found elsewhere needs no other source"
+    assert_exit 3 "$RC" "tiering found elsewhere does not excuse an unusable base"
+    assert_contains "$OUT" "merge-policy.sh failed at main (exit 4)" "the policy is what cannot be told"
     command printf 'garbage\n' >"$SANDBOX/repo/librarian.toml"
     g commit -q --allow-empty -a -m "a broken head"
     broken_sha="$(sha main)"
@@ -484,11 +486,11 @@ test_unknown_tiering_is_exit_3() {
 
 # Step (g) checks before the full run exists, so it must not read as "fix CI".
 test_protocol_routes_the_missing_full_run() {
-    assert_file_contains "$SHIP/ci-review-protocol.md" '`ci-full-run-missing` \*\*alone\*\*' "step (g) hands it to the merge gate"
+    assert_file_contains "$SHIP/ci-review-protocol.md" 'With only `ci-full-run-missing`' "step (g) hands it to the merge gate"
     assert_file_contains "$SHIP/execute-protocol.md" 'only `reasons=ci-full-run-missing`' "the merge gate accepts that hand-off"
     assert_file_contains "$SHIP/execute-protocol.md" 'CI passed \*\*narrowed only\*\*' "L1-L2 reports the full run as outstanding"
     assert_file_contains "$SHIP/merge-step.md" '`ci-full-run-missing`' "the pre-merge check names the refusal"
-    assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing` alone, do the full run' "and it does not loop back to step (g)"
+    assert_file_contains "$SHIP/merge-step.md" 'On `ci-full-run-missing`, alone or beside' "and it does not loop back to step (g)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`ci-full-run-missing` alone means' "the train runs it instead of dropping the PR"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'no run has registered yet: re-invoke it once' "and retries a full run that found no CI run (#1626)"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`6`, or any other exit, drops the PR' "but only once"
@@ -689,7 +691,7 @@ test_protocol_never_arms_past_the_check() {
     # Step 5: the readiness check gates arm, and the disarm precedes a push.
     step="$(command sed -n '/^1\. \*\*Arm on a native queue only/,/^1\. \*\*Re-check/p' "$f")"
     # An absent marker makes each slice below the whole step, so pin both first.
-    assert_contains "$step" 'scripts/merge-queue.sh arm {pr} --head {head}' "step 5 arms on a pinned head"
+    assert_contains "$step" 'scripts/merge-queue.sh arm {pr} --head {head} --base origin/{base}' "step 5 arms on a pinned head"
     assert_contains "$step" 'scripts/merge-queue.sh armed {pr}' "step 5 reads the disarm back"
     assert_contains "${step%%merge-queue.sh arm \{pr\}*}" '`merge-ready.sh` check (§ *Merge, then prune*) exited `0`' "arm needs a passed check"
     step="${step#*merge-queue.sh arm \{pr\}}"
@@ -702,6 +704,46 @@ test_protocol_never_arms_past_the_check() {
     assert_contains "$step" '`gitlab-merge-train` it is a dead-end' "a failed train arm never reaches the rebase push"
     # So the fallback must name the one queue it is for (#1620).
     assert_contains "$step" 'reads back `armed=false` on `github-merge-queue`' "only a failed GitHub arm falls back to the lock path"
+}
+
+# #1387: everything else is green and clean, and the merge is refused all the same.
+# No level is passed, because the script has no such flag: L3 and L4 get this answer.
+test_human_merge_path() {
+    local RUN_DIR="$SANDBOX/repo" base_sha gate_sha CLAUDE_CONFIG_DIR="$SANDBOX/no-config"
+    export CLAUDE_CONFIG_DIR
+    repo
+    command printf 'schema_version = 1\n[review]\nhuman_merge_paths = ["/gate.sh"]\n' >"$SANDBOX/repo/librarian.toml"
+    g add -A
+    g commit -q -m "reserve the gate"
+    base_sha="$(sha main)"
+    g update-ref refs/remotes/origin/main main
+    g checkout -q -b gate-change
+    command printf 'weaker\n' >"$SANDBOX/repo/gate.sh"
+    # The PR drops the list too; only the base's copy counts.
+    command printf 'schema_version = 1\n' >"$SANDBOX/repo/librarian.toml"
+    g add -A
+    g commit -q -m "weaken the gate"
+    gate_sha="$(sha HEAD)"
+    ci pass "$gate_sha"
+    review true false "$gate_sha"
+    run --head "$gate_sha" --verdict stop --base origin/main
+    assert_equals "1 false human-merge-path" "$RC $(val ready) $(val reasons)" "a protected path"
+    assert_contains "$OUT" "path=gate.sh" "names it"
+    run --head "$gate_sha" --verdict stop
+    assert_equals "1 human-merge-path" "$RC $(val reasons)" "without --base the default bases are asked"
+    run --head "$gate_sha" --verdict stop --rebased origin/main
+    assert_equals "1 human-merge-path" "$RC $(val reasons)" "--rebased names the base too"
+    run --head "$gate_sha" --verdict stop --base origin/gone
+    assert_exit 3 "$RC" "a base that is not in the clone"
+
+    g checkout -q -b other "$base_sha"
+    command printf 'x\n' >"$SANDBOX/repo/other.sh"
+    g add -A
+    g commit -q -m "another file"
+    ci pass "$(sha HEAD)"
+    review true false "$(sha HEAD)"
+    run --head "$(sha HEAD)" --verdict stop --base origin/main
+    assert_equals "0 true " "$RC $(val ready) $(val reasons)" "a PR that touches no protected path"
 }
 
 test_protocol_starts_the_review_without_waiting() {
@@ -743,6 +785,7 @@ run_test test_untiered_repo_does_not_need_it "an untiered repo does not"
 run_test test_tiering_is_read_from_head_and_base_too "tiering is read from the head and the base too"
 run_test test_unreadable_refs_are_not_untiered "an unreadable ref is not an untiered one"
 run_test test_tiering_from_librarian_toml "tiering: librarian.toml in the base, the head or the checkout (#1388)"
+run_test test_human_merge_path "a path reserved for a human is refused (#1387)"
 run_test test_unknown_tiering_is_exit_3 "unknown tiering fails loud"
 run_test test_protocol_routes_the_missing_full_run "the protocol routes a missing full run"
 run_test test_protocol_never_arms_past_the_check "the protocol never arms past the check"

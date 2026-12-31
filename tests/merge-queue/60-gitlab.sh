@@ -80,7 +80,7 @@ test_arm_gitlab_reads_merge_when_pipeline_succeeds() {
     reset_logs
     printf '%s\n' '{"state":"opened","merge_when_pipeline_succeeds":false}' \
         '{"state":"opened","merge_when_pipeline_succeeds":true}' >"$SB/glab_mr"
-    out="$(mq arm 7 --platform gitlab --head "$HEAD40")"
+    out="$(mq_arm 7 --platform gitlab --head "$HEAD40")"
     assert_equals true "$(kv "$out" armed)" "GitLab: false then true -> armed"
     assert_equals 2 "$(kv "$out" attempts)" "after one re-arm"
     assert_contains "$(command cat "$SB/glab.log")" "mr merge 7 --auto-merge --yes --sha $HEAD40" \
@@ -117,7 +117,7 @@ test_never_server_side_rebase_gitlab() {
     glab_cases_runnable || return 0
     reset_logs
     printf '%s\n' '{"state":"opened","merge_when_pipeline_succeeds":true}' >"$SB/glab_mr"
-    mq arm 7 --platform gitlab --head "$HEAD40" >/dev/null
+    mq_arm 7 --platform gitlab --head "$HEAD40" >/dev/null
     # Non-vacuity: the log must actually hold the arm call being inspected.
     assert_contains "$(command cat "$SB/glab.log")" "mr merge 7 --auto-merge" "glab log captured the arm"
     assert_not_contains "$(command cat "$SB/glab.log")" "rebase" "glab: never rebase"

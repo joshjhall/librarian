@@ -226,6 +226,13 @@ check_int() { # TEXT TYPE WHERE
     fi
 }
 
+check_enum() { # TEXT TYPE WHERE
+    local allowed="${2#enum:}"
+    # A comma in TEXT would let it match two values at once.
+    case "$1" in *,*) ;; *) case ",$allowed," in *",$1,"*) return 0 ;; esac ;; esac
+    die_config "$3: must be one of ${allowed//,/, }"
+}
+
 # split_items TEXT WHERE — sets OUT to the whitespace-separated items.
 split_items() {
     local item had_f=0
@@ -251,6 +258,10 @@ from_text() {
             ;;
         bool)
             case "$1" in true | false) ;; *) die_config "$3: must be true or false" ;; esac
+            OUT="$1"
+            ;;
+        enum:*)
+            check_enum "$1" "$2" "$3"
             OUT="$1"
             ;;
         *)
@@ -358,10 +369,12 @@ store() {
     esac
     type="${K_TYPE[KI]}"
     want="${type%%:*}"
+    [ "$want" != enum ] || want=string
     [ "$KIND" = "$want" ] || die_config "$file: $name: must be of type $want"
-    case "$want" in
+    case "$type" in
+        enum:*) check_enum "$VAL" "$type" "$file: $name" ;;
         string) check_text "$VAL" "$file: $name" ;;
-        int) check_int "$VAL" "$type" "$file: $name" ;;
+        int:*) check_int "$VAL" "$type" "$file: $name" ;;
     esac
     if [ "$layer" = system ]; then
         SYS_SET[KI]=1
