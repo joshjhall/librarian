@@ -140,7 +140,8 @@ cr_read_yaml() {
 
 # cr_read REF [YAML] — read librarian.toml at REF, and the deprecated file YAML if a
 # setting can still be in one. Call it bare: it answers in globals.
-#   CR_ROWS      the loader's `list` rows; empty when REF has no librarian.toml
+#   CR_ROWS      the loader's `list` rows; empty when REF has no librarian.toml, or when
+#                it is the host's own, which may hold no repo setting
 #   CR_HAS_YAML  true | false
 #   CR_YAML      the YAML file as it is
 #   CR_NOTE      on success, a warning for the caller to print, or empty
@@ -148,7 +149,7 @@ cr_read_yaml() {
 # Returns 0 when read, whether the files are there or not; 3 when REF cannot be read in
 # this clone; 4 when a file is unusable. NEVER read 3 or 4 as "no settings".
 cr_read() {
-    local full="$1" shown="${1#refs/remotes/}" yaml="${2:-}" names root copy rc=0
+    local full="$1" shown="${1#refs/remotes/}" yaml="${2:-}" names root dir rc=0
     CR_ROWS=""
     CR_HAS_YAML=false
     CR_YAML=""
@@ -180,22 +181,28 @@ cr_read() {
     esac
     case "$names" in
         *$'\n'"$CR_TOML"$'\n'*)
-            if [ -z "$root" ] || ! cr_is_system_file "$root/$CR_TOML"; then
-                copy="$(command mktemp "${TMPDIR:-/tmp}/librarian-config-ref.XXXXXX")" || {
-                    CR_WHY="cannot create a temp file for $CR_TOML at $shown"
-                    return 4
+            dir="$(command mktemp -d "${TMPDIR:-/tmp}/librarian-config-ref.XXXXXX")" || {
+                CR_WHY="cannot create a temp file for $CR_TOML at $shown"
+                return 4
+            }
+            # No trap: it would replace the one of the script that sources this.
+            if ! cr_git show "$full:$CR_TOML" >"$dir/$CR_TOML"; then
+                CR_WHY="cannot read $CR_TOML at $shown"
+                rc=4
+            elif [ -n "$root" ] && cr_is_system_file "$root/$CR_TOML"; then
+                # Load it as the host's file. The loader refuses a repo's key there, and
+                # skipping the file would read such a key as unset.
+                command printf 'schema_version = 1\n' >"$dir/repo.toml" &&
+                    CLAUDE_CONFIG_DIR="$dir" "${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list --repo-file "$dir/repo.toml" >/dev/null || {
+                    CR_WHY="$CR_TOML at $shown is unusable as this host's own settings file, which it is here"
+                    rc=4
                 }
-                # No trap: it would replace the one of the script that sources this.
-                if ! cr_git show "$full:$CR_TOML" >"$copy"; then
-                    CR_WHY="cannot read $CR_TOML at $shown"
-                    rc=4
-                elif ! CR_ROWS="$("${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list --repo-file "$copy")"; then
-                    CR_WHY="$CR_TOML at $shown is unusable"
-                    rc=4
-                fi
-                command rm -f "$copy"
-                [ "$rc" -eq 0 ] || return "$rc"
+            elif ! CR_ROWS="$("${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list --repo-file "$dir/$CR_TOML")"; then
+                CR_WHY="$CR_TOML at $shown is unusable"
+                rc=4
             fi
+            command rm -rf "$dir"
+            [ "$rc" -eq 0 ] || return "$rc"
             ;;
     esac
     [ -z "$yaml" ] || cr_read_yaml "$full" "$shown" "$yaml"

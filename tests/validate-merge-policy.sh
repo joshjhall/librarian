@@ -265,6 +265,23 @@ test_the_base_moved_a_file() {
     human "a PR that conflicts" gate/src/new gate/src/one gate/x.sh gate/y.sh
 }
 
+# A config directory that is a repo: its librarian.toml is the host's, which may not
+# reserve paths. One that tries is an error, never "nothing is reserved".
+test_the_checkout_is_the_config_directory() {
+    local keep="$CLAUDE_CONFIG_DIR"
+    CLAUDE_CONFIG_DIR="$REPO"
+    base "$(paths '"/gate.sh"')"
+    put gate.sh 1
+    commit
+    check
+    cannot_tell 4 "a list in the host's own file" "this host's own settings file"
+    base 'schema_version = 1\n[worktree]\ndir = "wt"\n'
+    put gate.sh 1
+    commit
+    free "a host's file without repo keys"
+    CLAUDE_CONFIG_DIR="$keep"
+}
+
 # An older git has no `merge-tree --write-tree`.
 test_an_old_git() {
     local real
@@ -596,6 +613,7 @@ run_test test_every_way_to_touch_a_file "renames, deletions and mode changes"
 run_test test_only_the_prs_own_changes_count "only the PR's own changes count"
 run_test test_every_merge_base_counts "every merge base counts"
 run_test test_the_base_moved_a_file "a file that the base moved"
+run_test test_the_checkout_is_the_config_directory "a config directory that is a repo"
 run_test test_an_old_git "a git that is too old"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
