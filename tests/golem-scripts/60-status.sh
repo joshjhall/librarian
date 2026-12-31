@@ -558,11 +558,13 @@ test_run_in_watch_reports_a_stalled_loop() {
     local sb STATUS="$WORKDIR/stalled-watch.sh"
     new_sandbox sb
     command printf 'echo rendered\nsleep 1\nwhile :; do :; done\n' >"$STATUS"
-    WATCH_LIMIT=3 run_in_watch "$sb" 2 -- --watch
+    WATCH_LIMIT=1 run_in_watch "$sb" 2 -- --watch
     assert_exit 124 "$RUN_RC" "a loop that never sweeps again is stopped at the limit"
-    assert_equals "finished 1 of 2 sweeps, limit 3s" "$WATCH_NOTE" "the note says what was missing"
+    # Not how many finished: under load even the first may miss a 1s limit.
+    assert_contains "$WATCH_NOTE" "of 2 sweeps, limit 1s" "the note says what stopped it"
     command printf 'echo rendered\nsleep 1\n' >"$STATUS"
     run_in_watch "$sb" 2 -- --watch
     assert_exit 1 "$RUN_RC" "a loop that ends by itself after one sweep is a failure"
+    assert_equals "finished 1 of 2 sweeps, limit 60s" "$WATCH_NOTE" "the note says what was missing"
     assert_contains "$RUN_OUT" "rendered" "control: it did render once"
 }
