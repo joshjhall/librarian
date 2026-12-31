@@ -40,6 +40,13 @@ test_late_head_is_waited_for() {
     assert_equals "4" "$(gh_log | command grep -c 'headRefOid,headRefName')" "the wait is bounded by elapsed time"
     assert_equals "3" "$(gh_log | command grep -c '^sleep 5')" "with a nap between reads"
     assert_not_contains "$(gh_log)" "run " "no run is read, started or cancelled"
+    # No flag: 30s at 10s per clock read is 3 reads. Callers rely on this default.
+    reset "[$NARROWED_RED]"
+    command printf '%s\n' "$SHA_B" >"$SB/state/heads"
+    echo 10 >"$SB/state/clock-step"
+    run_cfr
+    assert_exit 4 "$RC" "a head that never shows is exit 4 without --head-wait too"
+    assert_equals "3" "$(gh_log | command grep -c 'headRefOid,headRefName')" "the default wait is 30s"
 }
 
 test_no_pull_request_run_fails_loud() {
