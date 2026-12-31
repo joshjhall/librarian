@@ -44,6 +44,8 @@ test_spelling_hidden_path_words() {
 /tmp/$(echo a)/../../repo/f
 /tmp/`echo a`/../../repo/f
 /tmp/a<(:)/../../repo/f
+/tmp/a<(:)/.\./repo/f
+/tmp/a>(:)/.\./repo/f
 /tmp/*(.|..)/repo/f
 /tmp/@(.|..)/repo/f
 $TMPDIRX/f
@@ -54,6 +56,14 @@ EOF
     for word in $'/tmp/.\\\n./repo/f' $'/tmp/a\r/../../repo/f' \
         $'/tmp/a\v/../../repo/f' $'/tmp/a\f/../../repo/f'; do
         spelling_is deny "echo x > $word"
+        spelling_is deny "truncate -s 0 $word"
+    done
+    # The same between the `<` or `>` and the `(` of a process substitution. The blank
+    # inside it matters: it hides the `..` from is_scratch.
+    for word in $'/tmp/a<\\\n( :)/../../repo/f' $'/tmp/a>\\\n( :)/../../repo/f' \
+        $'/tmp/a<\\\n\\\n( :)/../../repo/f'; do
+        spelling_is deny "echo x > $word"
+        spelling_is deny "echo x >& $word"
         spelling_is deny "truncate -s 0 $word"
     done
     spelling_is deny $'echo x > \v/tmp/f'
@@ -88,6 +98,7 @@ rm -rf /tmp/a $(cat list)
 rm -rf /tmp/a `cat list`
 mv -tlive /tmp/a
 mv -ftlive /tmp/a
+mv -t/tmp/d /tmp/a
 mv --target-directory=live /tmp/a
 mv --t=live /tmp/a
 \mv -tlive /tmp/a
@@ -194,6 +205,7 @@ ls >/tmp/x 2>&1
 ls >/tmp/x>/tmp/y
 cat > /tmp/x <<END
 cat >/tmp/x<<END
+cat >/tmp/x<<\END
 ls 2>/dev/null
 echo x > $TMPDIR/x
 echo x > ${TMPDIR}/x

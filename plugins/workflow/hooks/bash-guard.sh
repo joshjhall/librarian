@@ -43,7 +43,8 @@
 #      (`> $d/f`) was denied before #1912 and still is: only an operand may use it.
 #      An rm, mv or truncate is also denied when the command has an `&>` with an
 #      oddly spelled target, or a quoted one, as in `grep '&>' f; rm /tmp/a`.
-#      A plain path always works.
+#      `mv -tDIR` and `mv --target-directory=DIR` are denied for any DIR; write
+#      `mv -t DIR`. A plain path always works.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
 #      the carve-out near the end of this file for why it is redirect-only and
@@ -732,14 +733,16 @@ fi
 # scratch_chars_ok (#1912). Only a space or a tab ends a word, so a VT or an FF stays
 # in it and is refused. An operator ends it too, but `<(` and `>(` are part of the
 # word: they are left in, and refused. A quote or a backslash before the operator
-# also stays in, so a quoted operator cannot hide the rest of the word.
+# also stays in, so a quoted operator cannot hide the rest of the word. A word cut
+# right after `<\` had a line continuation there, which can hide the `(`. (`>\` needs
+# no arm: the scan reads each `>` in turn, and refuses what follows this one.)
 _redir_word() {
     _word="${1#"${1%%[!$' \t']*}"}"
     _word="${_word%%[$' \t']*}"
     _word="${_word#&}"
     _word="${_word%%[;|&)]*}"
     case "$_word" in
-        *'<('* | *'>('*) ;;
+        *'<('* | *'>('* | *'<\') ;;
         *) _word="${_word%%[<>]*}" ;;
     esac
 }
