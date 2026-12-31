@@ -38,6 +38,8 @@
 #      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
 #      the carve-out near the end of this file for why it is redirect-only and
 #      allowlist-keyed; the deny-set verbs still apply to it in full.
+#      (#1889) issue-filer and issue-writer are NOT exempt: they hold Write only
+#      for their scratch files, which issue-text-guard.sh enforces.
 #
 # Two #720 corrections underpin Rule A, both narrowing FALSE POSITIVES rather
 # than the deny set: (a) only an UNQUOTED `>` is a redirect — a `>` inside a
@@ -663,7 +665,10 @@ _neutralize_quoted_gt_bash() {
 # a parity test written that way passes while comparing awk against itself.
 # Mirrors the PATTERNS_FORCE_BASH knob the skill code tools use for the same
 # reason.
-_redir_src="$(printf '%s' "$command_str" | "$TR" '\n\r' ';;')"
+#
+# A carriage return becomes a byte that is not a separator: bash keeps it inside a
+# word, so `>/dev/null<CR>x` must not read as `>/dev/null;x` (#1889).
+_redir_src="$(printf '%s' "$command_str" | "$TR" '\n\r' ';\001')"
 norm_redir=""
 if [ "${BASH_GUARD_FORCE_BASH:-0}" != "1" ] && command -v "$AWK" >/dev/null 2>&1; then
     norm_redir="$(_neutralize_quoted_gt_awk "$_redir_src")"
@@ -696,7 +701,15 @@ case "$norm_redir" in
             # Drop everything through the next `>`, then a leading `>` (from `>>`)
             # and any whitespace, so `_tgt` is the redirect's actual file token.
             _rest="${_rest#*>}"
-            _rest="${_rest#>}"                         # second `>` of `>>`
+            _rest="${_rest#>}" # second `>` of `>>`
+            # These write no file: `>/dev/null`, and `>&1` with a separator right after
+            # it (#1889). Each is matched whole, up to a character that ends the word.
+            # Only a space or a tab may come first: the trim below also drops a VT or an
+            # FF, which bash keeps as part of the file name.
+            case "${_rest#"${_rest%%[!$' \t']*}"}" in
+                /dev/null | /dev/null[$' \t;|&)']*) continue ;;
+                '&'[0-9][$';|&)']*) continue ;;
+            esac
             _rest="${_rest#"${_rest%%[![:space:]]*}"}" # trim leading spaces
             _tgt="${_rest%%[[:space:]]*}"              # token up to next whitespace
             _tgt="${_tgt#&}"                           # `>&2` fd-dup, not a file — strip &
@@ -1261,7 +1274,16 @@ case "$agent_type" in
         ;;
 esac
 
-if [ "$is_writer_agent" -eq 0 ] && [ "$matched" = "output redirection to a tracked path" ]; then
+# The two issue agents hold Write only for the title and body files, and both read
+# untrusted text, so they get no redirect exemption (#1889). They stay on the list
+# above because that list mirrors the agents' frontmatter.
+is_issue_agent=1
+case "$agent_type" in
+    issue-filer | *:issue-filer | issue-writer | *:issue-writer) is_issue_agent=0 ;;
+esac
+
+if [ "$is_writer_agent" -eq 0 ] && [ "$is_issue_agent" -ne 0 ] &&
+    [ "$matched" = "output redirection to a tracked path" ]; then
     exit 0
 fi
 
@@ -1269,7 +1291,9 @@ fi
 # The wording splits on the carve-out above: only an agent NOT on the writer
 # allowlist is described as read-only, so the message can no longer assert a role
 # the caller demonstrably does not have (#720).
-if [ "$is_writer_agent" -eq 0 ]; then
+if [ "$is_issue_agent" -eq 0 ]; then
+    reason="Blocked destructive shell (\`$matched\`) in subagent ${agent_id} (${agent_type}): this agent must not change the working tree from Bash (#426/#1889). Write the issue title and body with the Write tool, inside your \`.claude/tmp/issue-text.*\` directory. Redirecting to \`/dev/null\` or under \`/tmp\` is allowed."
+elif [ "$is_writer_agent" -eq 0 ]; then
     reason="Blocked destructive shell (\`$matched\`) in subagent ${agent_id} (${agent_type}): this agent may write files, but it must not delete or mutate the live working tree (#426/#448/#720). Editing files via Edit/Write, and redirecting output to a tracked path, are both allowed. If you must remove or reset something, do it inside a fresh \`mktemp -d\` sandbox, never against the checkout."
 else
     reason="Blocked destructive shell (\`$matched\`) in read-only review/analysis subagent ${agent_id}: this agent must not delete or mutate the live working tree (#426/#448). If you must reproduce something, do it inside a fresh \`mktemp -d\` sandbox, never against the checkout."

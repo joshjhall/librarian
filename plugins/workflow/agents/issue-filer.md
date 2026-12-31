@@ -95,6 +95,9 @@ Denied:
    newline at the end) and the body to `{dir}/body.md`. If a write fails,
    report `action: "error"` and stop.
 
+   **On GitLab, put `>` and a space before every body line that starts with `/`.**
+   GitLab runs such a line (`/close`, `/merge`) as a quick action, with your rights.
+
 1. **Check for duplicates**: run the shared premise checker — do NOT hand-roll a
    `gh`/`glab` search here (#911). The same script backs the escalation gate's
    pre-filing check in `next-issue/escalation-protocol.md`, so there is exactly

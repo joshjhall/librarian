@@ -141,15 +141,12 @@ The four options:
    touches it.
 
 **Check the premise of options 2 and 3 BEFORE rendering them** (#911). Both
-propose filing new work, so both are subject to the existence check in
-`escalation-protocol.md` § *Check the premise* — run
-`<skill-base-dir>/../../scripts/premise-check.sh exists --title "<the split you
-would file>"` — stripping `"`,
-`` ` ``, `$`, `\` and newlines from the title first, per that section's
-untrusted-text rule — and act on the
-verdict: rewrite the option to reference an `open` hit, **remove** it on a
-`closed` hit, and on `unavailable` say in the option text that the check did not
-run.
+propose filing new work, so both are subject to `escalation-protocol.md` § *Existence
+check*. Follow its steps with the title of the split you would file: write it to
+`.claude/tmp/premise-title.txt` with the `Write` tool, never into the command, then run
+`<skill-base-dir>/../../scripts/premise-check.sh exists --title-file .claude/tmp/premise-title.txt`.
+Act on the verdict: rewrite the option to reference an `open` hit, **remove** it on a
+`closed` hit, and on `unavailable` say in the option text that the check did not run.
 
 The **constraint sweep is separate, and it covers all four options** — including
 1 ("fold it in") and 4 ("proceed unchanged"), which propose no filing and so are

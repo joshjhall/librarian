@@ -161,6 +161,15 @@ EOF
         assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'write `*` to `{dir}/.gitignore` first')" \
             "$f writes .gitignore before the title and body"
     done
+    # GitLab runs a description line that starts with `/` as a quick action (#1888).
+    for f in $FILES; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" \
+            '**On GitLab, put `>` and a space before every body line that starts with `/`')" \
+            "$f keeps GitLab quick actions out of the body"
+    done
+    assert_equals "yes" "$(has_fixed "$PLUGINS/review-audit/skills/codebase-audit/issue-templates.md" \
+        'GitLab, a comment line that starts with `/` needs the same `>` and a space')" \
+        "issue-templates.md keeps GitLab quick actions out of a comment too"
     # The placeholder allowlist trusts label tokens, so each file must state the check
     # and its action. An action is pinned per source line, because has_fixed is grep -F.
     local pin
@@ -190,6 +199,22 @@ EOF
     # The agent preloads the skill, whose cleanup step the bash-guard hook denies it.
     assert_equals "yes" "$(has_fixed "$si" 'A subagent skips')" \
         "file-issue tells a subagent to skip the rm"
+}
+
+# The planning recipes check a title before anything is filed (#1890). They create no
+# issue, so they are not in FILES.
+test_premise_titles_come_from_a_file() {
+    local f path
+    for f in escalation-protocol.md plan-sizing.md; do
+        path="$PLUGINS/workflow/skills/next-issue/$f"
+        assert_equals "" "$(inline_text "$path" | command grep -e --title || true)" \
+            "$f passes no title as an argument"
+        assert_equals "yes" "$(has_fixed "$path" \
+            '<skill-base-dir>/../../scripts/premise-check.sh exists --title-file .claude/tmp/premise-title.txt')" \
+            "$f checks the title from a file"
+        assert_equals "yes" "$(has_fixed "$path" 'ith the `Write` tool')" \
+            "$f writes that file with the Write tool"
+    done
 }
 
 # Without the Write tool the agent could only build the files through the shell.
@@ -305,6 +330,7 @@ test_unread_fence_scan_fires() {
 
 run_test test_live_files_take_no_inline_text "the four files take no inline title or body"
 run_test test_live_files_post_from_files "the four files create and edit issues from files"
+run_test test_premise_titles_come_from_a_file "the planning recipes check a title from a file"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
 run_test test_guard_allows_the_agent_recipes "bash-guard allows both agents' recipes"
 run_test test_inline_text_scan_fires "the inline-text scan fires on each old spelling"

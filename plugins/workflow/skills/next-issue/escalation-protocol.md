@@ -108,41 +108,33 @@ options are rendered, and not there.
 
 ### Existence check (payload item 4)
 
-For each option proposing new work, run the checker — **bare, reading the printed
-`key=value` lines**; never `eval "$(…)"` (`worktree-safe-recipes.md` Pattern 1 —
-this fires mid-implementation inside an isolated worktree, where a command
-substitution is refused and `eval` of a refusal yields an empty string, so the
-verdict would silently read as unset):
+For each option proposing new work, put the title in a file, then run the checker on
+that file. **Never put the title in the command, even in quotes.** It is the option's
+wording, which traces back to an issue anyone may have written, and a backtick,
+`$(...)` or quote in it can run as shell.
 
-```bash
-<skill-base-dir>/../../scripts/premise-check.sh exists --title "<the work the option proposes>"
-```
+1. With the `Write` tool, write the title (one line) to `.claude/tmp/premise-title.txt`.
+   `Write` needs an absolute path, so put the current directory in front. If it refuses
+   because the file is left over from an earlier check, `Read` it, then write again.
 
-Substitute `<skill-base-dir>` with this skill's invocation-header path.
+1. Run the checker **bare and read the printed `key=value` lines**, never through
+   `eval "$(…)"`. This fires inside an isolated worktree, where that is refused and
+   the verdict would read as unset (`worktree-safe-recipes.md` Pattern 1). Substitute
+   `<skill-base-dir>` with this skill's invocation-header path:
 
-**The title is UNTRUSTED text — strip it before substituting.** What goes in
-`--title` is the option's wording, which traces back to an issue body or title
-you read, and in a public repo anyone can write those. Double quotes do not make
-that safe: bash still expands `$(…)` and backticks inside them, and a bare `"`
-in the text ends the argument early. The script itself parses argv safely — the
-exposure is entirely in *building* the command line. So before substituting,
-**delete** `"`, `` ` ``, `$`, `\` and newlines from the text; they are search
-keywords, and `search_terms` discards every non-alphanumeric character anyway, so
-removing them costs nothing and changes no verdict.
+   ```bash
+   <skill-base-dir>/../../scripts/premise-check.sh exists --title-file .claude/tmp/premise-title.txt
+   ```
 
-**If the remainder is empty, do NOT call the script at all** — report the option
-as "existence check did not run (the title held no usable text)", in the same
-wording you would use for `unavailable`. Passing the empty string through as
-`--title ""` is a *usage error*: the script exits **2** with a usage message and
-prints no verdict, because an empty `--title` is a malformed call rather than an
-answer. That is deliberate — a caller must not be able to mistake a broken
-invocation for "nothing found" — but it means the empty case is yours to handle,
-not the script's. (The script's own `unavailable` for "no searchable keywords"
-fires on a *non-empty* title that reduces to zero usable tokens, which is a
-different branch.)
+1. Remove the file, in a command of its own, before you check the next option:
 
-The same rule governs `plan-sizing.md`. `agents/issue-filer.md` has the title in a
-file already and passes `--title-file`, so it strips nothing.
+   ```bash
+   rm -f .claude/tmp/premise-title.txt
+   ```
+
+If the script exits non-zero and prints no verdict (an empty title file does this),
+the check **did not run**: treat it as `unavailable`. `plan-sizing.md` uses these same
+steps.
 
 Then act on `verdict=` — all four cases, none optional:
 

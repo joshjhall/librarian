@@ -63,6 +63,9 @@ You receive a JSON payload in the task prompt containing:
    newline at the end) and the body to `{dir}/body.md`. If a write fails,
    return `action: "error"` and stop.
 
+   **On GitLab, put `>` and a space before every body line that starts with `/`.**
+   GitLab runs such a line (`/close`, `/merge`) as a quick action, with your rights.
+
 1. **Create the issue** from those files.
 
    GitHub, with one `labels[]` field per entry in `labels`. `gh` fills in

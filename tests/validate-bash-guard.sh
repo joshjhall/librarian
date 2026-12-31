@@ -475,6 +475,82 @@ test_readonly_reason_keeps_wording() {
     assert_contains "$reason" "read-only" "a genuinely read-only agent keeps the original wording"
 }
 
+# The two issue agents hold Write only for their scratch files, so a redirect to a
+# tracked path is denied to them, while the other writers keep it (#1889).
+test_issue_agents_redirect_denied() {
+    jq_required || return 0
+    local agent
+    for agent in issue-filer workflow:issue-filer issue-writer review-audit:issue-writer; do
+        assert_equals "deny" "$(typed_decision "$agent" 'echo x > tracked.py')" "$agent may NOT redirect to a tracked path"
+        assert_equals "deny" "$(typed_decision "$agent" 'echo x >> src/app.py')" "$agent may NOT append to a tracked path"
+        assert_equals "allow" "$(typed_decision "$agent" 'gh label list 2>/dev/null; gh issue list > /tmp/out')" \
+            "$agent may discard output or write under /tmp"
+        assert_contains "$(typed_reason "$agent" 'echo x > tracked.py')" "with the Write tool" \
+            "$agent is told which tool to use"
+    done
+    for agent in agent-author artifact-writer ci-fixer debugger rebase-agent refactorer skill-author test-writer; do
+        assert_equals "allow" "$(typed_decision "$agent" 'echo x > tracked.py')" "$agent keeps its redirect"
+    done
+}
+
+# `/dev/null` and `>&N` write no file. Before #1889 only the writer exemption spared an
+# agent from these false denials. Anything glued to them is still a file name.
+test_redirect_that_writes_no_file() {
+    jq_required || return 0
+    local cmd force
+    while IFS= read -r cmd; do
+        for force in 0 1; do
+            assert_equals "allow" "$(BASH_GUARD_FORCE_BASH=$force typed_decision review-audit:checker "$cmd")" \
+                "allowed (force_bash=$force): $cmd"
+        done
+    done <<'EOF'
+ls 2>/dev/null
+ls >/dev/null 2>&1
+ls 2>&1; pwd
+ls 2>&1|cat
+ls 2>&1&
+x=$(git status 2>/dev/null)
+(ls 2>&1)
+ls >/dev/null|cat
+ls &>/dev/null&
+ls 2>/dev/null; pwd
+EOF
+    while IFS= read -r cmd; do
+        for force in 0 1; do
+            assert_equals "deny" "$(BASH_GUARD_FORCE_BASH=$force typed_decision review-audit:checker "$cmd")" \
+                "denied (force_bash=$force): $cmd"
+        done
+    done <<'EOF'
+echo x >&tracked.py
+echo x &>tracked.py
+ls 2>/dev/null > tracked.py
+ls 2>/dev/null; echo x >tracked.py; pwd
+ls 2>&1; echo x >tracked.py
+echo x > /dev/null.py
+echo x > /dev/null/../../repo/f
+echo x >/dev/null`echo .py`
+echo x >/dev/null<(:)/../f
+echo x >&1.py
+echo x >&1<(:)/repo/f
+echo x >1;ls
+echo x > /tmp/a;b/../repo/f
+echo x > /tmp/a\;b/../../repo/f
+echo x > /tmp/a<(:)/../../repo/f
+EOF
+    assert_equals "allow" "$(typed_decision review-audit:checker $'ls >\t/dev/null\tx\nls 2>&1\npwd')" \
+        "a tab or a newline ends the word"
+    # Bash keeps these inside a word, so the target is another file.
+    local ch
+    for ch in $'\r' $'\v' $'\f' $'\xe2\x80\x83'; do
+        for cmd in "ls >/dev/null${ch}" "ls >${ch}/dev/null" "ls > ${ch}/dev/null" "echo x >${ch}tracked.py"; do
+            assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
+        done
+    done
+    for cmd in $'echo x >&1\r/../repo/f' $'echo x > /tmp/x\r/../../repo/f'; do
+        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
+    done
+}
+
 # DRIFT GUARD — the guard's writer allowlist must match the agents whose
 # frontmatter actually grants Edit or Write. Without this, adding a writer agent
 # (or removing Edit from an existing one) silently desynchronizes the carve-out:
@@ -739,6 +815,8 @@ run_test test_readonly_redirect_still_denied "720: read-only agent redirect stil
 run_test test_unknown_type_redirect_denied "720: unknown agent_type keeps enforcement"
 run_test test_writer_reason_omits_readonly "720: writer deny reason omits 'read-only'"
 run_test test_readonly_reason_keeps_wording "720: read-only deny reason unchanged"
+run_test test_issue_agents_redirect_denied "1889: issue agents lose the redirect exemption, other writers keep it"
+run_test test_redirect_that_writes_no_file "1889: a redirect that writes no file is allowed"
 run_test test_writer_allowlist_matches_frontmatter "720: writer allowlist matches agent frontmatter"
 run_test test_main_rm "main-session: teardown rm allowed"
 run_test test_main_git_clean "main-session: git clean allowed"
