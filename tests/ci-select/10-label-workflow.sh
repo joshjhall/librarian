@@ -231,7 +231,7 @@ test_label_step_follows_an_attempt_that_started_mid_read() {
         "$(BAD_REREADS=1 NEXT='{"attempt":3,"conclusion":"success"}' label_step completed failure 2 "$unnamed")"
     expect_label "second read fails once, attempt unmoved" 1 0 "that is a real failure" \
         "$(BAD_REREADS=1 label_step completed failure 1 "$full")"
-    expect_label "second read always fails" 1 0 "still 'unconfirmed (its attempt could not be read again)' after the watch" \
+    expect_label "second read always fails" 1 0 "could not be read again to confirm that" \
         "$(BAD_REREADS=9 label_step completed failure 1 "$full")"
 }
 

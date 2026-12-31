@@ -124,7 +124,7 @@ jobs:
               now="$(gh run view "$run_id" --repo "$REPO" --json attempt --jq .attempt)" || now=""
               # An attempt that cannot be read is not known to be unchanged: try again.
               if [ -z "$now" ]; then
-                status="unconfirmed (its attempt could not be read again)"
+                status=unconfirmed
               elif [ "$now" -gt "$attempt" ]; then
                 status="superseded by attempt ${now}"
               else
@@ -133,6 +133,10 @@ jobs:
             fi
             sleep 30
           done
+          if [ "$status" = "unconfirmed" ]; then
+            echo "::error::Run ${run_id} on ${HEAD_SHA} (attempt ${attempt}) looks like a real failure, but its attempt could not be read again to confirm that. Not re-run. Re-add the label to try again."
+            exit 1
+          fi
           if [ "$status" != "completed" ]; then
             echo "::error::Run ${run_id} is still '${status}' after the watch; not re-running an in-flight run. Re-add the label once it finishes."
             exit 1
