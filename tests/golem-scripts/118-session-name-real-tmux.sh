@@ -194,6 +194,8 @@ test_session_real_tmux_hash_in_repo_path_opens_worktree() {
         assert_exit 0 "$RUN_RC" "launch dispatches in $name"
         assert_equals "$want" "$(_sn_pane_dir "$sb" "$sess" "$want")" "launch opens the worktree in $name"
         _rt_tmux "$sb" kill-session -t "=$sess" >/dev/null 2>&1 || true
+        # Otherwise the pasted line fails as a duplicate and the check below reads this one.
+        assert_true "! _sn_alive '$sb/.tmux' '$sess'" "control: launch's session is gone in $name"
 
         run_in "$repo" "$LAUNCH" print 7
         line="$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')"
