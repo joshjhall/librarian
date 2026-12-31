@@ -600,6 +600,7 @@ echo x > /tmp/a${e:- b}/../../repo/f
 echo x > /tmp/a${e:-;}/../../repo/f
 echo x > /tmp/a$[1 + 2]/../../repo/f
 echo x > /tmp/a${e:-/.}./repo/f
+echo x > /tmp/x$${/c,/.}./repo/f
 rm -rf /tmp/.{?,}/repo
 rm -rf /tmp/{.,x}{.,y}/repo
 rm -rf /tmp/a{/,x}.{,y}./repo

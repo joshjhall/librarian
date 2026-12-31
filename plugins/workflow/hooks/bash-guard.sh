@@ -475,7 +475,9 @@ _no_traversal() {
     esac
     _nt_a="${1//[!\"\']/}"
     [ $((${#_nt_a} % 2)) -eq 0 ] || return 1
-    _nt_a="${1//\$\{/}"
+    # Drop `$$` here too, or `$${a,b}` would read as a `${`.
+    _nt_a="${1//\$\$/}"
+    _nt_a="${_nt_a//\$\{/}"
     case "$_nt_a" in
         *\{*) return 1 ;;
     esac
