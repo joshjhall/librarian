@@ -163,38 +163,37 @@ _pr_wait_for_ci() {
         "When it has: bin/release.sh --finish $1"
 }
 
-# _pr_diff BASE ARGS… — what the PR changes, whatever diff settings this clone has.
-_pr_diff() {
-    local base="$1"
-    shift
-    git diff --no-renames --no-ext-diff --no-textconv --no-color "$base...$PR_HEAD" "$@" ||
-        _pr_die 1 "cannot tell what $PR_URL changes"
+# _pr_release_tree COMMIT VERSION — print the tree that a release of COMMIT makes, with the
+# PR's changelog: COMMIT's files, stamped by COMMIT's own stamper.
+_pr_release_tree() {
+    local commit="$1" version="$2" git_dir log tmp rc=0
+    git_dir="$(git rev-parse --absolute-git-dir)" && tmp="$(command mktemp -d)" || return 1
+    log="$(git rev-parse --verify --quiet "$PR_HEAD:CHANGELOG.md")" || log=""
+    command mkdir "$tmp/files"
+    (
+        cd "$tmp/files" || exit 1
+        export GIT_DIR="$git_dir" GIT_WORK_TREE="$tmp/files" GIT_INDEX_FILE="$tmp/index"
+        git read-tree "$commit" && git checkout-index -q -a || exit 1
+        command echo "$version" >VERSION
+        node bin/stamp-versions.mjs "$version" >/dev/null && git add -u || exit 1
+        [ -z "$log" ] || git update-index --add --cacheinfo "100644,$log,CHANGELOG.md" || exit 1
+        git write-tree
+    ) || rc=1
+    command rm -rf "$tmp"
+    return "$rc"
 }
 
-# _pr_only_a_release BASE VERSION — succeed if the PR changes nothing but what a release
-# writes: VERSION, the changelog, and the version in each manifest. Its merge starts the
-# signed publish, so anything else is a human's to merge.
+# _pr_only_a_release BASE VERSION — succeed if the PR is exactly what a release makes: its
+# merge starts the signed publish, so anything else is a human's to merge. This compares
+# trees, not a diff's text, so no content, file mode or diff setting can hide a change.
 _pr_only_a_release() {
-    local files file other version="${2//./\\.}"
-    files="$(_pr_diff "$1" --name-only)" || exit 1
-    [ -n "$files" ] || _pr_die 1 "$PR_URL changes nothing"
-    while IFS= read -r file; do
-        case "$file" in
-            plugins/*/*/.claude-plugin/plugin.json) other="$file" ;;
-            VERSION | CHANGELOG.md | .claude-plugin/marketplace.json | plugins/*/.claude-plugin/plugin.json) other="" ;;
-            *) other="$file" ;;
-        esac
-        [ -z "$other" ] || {
-            command echo "Not a release file: $other" >&2
-            return 1
-        }
-    done <<<"$files"
-    # A new or deleted file, or a changed mode; then any manifest line but a version.
-    other="$(_pr_diff "$1" --summary)" || exit 1
-    [ -n "$other" ] || other="$(_pr_diff "$1" -U0 -- '*.json')" || exit 1
-    other="$(command grep -vE '^(diff |index |--- |\+\+\+ |@@ |-[[:space:]]*"version": "[^"]*",?$|\+[[:space:]]*"version": "'"$version"'",?$)' <<<"$other")" || return 0
-    [ -n "$other" ] || return 0
-    command printf 'More than a new version:\n%s\n' "$other" >&2
+    local from want got
+    from="$(git merge-base "$1" "$PR_HEAD")" && got="$(git rev-parse --verify --quiet "$PR_HEAD^{tree}")" &&
+        want="$(_pr_release_tree "$from" "$2")" && [ -n "$want" ] ||
+        _pr_die 1 "cannot tell whether $PR_URL is only a release"
+    [ "$want" != "$got" ] || return 0
+    command echo "Not what a release of $2 makes:" >&2
+    git diff-tree -r --name-only --no-renames --ignore-submodules=none "$want" "$got" | command sed 's/^/  /' >&2
     return 1
 }
 

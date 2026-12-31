@@ -468,9 +468,19 @@ test_more_than_a_release_needs_a_human() {
             hooks) command sed 's/^{$/{ "hooks": "x",/' "$sb/$pj" >"$sb.d/pj" && command cp "$sb.d/pj" "$sb/$pj" ;;
             version) command sed 's/"1\.2\.4"/"1.2.5"/' "$sb/$pj" >"$sb.d/pj" && command cp "$sb.d/pj" "$sb/$pj" ;;
             mode) command chmod +x "$sb/$pj" ;;
+            # A UTF-8 grep prints nothing for a line with such a byte.
+            byte) command sed "s/^{\$/{ \"cmd\": \"$(command printf '\377')\",/" "$sb/$pj" >"$sb.d/pj" && command cp "$sb.d/pj" "$sb/$pj" ;;
+            unversioned) command grep -v '"version"' "$sb/$pj" >"$sb.d/pj" && command cp "$sb.d/pj" "$sb/$pj" ;;
+            VERSION) command echo 1.2.5 >"$sb/VERSION" ;;
+            submodule)
+                command mkdir -p "$sb/sub"
+                pr_git "$sb" config diff.ignoreSubmodules all
+                pr_git "$sb" update-index --add --cacheinfo "160000,$base,sub"
+                ;;
         esac
         pr_git "$sb" add -A
         pr_git "$sb" commit -q -m "added: $what"
+        assert_not_contains "$(pr_git "$sb" rev-parse HEAD)" "$base" "$what: is committed"
         pr_git "$sb" push -q -f origin release/v1.2.4
         pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
         command rm -f "$sb.d/gh.log"
@@ -479,11 +489,15 @@ test_more_than_a_release_needs_a_human() {
         assert_contains "$OUT" "$want" "$what: says what"
         assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "$what: not merged"
     done <<'ROWS'
-file|Not a release file: payload
-nested|Not a release file: plugins/a/b/
-hooks|"hooks": "x"
-version|"1.2.5"
-mode|mode change
+file|  payload
+nested|  plugins/a/b/.claude-plugin/plugin.json
+hooks|/.claude-plugin/plugin.json
+version|/.claude-plugin/plugin.json
+mode|/.claude-plugin/plugin.json
+byte|/.claude-plugin/plugin.json
+unversioned|/.claude-plugin/plugin.json
+VERSION|  VERSION
+submodule|  sub
 ROWS
     pr_git "$sb" reset -q --hard "$base"
     command printf 'more\n' >>"$sb/CHANGELOG.md"
@@ -551,6 +565,7 @@ test_prepare_prints_the_routes_steps() {
     pr_release "$sb" patch
     assert_exit 0 "$RC" "pr-only, no --auto flags: $OUT"
     assert_contains "$OUT" "bin/release.sh --finish 1.2.4" "the PR route's steps"
+    assert_contains "$OUT" "-m \"Changelog-Base: $(pr_git "$sb" rev-parse HEAD)\"" "and the trailer that --finish reads"
     assert_not_contains "$OUT" "git tag -a" "not a tag before the merge"
     make_pr_sandbox sb
     pr_release "$sb" patch
