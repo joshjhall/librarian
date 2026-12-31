@@ -461,18 +461,25 @@ _rule_b_target() {
 # with a `..` segment. Bash has too many ways to build one to list them (`.\./`,
 # `.$()./`, `.{.,}/`, `.?/`), so this accepts known-safe shapes and refuses the rest
 # (#1889). It also refuses a word that a blank or a separator may have cut short.
+#   - No `..` anywhere, even inside a name. That refuses `a..b` too, but it means this
+#     check never accepts a word that the plain `..` check before it refused.
 #   - No backslash, `(`, backtick, `$'`, `$"`, `$[` or final `$`. One kind of quote, closed.
-#     Every `{` closed.
+#     No `{` except in `${NAME}`: a brace list can drop the text before a dot.
 #   - Each segment, after any leading `$NAME`, `${NAME}` or `$$`, starts with a letter,
 #     digit, `_` or `-`, or with a dot and then one of those, or holds no dot at all.
 # ACCEPTED GAP: a `..` or a `/` that only the VALUE of a variable holds.
 _no_traversal() {
     # `$$` is a whole expansion, so drop it before looking for a cut-off `$`.
     case "${1//\$\$/}" in
-        *\\* | *\(* | *\`* | *\$[\"\'[]* | *\$ | *\"*\'* | *\'*\"*) return 1 ;;
+        *..* | *\\* | *\(* | *\`* | *\$[\"\'[]* | *\$ | *\"*\'* | *\'*\"*) return 1 ;;
     esac
     _nt_a="${1//[!\"\']/}"
     [ $((${#_nt_a} % 2)) -eq 0 ] || return 1
+    _nt_a="${1//\$\{/}"
+    case "$_nt_a" in
+        *\{*) return 1 ;;
+    esac
+    # Every `${` closed.
     _nt_a="${1//[!\{]/}"
     _nt_b="${1//[!\}]/}"
     [ "${#_nt_a}" -eq "${#_nt_b}" ] || return 1
@@ -716,7 +723,8 @@ _neutralize_quoted_gt_bash() {
 # Mirrors the PATTERNS_FORCE_BASH knob the skill code tools use for the same
 # reason.
 #
-# A carriage return is NOT folded here: bash keeps it inside a word, so `;` would end the redirect target early and hide a later `..` (#1889).
+# A carriage return is NOT folded here: bash keeps it inside a word, so `;` would end
+# the redirect target early and hide a later `..` (#1889).
 _redir_src="$(printf '%s' "$command_str" | "$TR" '\n' ';')"
 norm_redir=""
 if [ "${BASH_GUARD_FORCE_BASH:-0}" != "1" ] && command -v "$AWK" >/dev/null 2>&1; then

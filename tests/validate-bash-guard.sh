@@ -603,6 +603,15 @@ echo x > /tmp/a${e:-/.}./repo/f
 rm -rf /tmp/.{?,}/repo
 rm -rf /tmp/{.,x}{.,y}/repo
 rm -rf /tmp/a{/,x}.{,y}./repo
+rm -rf /tmp/{a/b,}../repo
+rm -rf /tmp/{/x,}../repo
+rm -rf /tmp/{a/b,.}./repo
+rm -rf /tmp/{a/x,../repo}
+rm -rf /tmp/{a/x,..}
+mv /tmp/{a/b,}../repo/f /tmp/g
+mv /tmp/a$(:)/../../repo/f /tmp/b
+truncate -s 0 /tmp/a`:`/../../repo/f
+git clean -fd /tmp/a$(:)/../../repo
 rm -rf /tmp/.$()./repo
 rm -rf /tmp/.``./repo
 rm -rf /tmp/.$e./repo
@@ -627,6 +636,9 @@ EOF
             done
         done
     done
+    for cmd in $'rm\t-rf\tsrc/live' $'git\tclean\t-fd'; do
+        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "a tab separates words: $(printf '%q' "$cmd")"
+    done
     for cmd in 'x=`git clean`' 'x=`rm`' 'rm$() -rf live' 'x=`git reset --hard`' 'x=$(git clean)'; do
         assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "a substitution does not hide the verb: $cmd"
     done
@@ -639,7 +651,7 @@ echo x > /tmp/"a"/f
 echo x > /tmp/out.$$
 echo x > /tmp/$$.log
 echo x > /tmp/${USER}/a.b.c
-echo x > /tmp/.hidden/a..b
+echo x > /tmp/.hidden/a.b
 (echo x > /tmp/f)
 x=$(ls 2>/tmp/err); echo $x
 git diff origin/main...HEAD > /tmp/$USER.diff
@@ -647,7 +659,6 @@ ls ../other > /tmp/"log"; cat ../other/f
 echo x > $TMPDIR/out; git log a..b
 rm -rf /tmp/"a"/b
 rm -rf /tmp/build.*
-rm -rf /tmp/build.{a,b}
 rm -rf /tmp/*
 (rm -rf /tmp/a)
 d=$(mktemp -d); rm -rf "$d"
