@@ -757,7 +757,7 @@ test_a_failed_commit_says_how_to_go_on() {
     local sb base
     make_pr_sandbox sb pr-only
     base="$(pr_git "$sb" rev-parse HEAD)"
-    command printf '#!/bin/sh\nexit 1\n' >"$sb/.git/hooks/pre-commit"
+    command printf '#!/usr/bin/env bash\nexit 1\n' >"$sb/.git/hooks/pre-commit"
     command chmod +x "$sb/.git/hooks/pre-commit"
     pr_auto "$sb" patch
     assert_exit 1 "$RC" "a refused commit: $OUT"
