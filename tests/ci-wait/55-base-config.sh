@@ -21,6 +21,20 @@ pr_commit() {
             -c user.name=t -c user.email=t@t commit -q -m pr
 }
 
+# git_stub <subcommand> <action> — print a directory with a git that does <action> for
+# that subcommand, and is the real one for every other.
+git_stub() {
+    local dir="$SB/git-stub-$1"
+    command mkdir -p "$dir"
+    command cat >"$dir/git" <<STUB
+#!/usr/bin/env bash
+[ "\$1" != "$1" ] || $2
+exec "$(command -v git)" "\$@"
+STUB
+    command chmod +x "$dir/git"
+    command printf '%s' "$dir"
+}
+
 GATE_TOML="$(toml 'required_checks = ["Merge gate"]')"
 
 test_base_pr_cannot_change_its_gate() {
@@ -127,6 +141,12 @@ allow_unverified_required: true'
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
     assert_exit 2 "$RC" "a malformed YAML file beside librarian.toml"
+    # A value that librarian.toml overrides is not read.
+    cfg_base librarian.toml "$(toml 'required_checks = ["build"]' 'allow_unverified_required = false')" "$YML" 'required_checks:
+allow_unverified_required: maybe'
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "bad values that librarian.toml overrides"
 }
 
 test_base_toml_opt_in() {
@@ -264,9 +284,65 @@ test_base_unknown_fails_closed() {
     done
 }
 
+# ls-tree does not look through a .claude that is a symlink, but a checkout does.
+test_base_linked_claude_dir() {
+    need_jq || return 0
+    local kind out="$SB/outside" rc
+    command mkdir -p "$out"
+    command printf 'required_checks: Merge gate\n' >"$out/ci-wait.yml"
+    for kind in inside outside submodule; do
+        rc=0
+        mk_base_repo || return 0
+        case "$kind" in
+            inside)
+                cfg_base cfg/ci-wait.yml 'required_checks: Merge gate'
+                command ln -s cfg "$CFG_MAIN/.claude"
+                ;;
+            outside) command ln -s "$out" "$CFG_MAIN/.claude" ;;
+            submodule) cfg_git update-index --add --cacheinfo "160000,$SHA_A,.claude" || rc=$? ;;
+        esac
+        [ "$kind" = submodule ] || cfg_git add -A || rc=$?
+        { cfg_git commit -q -m link && cfg_git update-ref refs/remotes/origin/main HEAD; } || rc=$?
+        assert_exit 0 "$rc" "$kind: the base was built"
+        reset "$ONLY_BUILD"
+        # The PR's checkout has no such directory yet: only a link in the repo is read.
+        run_cfg "$CFG_WT" -- 7 --level 2
+        if [ "$kind" = inside ]; then
+            assert_exit 8 "$RC" "a link inside the repo is followed"
+            assert_contains "$OUT" "$YML requires: Merge gate" "and its file announced"
+            continue
+        fi
+        assert_exit 0 "$RC" "$kind: no settings in the checkout either: nothing declared"
+        command mkdir -p "$CFG_WT/.claude"
+        command cp "$out/ci-wait.yml" "$CFG_WT/$YML"
+        reset "$ONLY_BUILD"
+        run_cfg "$CFG_WT" -- 7 --level 3
+        assert_exit 3 "$RC" "$kind: settings that only a checkout can read are refused"
+        assert_contains "$OUT" "is a symlink or a submodule" "$kind: says why"
+        assert_equals "0" "$(polls)" "$kind: and stops before polling"
+    done
+}
+
+test_base_git_failures_fail_closed() {
+    need_jq || return 0
+    local blob
+    mk_base_repo librarian.toml "$GATE_TOML" || return 0
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" PATH="$(git_stub remote "exit 1"):$STUB_BIN:$PATH" -- 7 --level 3
+    assert_exit 3 "$RC" "git cannot list the remotes"
+    assert_contains "$OUT" "cannot list the repo's remotes" "says so"
+    # A damaged or partial clone: the tree is there, the file is not.
+    blob="$(command git -C "$CFG_MAIN" rev-parse HEAD:librarian.toml)"
+    command rm -f "${CFG_MAIN:?}/.git/objects/${blob:0:2}/${blob:2}"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 3 "$RC" "librarian.toml is listed at the base but cannot be read"
+    assert_contains "$OUT" "cannot read librarian.toml at origin/main" "says so"
+    assert_equals "0" "$(polls)" "and stops before polling"
+}
+
 test_base_lookup_is_bounded() {
     need_jq || return 0
-    local bin="$SB/git-hang" real
     mk_base_repo || return 0
     reset "$ONLY_BUILD"
     command printf 'BASEHANG\n' >"$SB/base"
@@ -274,14 +350,9 @@ test_base_lookup_is_bounded() {
     assert_exit 3 "$RC" "gh hangs on the base's name"
     assert_contains "$OUT" "did not answer within 1s, so the PR's base branch is unknown" "says so"
     assert_equals "0" "$(polls)" "and stops before polling"
-    # A git whose fetch never returns.
-    real="$(command -v git)"
-    command mkdir -p "$bin"
-    command printf '#!/bin/sh\n[ "$1" = fetch ] && exec sleep 600\nexec "%s" "$@"\n' "$real" >"$bin/git"
-    command chmod +x "$bin/git"
     cfg_git update-ref -d refs/remotes/origin/main
     reset "$ONLY_BUILD"
-    run_cfg "$CFG_WT" PATH="$bin:$STUB_BIN:$PATH" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 -- 7 --level 3
+    run_cfg "$CFG_WT" PATH="$(git_stub fetch "exec sleep 600"):$STUB_BIN:$PATH" LIBRARIAN_CI_WAIT_POLL_TIMEOUT=1 -- 7 --level 3
     assert_exit 3 "$RC" "the fetch of the base hangs"
     assert_contains "$OUT" "fetching it failed (exit 124" "it was timed out"
     assert_equals "0" "$(polls)" "and the wait stops before polling"

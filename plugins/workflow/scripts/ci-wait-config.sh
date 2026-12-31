@@ -93,9 +93,11 @@ cw_base_ref() {
 # cw_yaml_check_keys FILE — the file holds ONLY the two known keys, unindented,
 # each at most once (blank and `#` lines aside). A typo'd, indented, ` :`-spaced
 # or BOM-prefixed key would otherwise read as absent: a present declaration
-# silently treated as "none" (cycle-3 review, #1342).
+# silently treated as "none" (cycle-3 review, #1342). Sets YAML_KEYS to the keys it
+# has, space-separated, so that a value that cannot be read is told from no key.
 cw_yaml_check_keys() {
-    local line t key seen=" "
+    local line t key
+    YAML_KEYS=" "
     while IFS= read -r line || [ -n "$line" ]; do
         t="${line#"${line%%[![:space:]]*}"}"
         case "$t" in
@@ -112,10 +114,10 @@ cw_yaml_check_keys() {
                 ;;
             *) die_usage "$CW_YAML: unrecognised line '$(excerpt "$line")' — the known keys are required_checks and allow_unverified_required, written 'key: value'" ;;
         esac
-        case "$seen" in
+        case "$YAML_KEYS" in
             *" $key "*) die_usage "$CW_YAML: $key is set more than once" ;;
         esac
-        seen="$seen$key "
+        YAML_KEYS="$YAML_KEYS$key "
     done <"$1"
 }
 
@@ -200,17 +202,19 @@ cw_load_config() {
     if [ "$CR_HAS_YAML" = true ]; then
         command printf 'ci-wait: %s is deprecated; move required_checks and allow_unverified_required to the [ci_wait] table of %s\n' \
             "$CW_YAML" "$CR_TOML" >&2
-        # Checked even when librarian.toml sets both keys: a broken file is a mistake.
-        # First, so that a here-string bash cannot make is exit 3, not two absent keys.
+        # Its lines are checked even when librarian.toml sets both keys. A value that
+        # librarian.toml overrides is not.
         cw_yaml_check_keys /dev/stdin <<<"$CR_YAML" || die_config "cannot read $CW_YAML"
-        if [ -z "$allow" ] && allow="$(yaml_scalar allow_unverified_required /dev/stdin <<<"$CR_YAML")"; then
+        if [ -z "$allow" ] && [[ "$YAML_KEYS" == *" allow_unverified_required "* ]]; then
+            allow="$(yaml_scalar allow_unverified_required /dev/stdin <<<"$CR_YAML")" || die_config "cannot read $CW_YAML"
             case "$allow" in
                 true | false) ;;
                 *) die_usage "$CW_YAML: allow_unverified_required must be true or false, got '$(excerpt "$allow")'" ;;
             esac
             file_opt_in="$CW_YAML allow_unverified_required: true"
         fi
-        if [ "$has_names" = false ] && names="$(yaml_scalar required_checks /dev/stdin <<<"$CR_YAML")"; then
+        if [ "$has_names" = false ] && [[ "$YAML_KEYS" == *" required_checks "* ]]; then
+            names="$(yaml_scalar required_checks /dev/stdin <<<"$CR_YAML")" || die_config "cannot read $CW_YAML"
             names_yaml=true
             file_required_by="$CW_YAML"
         fi

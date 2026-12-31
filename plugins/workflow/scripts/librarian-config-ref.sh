@@ -44,7 +44,7 @@ cr_repo_value() {
 # Returns 0 when read, whether the files are there or not; 3 when REF cannot be read in
 # this clone; 4 when a file is unusable. NEVER read 3 or 4 as "no settings".
 cr_read() {
-    local full="$1" shown="${1#refs/remotes/}" yaml="$2" names root copy rc=0
+    local full="$1" shown="${1#refs/remotes/}" yaml="$2" names root copy dir found rc=0
     CR_ROWS=""
     CR_HAS_YAML=false
     CR_YAML=""
@@ -57,6 +57,7 @@ cr_read() {
         return 3
     }
     names=$'\n'"$names"$'\n'
+    root="$(command git rev-parse --show-toplevel 2>/dev/null)" || root=""
     case "$names" in
         *$'\n'".$CR_TOML"$'\n'*)
             CR_WHY=".$CR_TOML at $shown is not read; rename it to $CR_TOML"
@@ -65,7 +66,6 @@ cr_read() {
     esac
     case "$names" in
         *$'\n'"$CR_TOML"$'\n'*)
-            root="$(command git rev-parse --show-toplevel 2>/dev/null)" || root=""
             if [ -z "$root" ] || ! cr_is_system_file "$root/$CR_TOML"; then
                 copy="$(command mktemp "${TMPDIR:-/tmp}/librarian-config-ref.XXXXXX")" || {
                     CR_WHY="cannot create a temp file for $CR_TOML at $shown"
@@ -91,7 +91,26 @@ cr_read() {
                 CR_WHY="cannot read $yaml at $shown"
                 return 4
             }
+            return 0
             ;;
     esac
+    # Not listed. ls-tree does not look through a directory that is a symlink or a
+    # submodule, so the file may still be there for a checkout.
+    dir="$(command git ls-tree --full-tree "$full" "${yaml%/*}" 2>/dev/null)" || {
+        CR_WHY="cannot read $shown in this clone"
+        return 3
+    }
+    case "$dir" in 120000* | 160000*) ;; *) return 0 ;; esac
+    found="$(command printf '%s\n' "$full:$yaml" | command git cat-file --batch-check --follow-symlinks 2>/dev/null)" || found=""
+    if [[ "$found" =~ ^[0-9a-f]+\ blob\  ]]; then
+        CR_HAS_YAML=true
+        CR_YAML="$(command git cat-file blob "${found%% *}")" || {
+            CR_WHY="cannot read $yaml at $shown"
+            return 4
+        }
+    elif [ -n "$root" ] && [ -e "$root/$yaml" ]; then
+        CR_WHY="cannot read $yaml at $shown: ${yaml%/*} is a symlink or a submodule that leads out of the repo; move the settings to $CR_TOML"
+        return 4
+    fi
     return 0
 }
