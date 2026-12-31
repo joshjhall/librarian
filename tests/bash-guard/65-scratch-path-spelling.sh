@@ -57,6 +57,11 @@ EOF
         spelling_is deny "truncate -s 0 $word"
     done
     spelling_is deny $'echo x > \v/tmp/f'
+    # The rest of the word looks like a flag, or the start looks like an fd number.
+    for word in $'\r' $'\v' $'\f'; do
+        spelling_is deny "truncate -s 0 /tmp/a${word}-/../../repo/f"
+        spelling_is deny "echo x > 1${word}.py"
+    done
 }
 
 test_spelling_operands() {
@@ -80,7 +85,20 @@ truncate -s {0,live} /tmp/a
 truncate -s $v /tmp/a
 rm -rf /tmp/a $(cat list)
 rm -rf /tmp/a `cat list`
+mv -tlive /tmp/a
+mv -ftlive /tmp/a
+mv --target-directory=live /tmp/a
+mv --t=live /tmp/a
+\mv -tlive /tmp/a
+"mv" -tlive /tmp/a
+/bin/mv -tlive /tmp/a
+rm /tmp/a -- -live
+rm -rf /tmp/a &>/dev/null live
+rm -rf /tmp/a &>> /dev/null live; ls
+truncate -s 0 /tmp/a &>/tmp/log live/f
+rm /tmp/a &>/dev/null /tmp/b &>/dev/null live
 EOF
+    spelling_is deny $'rm /tmp/a &\\\n>/dev/null live'
 }
 
 # `>&` with a blank before a file name writes that file, like `>&file`.
@@ -109,6 +127,7 @@ echo x 2>& -
 echo x >& /dev/null
 echo x >& /dev/null; ls
 echo x >& /tmp/x.log
+echo x >& 12
 EOF
 }
 
@@ -139,6 +158,16 @@ rm -rf /tmp/x/* /tmp/y*.log
 truncate -s 0 /tmp/x
 truncate -s +10K /tmp/x
 truncate --size=0 /tmp/x
+truncate --size +10K /tmp/x
+truncate -r a+b /tmp/x
+truncate --reference a+b /tmp/x
+mv /tmp/x /tmp/y
+mv -f -t /tmp/d /tmp/x
+mv --no-target-directory /tmp/x /tmp/y
+rm -rf -- /tmp/x
+rm -rf /tmp/x &>/dev/null
+rm -rf /tmp/x &> /dev/null; ls
+rm -rf /tmp/x &>>/tmp/log || true
 rm -rf /tmp/x; ls | wc -l
 (rm -rf /tmp/x)
 d=$(mktemp -d); truncate -s 0 $d/file

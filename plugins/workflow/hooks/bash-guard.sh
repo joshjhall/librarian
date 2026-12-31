@@ -818,7 +818,7 @@ operand_ok() {
 # An operand with a `=` is refused, not checked: after the command name it is a file
 # name, never an assignment.
 operand_spelling_ok() {
-    local head="${1%% *}" seg="${1#* }" tok prev="" plain rc=0 text
+    local head="${1%% *}" seg="${1#* }" tok prev="" plain rc=0 text rest ended=0
     # Rule A only. The walk stops at its first match, so refusing an `rm` that the main
     # session may run would hide a later `git reset --hard` from Rule B.
     [ -n "$agent_id" ] || return 0
@@ -829,6 +829,28 @@ operand_spelling_ok() {
     case "$text" in
         *[[:cntrl:]]*) return 1 ;;
     esac
+    # `rm /tmp/a &>/dev/null live` deletes `live`, but the split below ends the segment
+    # at the `&`. So refuse the command when a word follows an `&>` redirect. A line
+    # continuation can sit between the `&` and the `>`.
+    case "$command_str" in
+        *'&\'$'\n'*) return 1 ;;
+    esac
+    rest="$norm"
+    while :; do
+        case "$rest" in
+            *'&>'*) ;;
+            *) break ;;
+        esac
+        rest="${rest#*'&>'}"
+        rest="${rest#>}"
+        rest="${rest#"${rest%%[! ]*}"}"
+        rest="${rest#"${rest%%[ ;&|()]*}"}" # drop the redirect's own target
+        rest="${rest#"${rest%%[! ]*}"}"
+        case "$rest" in
+            '' | [';&|)']*) ;;
+            *) return 1 ;;
+        esac
+    done
     set -f
     for tok in $seg; do
         plain=0
@@ -845,9 +867,22 @@ operand_spelling_ok() {
             case "$tok" in
                 *[!A-Za-z0-9/_.,%+:=-]*) rc=1 ;;
             esac
+            # After `--` it is a file name. `mv` can also carry its destination inside
+            # the flag (`-tDIR`, `--target-directory=DIR`); `-t DIR` is checked.
+            case "$ended$tok" in
+                1-*) rc=1 ;;
+            esac
+            case "$head" in
+                *mv | *mv[\"\'])
+                    case "$tok" in
+                        --t*=* | -t?* | -[!-]*t?*) rc=1 ;;
+                    esac
+                    ;;
+            esac
         else
             scratch_chars_ok "$tok" || rc=1
         fi
+        [ "$tok" = "--" ] && ended=1
         prev="$tok"
     done
     set +f
