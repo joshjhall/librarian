@@ -227,12 +227,26 @@ test_every_commit_is_read() {
     commit 'four'
     check
     clean "the base's own commits do not count"
-    # Settings of the user's git must not add to or hide a message.
+    # log.showSignature puts what gpg says about a signed commit into the log. This gpg
+    # says a keyword, on its second line because the check takes the first for the commit id.
+    command cat >"$SANDBOX/bin/gpg" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    *--verify*) printf 'gpg: Signature made today\ngpg: closes #99\n' >&2 ;;
+    *)
+        cat >/dev/null
+        printf '\n[GNUPG:] SIG_CREATED \n' >&2
+        printf -- '-----BEGIN PGP SIGNATURE-----\n\nx\n-----END PGP SIGNATURE-----\n'
+        ;;
+esac
+STUB
+    command chmod +x "$SANDBOX/bin/gpg"
+    g config gpg.program "$SANDBOX/bin/gpg"
     g config log.showSignature true
-    g config color.ui always
-    commit $'five\n\nCloses #5'
+    g commit -q -S --allow-empty -m five
+    assert_contains "$(g log -1 --format=%B 2>&1)" "closes #99" "control: git shows the signature text"
     check
-    found "with a noisy git config" "commit $(g rev-parse --short=12 HEAD): Closes #5"
+    clean "signature text is not a commit message"
 }
 
 test_github_pr() {
@@ -338,6 +352,9 @@ test_every_site_asks() {
     f="$skills/ship-issue/execute-protocol.md"
     assert_file_contains "$f" "scripts/closing-keywords.sh policy --base" "ship asks for the trailer"
     assert_file_contains "$f" "scripts/closing-keywords.sh check --head {sha}" "and checks before a direct push"
+    assert_file_contains "$f" "run its check before each push" "and sends the PR route to the check"
+    assert_file_contains "$f" "first run .closing-keywords.md.'s check with .--pr" "again once the PR is open"
+    assert_file_contains "$skills/ship-issue/closing-keywords.md" "scripts/closing-keywords.sh check --base .origin/{base}. --head {sha}" "which that file has"
     assert_file_contains "$REPO_ROOT/plugins/workflow/scripts/merge-queue.sh" "closing-keywords.sh\" check" "arm checks"
 }
 
