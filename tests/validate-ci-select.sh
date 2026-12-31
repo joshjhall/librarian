@@ -608,10 +608,10 @@ test_label_workflow_survives_a_rerun_race() {
     need_jq || return 0
     local narrowed
     narrowed="$(leg_job narrowed)"
-    expect_label "lost the race" 0 1 "was already re-run (attempt 2)" \
+    expect_label "lost the race" 0 1 "already has a newer attempt (2)" \
         "$(RERUN_RC=1 RACED_TO=2 label_step completed failure 1 "$narrowed")"
     assert_contains "$(command cat "$LBL/summary")" "If that attempt is narrowed, re-add the label" "the job summary does not claim that attempt is full"
-    expect_label "lost the race, attempt lags" 0 1 "was already re-run (attempt 2)" \
+    expect_label "lost the race, attempt lags" 0 1 "already has a newer attempt (2)" \
         "$(RERUN_RC=1 RACED_TO=2 RACE_LAG=3 label_step completed failure 1 "$narrowed")"
     # Someone re-ran it right after the first watch ended: follow that attempt.
     expect_label "re-run under the watch, passed" 0 0 "already passed" \

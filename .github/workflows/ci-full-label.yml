@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     # Bounds the wait on an in-flight run plus the re-run call. The job that starts
     # the full re-run does not wait on it, but one queued behind it waits for that
-    # WHOLE run: about 40 minutes at ci.yml's caps (10 + 5 + 20 + 5), plus queueing.
+    # WHOLE run: about 35 minutes at ci.yml's caps (10 + 20 + 5), plus queueing.
     timeout-minutes: 60
     permissions:
       actions: write
@@ -130,17 +130,18 @@ jobs:
             echo "::error::Run ${run_id} on ${HEAD_SHA} (attempt ${attempt}) was not narrowed and failed; that is a real failure, not re-run."
             exit 1
           fi
-          # A refused re-run is fine ONLY when someone else (ci-full-run.sh, a
-          # human) re-ran it first: the attempt then moves (#1462). Allow it 30s
-          # to show, since the new number may lag the refusal. It is not waited on,
+          # A failed re-run call is fine ONLY when a newer attempt exists: someone
+          # else (ci-full-run.sh, a human) re-ran it first, or this call landed and
+          # its answer was lost (#1462). Allow it 30s
+          # to show, since the new number may lag the call. It is not waited on,
           # so its mode is unknown: "Re-run failed jobs" keeps a narrowed selection.
           if ! gh run rerun "$run_id" --repo "$REPO"; then
             for _ in 1 2 3 4 5 6 7; do
               now="$(gh run view "$run_id" --repo "$REPO" --json attempt --jq .attempt)" || now=""
               if [ "${now:-0}" -gt "$attempt" ]; then
-                echo "Run ${run_id} on ${HEAD_SHA} was already re-run (attempt ${now}). If that attempt is narrowed, re-add the label once it finishes."
-                echo "### Already re-run by someone else" >>"$GITHUB_STEP_SUMMARY"
-                echo "Someone else re-ran run ${run_id} on \`${HEAD_SHA}\` first (attempt ${now}). If that attempt is narrowed, re-add the label once it finishes." >>"$GITHUB_STEP_SUMMARY"
+                echo "Run ${run_id} on ${HEAD_SHA} already has a newer attempt (${now}). If that attempt is narrowed, re-add the label once it finishes."
+                echo "### A newer attempt already exists" >>"$GITHUB_STEP_SUMMARY"
+                echo "The re-run call failed, but run ${run_id} on \`${HEAD_SHA}\` has a newer attempt (${now}). If that attempt is narrowed, re-add the label once it finishes." >>"$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
               sleep 5
