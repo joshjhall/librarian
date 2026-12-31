@@ -197,7 +197,8 @@ the plan (human gate at L1–L3, auto at L4), implements, tests, and:
 
 - **L3–L4** — chains `/workflow:ship-issue` **in the same turn** → Branch + PR (or the repo's
   only route, #1386) → wait for CI + adversarial review (the **Workflow tool** with `ship-issue/workflow.js`) →
-  **auto-merge** on green + clean. Control returns here for Phase D.
+  **auto-merge** on green + clean (a direct push has no PR or CI). Control returns here
+  for Phase D.
 - **L1–L2** — stops at the routine ship gates. The human runs `/workflow:ship-issue` (now
   or later); it stops again for the human to merge. `/workflow:golem` does not force it.
 
@@ -279,6 +280,12 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   which may make `EnterWorktree({ name })` viable and would make `remove`
   correct. Whichever lands second must **re-check** this sequence rather than
   assume it.
+
+- **No PR, because the repo allows only direct pushes (#1386):** the pushed commit is
+  the evidence, here and for `--teardown N`. Run `git fetch origin`, then
+  `git merge-base --is-ancestor feature/issue-N 'origin/{base}'`. Exit `0`: tear down as
+  above. Anything else, such as ship's commit-only fallback: the work is only in this
+  worktree, so `ExitWorktree` with `keep`, remove nothing, and say so.
 
 - **L1–L2 (human merges later):** the PR is **not** merged, so do **not** remove
   the worktree. Return the session to the main checkout so it's free for other

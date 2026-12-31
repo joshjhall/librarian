@@ -17,6 +17,7 @@ make_pr_sandbox() {
     s="$dir.d"
     # The policy scripts leave a __pycache__, which would make the tree unclean.
     command cp "$REPO_ROOT/.gitignore" "$dir/.gitignore"
+    [ -f "$dir/CHANGELOG.md" ] || command printf '# Changelog\n' >"$dir/CHANGELOG.md"
     command mkdir -p "$s/bin" "$s/no-config"
     [ -z "$policy" ] || command printf 'schema_version = 1\n[commit]\ndefault_branch = "%s"\n' "$policy" >"$dir/librarian.toml"
     for f in ci-wait.sh ci-full-run.sh; do
@@ -429,24 +430,82 @@ test_commits_missing_from_the_changelog_are_named() {
     assert_contains "$OUT" "Pushed tag: v1.2.4" "an updated branch is merged: $OUT"
     assert_contains "$OUT" "feat: taken into the branch" "and the commit it took in is named"
     assert_not_contains "$OUT" "Merge branch" "without the merge commit itself"
+
+    # A rebase copies the release commit on top of them.
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    pr_git "$sb" checkout -q main
+    command printf 'x\n' >"$sb/other"
+    pr_git "$sb" add other
+    pr_git "$sb" commit -q -m "feat: rebased onto"
+    pr_git "$sb" push -q origin main
+    pr_git "$sb" checkout -q release/v1.2.4
+    pr_git "$sb" rebase -q main
+    pr_git "$sb" push -q -f origin release/v1.2.4
+    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
+    command rm -f "$sb.d/merge_refused"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "a rebased branch is merged: $OUT"
+    assert_contains "$OUT" "feat: rebased onto" "and the commit below it is named"
 }
 
+# Something is added to the release branch, then --finish runs.
 test_more_than_a_release_needs_a_human() {
+    pr_runnable || return 0
+    local sb base pj=plugins/workflow/.claude-plugin/plugin.json what want
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    base="$(command cat "$sb.d/pr.head")"
+    [ -f "$sb/$pj" ] || pj="$(cd "$sb" && command echo plugins/*/.claude-plugin/plugin.json | command cut -d' ' -f1)"
+    command rm -f "$sb.d/merge_refused"
+    while IFS='|' read -r what want; do
+        pr_git "$sb" reset -q --hard "$base"
+        case "$what" in
+            file) command printf 'x\n' >"$sb/payload" ;;
+            nested) command mkdir -p "$sb/plugins/a/b/.claude-plugin" && command printf '{}\n' >"$sb/plugins/a/b/.claude-plugin/plugin.json" ;;
+            hooks) command sed 's/^{$/{ "hooks": "x",/' "$sb/$pj" >"$sb.d/pj" && command cp "$sb.d/pj" "$sb/$pj" ;;
+            version) command sed 's/"1\.2\.4"/"1.2.5"/' "$sb/$pj" >"$sb.d/pj" && command cp "$sb.d/pj" "$sb/$pj" ;;
+            mode) command chmod +x "$sb/$pj" ;;
+        esac
+        pr_git "$sb" add -A
+        pr_git "$sb" commit -q -m "added: $what"
+        pr_git "$sb" push -q -f origin release/v1.2.4
+        pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
+        command rm -f "$sb.d/gh.log"
+        pr_release "$sb" --finish 1.2.4
+        assert_exit 3 "$RC" "$what: a human must merge: $OUT"
+        assert_contains "$OUT" "$want" "$what: says what"
+        assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "$what: not merged"
+    done <<'ROWS'
+file|Not a release file: payload
+nested|Not a release file: plugins/a/b/
+hooks|"hooks": "x"
+version|"1.2.5"
+mode|mode change
+ROWS
+    pr_git "$sb" reset -q --hard "$base"
+    command printf 'more\n' >>"$sb/CHANGELOG.md"
+    pr_git "$sb" add -A
+    pr_git "$sb" commit -q -m "a changelog entry"
+    pr_git "$sb" push -q -f origin release/v1.2.4
+    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "the changelog belongs to a release: $OUT"
+}
+
+test_a_closed_pr_is_replaced() {
     pr_runnable || return 0
     local sb
     make_pr_sandbox sb pr-only
     : >"$sb.d/merge_refused"
     pr_auto "$sb" patch
-    command printf 'x\n' >"$sb/payload"
-    pr_git "$sb" add payload
-    pr_git "$sb" commit -q -m "added to the release branch"
-    pr_git "$sb" push -q origin release/v1.2.4
-    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
+    echo CLOSED >"$sb.d/pr.state"
     command rm -f "$sb.d/merge_refused" "$sb.d/gh.log"
     pr_release "$sb" --finish 1.2.4
-    assert_exit 3 "$RC" "another file on the release branch: $OUT"
-    assert_contains "$OUT" "Not a release file: payload" "is named"
-    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and not merged"
+    assert_contains "$(command cat "$sb.d/gh.log")" "pr create" "a closed PR does not count"
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "the new one is merged"
 }
 
 test_the_policy_is_read_after_ci() {
@@ -462,6 +521,17 @@ STUB
     pr_auto "$sb" patch
     assert_exit 3 "$RC" "a path reserved while CI ran stops the release: $OUT"
     assert_contains "$OUT" "review.human_merge_paths" "says why"
+    make_pr_sandbox sb pr-only
+    pr_git "$sb" clone -q "$sb.d/origin.git" "$sb.d/peer"
+    command cat >"$sb.d/on_ci.sh" <<'STUB'
+cd "$PR_SB/peer" || exit 1
+echo garbage >librarian.toml
+git commit -q -am break && git push -q origin main
+STUB
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "a policy that became unreadable: $OUT"
+    assert_contains "$OUT" "cannot tell whether a human must merge" "is not 'no human needed'"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
 }
 
 test_an_untracked_file_is_not_clean() {
@@ -486,4 +556,17 @@ test_prepare_prints_the_routes_steps() {
     pr_release "$sb" patch
     assert_contains "$OUT" "git tag -a v1.2.4" "unset: today's steps"
     assert_equals "" "$(pushed "$sb")" "and nothing is pushed"
+    make_pr_sandbox sb
+    command printf 'garbage\n' >"$sb/librarian.toml"
+    pr_git "$sb" commit -q -am garbage 2>/dev/null || { pr_git "$sb" add -A && pr_git "$sb" commit -q -m garbage; }
+    pr_git "$sb" push -q origin main
+    pr_release "$sb" patch
+    assert_exit 0 "$RC" "a prepare-only run goes on without the policy: $OUT"
+    assert_contains "$OUT" "Warning: cannot tell how a release may reach main" "and says so"
+    make_full_sandbox sb
+    command mkdir -p "$sb.d"
+    : >"$sb.d/gitconfig"
+    pr_release "$sb" --pr patch
+    assert_exit 1 "$RC" "--pr outside git"
+    assert_contains "$OUT" "--pr needs a git repository" "says why"
 }

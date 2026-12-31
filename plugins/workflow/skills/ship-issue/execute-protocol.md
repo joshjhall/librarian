@@ -367,8 +367,10 @@ ended `skipped: {reason}` or `stopped-with-blocking`:
 Proceed with the steps below only when the review ran and came back `clean`, and at
 **L3–L4** only when the targeted tests passed too: no CI gate stands behind this push.
 
-1. The commit may be on any branch: the push below names its target. At L1–L2, confirm
-   first when that is not `{base}`, since every commit `{base}` lacks goes with it
+1. The commit may be on any branch: the push below names its target. Every commit that
+   `{base}` lacks goes with it, so read `git log --oneline 'origin/{base}..HEAD'`. One
+   that is not this issue's (or batch's): at L1–L2 confirm first, at L3–L4 do the
+   fallback above
 
 1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
    — for a batch, in the state file's `batch`, one such line and each label change

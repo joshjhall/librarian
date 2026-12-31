@@ -110,10 +110,11 @@ pr_route_preflight() {
 }
 
 pr_route_release() { # VERSION — the working tree holds the prepared release
-    local version="$1" branch="release/v$1"
+    local version="$1" branch="release/v$1" base
+    base="$(git rev-parse HEAD)"
     git checkout -q -b "$branch" || _pr_die 1 "cannot create the branch $branch"
     git add -A
-    git commit -m "chore(release): release version $version" || _pr_die 1 "cannot commit the release"
+    git commit -m "chore(release): release version $version" -m "Changelog-Base: $base" || _pr_die 1 "cannot commit the release"
     command echo "Pushing branch $branch..."
     git push origin "refs/heads/$branch:refs/heads/$branch" ||
         _pr_die 1 "cannot push $branch — fix the issues, push it, then: bin/release.sh --finish $version"
@@ -126,7 +127,7 @@ pr_route_steps() {
     command echo "This release reaches $RELEASE_BASE_BRANCH through a PR. To complete it, run:"
     command echo "  git checkout -b release/v$1"
     command echo "  git add -A"
-    command echo "  git commit -m \"chore(release): release version $1\""
+    command echo "  git commit -m \"chore(release): release version $1\" -m \"Changelog-Base: $(git rev-parse HEAD)\""
     command echo "  git push origin release/v$1"
     command echo "  bin/release.sh --finish $1   # opens the PR, waits for CI, merges, tags the merge"
 }
@@ -162,21 +163,39 @@ _pr_wait_for_ci() {
         "When it has: bin/release.sh --finish $1"
 }
 
-# _pr_only_release_files BASE — succeed if the PR changes nothing but what a release
-# writes. Its merge starts the signed publish, so anything else is a human's to merge.
-_pr_only_release_files() {
-    local files file
-    files="$(git diff --no-renames --name-only "$1...$PR_HEAD")" || _pr_die 1 "cannot tell what $PR_URL changes"
+# _pr_diff BASE ARGS… — what the PR changes, whatever diff settings this clone has.
+_pr_diff() {
+    local base="$1"
+    shift
+    git diff --no-renames --no-ext-diff --no-textconv --no-color "$base...$PR_HEAD" "$@" ||
+        _pr_die 1 "cannot tell what $PR_URL changes"
+}
+
+# _pr_only_a_release BASE VERSION — succeed if the PR changes nothing but what a release
+# writes: VERSION, the changelog, and the version in each manifest. Its merge starts the
+# signed publish, so anything else is a human's to merge.
+_pr_only_a_release() {
+    local files file other version="${2//./\\.}"
+    files="$(_pr_diff "$1" --name-only)" || exit 1
     [ -n "$files" ] || _pr_die 1 "$PR_URL changes nothing"
     while IFS= read -r file; do
         case "$file" in
-            VERSION | CHANGELOG.md | .claude-plugin/marketplace.json | plugins/*/.claude-plugin/plugin.json) ;;
-            *)
-                command echo "Not a release file: $file" >&2
-                return 1
-                ;;
+            plugins/*/*/.claude-plugin/plugin.json) other="$file" ;;
+            VERSION | CHANGELOG.md | .claude-plugin/marketplace.json | plugins/*/.claude-plugin/plugin.json) other="" ;;
+            *) other="$file" ;;
         esac
+        [ -z "$other" ] || {
+            command echo "Not a release file: $other" >&2
+            return 1
+        }
     done <<<"$files"
+    # A new or deleted file, or a changed mode; then any manifest line but a version.
+    other="$(_pr_diff "$1" --summary)" || exit 1
+    [ -n "$other" ] || other="$(_pr_diff "$1" -U0 -- '*.json')" || exit 1
+    other="$(command grep -vE '^(diff |index |--- |\+\+\+ |@@ |-[[:space:]]*"version": "[^"]*",?$|\+[[:space:]]*"version": "'"$version"'",?$)' <<<"$other")" || return 0
+    [ -n "$other" ] || return 0
+    command printf 'More than a new version:\n%s\n' "$other" >&2
+    return 1
 }
 
 # _pr_merge VERSION — merge the open PR at PR_HEAD.
@@ -185,7 +204,7 @@ _pr_merge() {
     local resume="Once it is merged: bin/release.sh --finish $version"
     # CI took a while: the policy may have changed.
     git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/$base" || _pr_die 1 "cannot fetch $base"
-    _pr_only_release_files "$base" || _pr_die 3 "a human must merge this release PR, which changes more than the release files: $PR_URL" "$resume"
+    _pr_only_a_release "$base" "$version" || _pr_die 3 "a human must merge this release PR, which changes more than a release does: $PR_URL" "$resume"
     answer="$(_pr_script merge-policy.sh check --head "$PR_HEAD" --base "$base")" || rc=$?
     case "$rc:$answer" in
         0:human_merge=false*) ;;
@@ -232,15 +251,15 @@ _pr_tag() {
 }
 
 # _pr_warn_missed VERSION — the next changelog starts at the tag, so a commit that came in
-# while the PR was open is in neither. This counts from the release commit, not the PR's
-# head, which may have taken in the base since. A clone without that head fetches it.
+# while the PR was open is in neither. The changelog ends at the release commit's
+# Changelog-Base, a trailer because it survives a merge or rebase of the branch.
 _pr_warn_missed() {
-    local missed="" release subject="chore(release): release version $1"
+    local missed="" since subject="chore(release): release version $1"
     git cat-file -e "$PR_HEAD^{commit}" 2>/dev/null ||
         git fetch --quiet origin "refs/pull/$PR_NUM/head" 2>/dev/null || true
-    release="$(git log -1 --format=%H --fixed-strings --grep="$subject" "$PR_HEAD" 2>/dev/null)" || release=""
+    since="$(git log -1 --format='%(trailers:key=Changelog-Base,valueonly)' --fixed-strings --grep="$subject" "$PR_HEAD" 2>/dev/null)" || since=""
     # --invert-grep: a rebase merge puts a copy of the release commit in the range.
-    if [ -z "$release" ] || ! missed="$(git log --format='  %h %s' --invert-grep --fixed-strings --grep="$subject" "$release..$PR_MERGE^" 2>/dev/null)"; then
+    if [ -z "$since" ] || ! missed="$(git log --format='  %h %s' --invert-grep --fixed-strings --grep="$subject" "$since..$PR_MERGE^" 2>/dev/null)"; then
         command echo "Warning: cannot tell whether commits merged while this release was open are missing from its changelog" >&2
     elif [ -n "$missed" ]; then
         command printf 'Warning: merged while this release was open, so not in its changelog:\n%s\n' "$missed" >&2
