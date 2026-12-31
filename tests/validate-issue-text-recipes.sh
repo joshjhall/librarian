@@ -161,17 +161,26 @@ EOF
         assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'write `*` to `{dir}/.gitignore` first')" \
             "$f writes .gitignore before the title and body"
     done
-    # The placeholder allowlist trusts label tokens, so each file must state the check.
-    for f in workflow/skills/file-issue/SKILL.md workflow/agents/issue-filer.md \
-        review-audit/skills/codebase-audit/issue-templates.md; do
-        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'A label may hold only letters,')" \
-            "$f limits the characters of a label"
-        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'If one has any other character,')" \
-            "$f says what to do with an unsafe label"
-    done
+    # The placeholder allowlist trusts label tokens, so each file must state the check
+    # and its action. An action is pinned per source line, because has_fixed is grep -F.
+    local pin
+    while IFS='|' read -r f pin; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" "$pin")" \
+            "$f states the label rule: $pin"
+    done <<'EOF'
+workflow/skills/file-issue/SKILL.md|A label may hold only letters,
+workflow/skills/file-issue/SKILL.md|If one has any other character, run no command with it: ask the
+workflow/skills/file-issue/SKILL.md|This covers the Update workflow too.
+workflow/skills/file-issue/SKILL.md|from the issue body, then check every label as in
+workflow/agents/issue-filer.md|A label may hold only letters, digits and `_./:-`. If one has any other character,
+workflow/agents/issue-filer.md|return `action: "error"` and put it in no command.
+review-audit/skills/codebase-audit/issue-templates.md|A label may hold only letters, digits and `_./:-`. If one has any other character, run
+review-audit/skills/codebase-audit/issue-templates.md|no command here or under § Duplicate Detection for that issue, and report the label as
+review-audit/agents/issue-writer.md|**Check the labels and `search_path`**: each label may hold only letters, digits
+review-audit/agents/issue-writer.md|and `_./:-`, and `search_path` only those and spaces. If one has any other
+review-audit/agents/issue-writer.md|character, return `action: "error"` and put none of them in a command.
+EOF
     f="$PLUGINS/review-audit/agents/issue-writer.md"
-    assert_equals "yes" "$(has_fixed "$f" '**Check the labels and `search_path`**: each label may hold only letters, digits')" \
-        "issue-writer checks the labels first"
     assert_equals "yes" "$(has_fixed "$f" 'is the `audit/*` entry of `labels`, never built from `category`')" \
         "issue-writer creates only the checked label"
     for f in workflow/agents/issue-filer.md review-audit/agents/issue-writer.md; do
