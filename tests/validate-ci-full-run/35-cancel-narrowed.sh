@@ -213,6 +213,12 @@ test_changed_attempt_is_not_cancelled() {
     assert_exit 0 "$RC" "the attempt someone else started passed"
     assert_equals 0 "$(count 'run cancel')" "the new attempt was not cancelled"
 
+    in_flight "$(view_json in_progress "" 1)" "$(view_json in_progress "" 1 "$SHA_B")" "$(view_json completed success 1)"
+    legs 300 narrowed
+    run_cfr --timeout-min 1
+    assert_exit 0 "$RC" "the run was waited for"
+    assert_equals 0 "$(count 'run cancel')" "a run that answers for another commit is not cancelled"
+
     in_flight "$(view_json in_progress "" 1)" "$(view_json completed failure 1)"
     legs 300 narrowed
     run_cfr --timeout-min 1
@@ -233,6 +239,14 @@ test_refused_cancel_falls_back_to_waiting() {
     assert_equals 1 "$(count 'run cancel')" "a refused cancel is not repeated"
     assert_equals 1 "$(count 'run rerun 300')" "the finished run was re-run"
     assert_contains "$OUT" "could not cancel narrowed run 300 (gh exit 1: stub: cancel refused)" "gh's reason is on stderr"
+
+    # No answer at all: the call itself is bounded, then the run is waited for.
+    in_flight "$(view_json in_progress "" 1)" "$(view_json in_progress "" 1)" "$(view_json completed failure 1)"
+    legs 300 narrowed
+    : >"$SB/state/hang-cancel"
+    LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT=3 run_cfr --timeout-min 1
+    assert_exit 0 "$RC" "the finished run was re-run and passed"
+    assert_contains "$OUT" "could not cancel narrowed run 300 (gh exit 124" "the cancel call timed out"
 
     # Refused and never finishing: the overall bound still holds.
     in_flight "$(view_json in_progress "" 1)"

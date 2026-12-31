@@ -26,6 +26,7 @@ SHA_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 #   view.<id>.cancel  the same, once `run cancel <id>` was accepted and until a
 #                   re-run (absent: view.<id> keeps going)
 #   refuse-cancel   present: `run cancel` exits 1 with this text
+#   hang-cancel     present: `run cancel` does not answer
 #   jobs.<id>       job names for `run view <id> --json jobs`, one per line
 #                   (absent: three NARROWED quality-gates legs + Merge gate).
 #                   A name after `skipped:` gets that conclusion, and one after
@@ -111,6 +112,7 @@ case "$verb" in
         [ ! -e "$sb/raced.$3" ] || { rm -f "$sb/raced.$3"; [ ! -e "$sb/raced-jobs.$3" ] || mv "$sb/raced-jobs.$3" "$sb/jobs.$3"; echo "stub: run $3 cannot be rerun; it is already running" >&2; exit 1; }
         ;;
     "run cancel")
+        [ ! -e "$sb/hang-cancel" ] || exec sleep 60
         [ ! -e "$sb/refuse-cancel" ] || { cat "$sb/refuse-cancel" >&2; exit 1; }
         : >"$sb/cancel.$3"
         ;;
