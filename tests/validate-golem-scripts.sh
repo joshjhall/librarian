@@ -186,6 +186,7 @@ run_fragment_test test_launch_no_arg_exits_2 "golem-launch: no subcommand exits 
 run_fragment_test test_launch_bad_subcommand_exits_2 "golem-launch: unknown subcommand exits 2"
 run_fragment_test test_launch_print_emits_new_session "golem-launch: print <N> emits a tmux new-session line"
 run_fragment_test test_launch_print_quotes_status_dir "golem-launch print: the status-dir stamp is one single-quoted word, never expanded (#1360)"
+run_fragment_test test_launch_print_quotes_worktree_path "golem-launch print: the worktree path is one single-quoted word, never expanded (#1850)"
 run_fragment_test test_launch_print_payload_is_argv_sh_c "golem-launch: the printed line hands tmux argv sh -c, never a one-string command (#1159)"
 run_fragment_test test_launch_print_non_numeric_exits_2 "golem-launch: print with a non-numeric issue exits 2"
 run_fragment_test test_launch_session_subcommand "golem-launch: session <N> prints the scoped name; a bad N exits 2 (#1357)"

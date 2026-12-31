@@ -1160,3 +1160,21 @@ test_launch_print_quotes_status_dir() {
     assert_contains "$(command cat "$sb/q.log" 2>/dev/null || true)" "@golem_status_dir $dir" \
         "executed, the stamp carries the path verbatim (nothing expanded)"
 }
+
+# The worktree path is a repo path too, so the pasted line must hand tmux exactly
+# that directory whatever the repo is called (#1850). Read per ARG after `-c`, since a
+# space-split path still contains itself as a substring of the joined log.
+test_launch_print_quotes_worktree_path() {
+    local sb repo got
+    new_sandbox sb
+    plant_tmux_stub "$sb"
+    repo="$sb/"'my $HOME "x`id`'
+    command mkdir -p "$repo"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$repo" init -q 2>/dev/null || return 1
+    run_in "$repo" "$LAUNCH" print 5
+    assert_exit 0 "$RUN_RC" "print exits 0 in a repo with a metacharacter path"
+    TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_ARGV_LOG="$sb/argv.log" \
+        command sh -c "$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')" >/dev/null 2>&1 || true
+    got="$(command awk 'on { print; exit } $0 == "-c" { on = 1 }' "$sb/argv.log" 2>/dev/null || true)"
+    assert_equals "$repo/.worktrees/issue-5" "$got" "the pasted line opens exactly the worktree"
+}
