@@ -13,6 +13,10 @@
 # A subagent holding Edit/Write is exempt from the REDIRECT deny only; it stays
 # fully subject to the destructive deny-set. `typed_decision`/`typed_reason`
 # carry an agent_type the plain helpers do not.
+typed_reason() {
+    printf '%s' "$(typed_payload "$1" "$2")" | "$REAL_BASH" "$GUARD" 2>/dev/null |
+        jq -r '.hookSpecificOutput.permissionDecisionReason // ""' 2>/dev/null
+}
 test_writer_redirect_allowed() {
     jq_required || return 0
     assert_equals "allow" "$(typed_decision 'workflow:ci-fixer' 'echo x > tracked.py')" "a writer agent may redirect to a tracked path"

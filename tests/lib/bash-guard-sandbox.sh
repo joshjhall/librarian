@@ -105,7 +105,3 @@ typed_decision() {
     out="$(printf '%s' "$(typed_payload "$1" "$2")" | "$REAL_BASH" "$GUARD" 2>/dev/null)"
     decision "$out"
 }
-typed_reason() {
-    printf '%s' "$(typed_payload "$1" "$2")" | "$REAL_BASH" "$GUARD" 2>/dev/null |
-        jq -r '.hookSpecificOutput.permissionDecisionReason // ""' 2>/dev/null
-}
