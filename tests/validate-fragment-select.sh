@@ -446,6 +446,12 @@ test_misplaced_comment_or_blank_forces_all() {
         reg_all "[$line] after an entry added mid-list" "{ print } $add /20-b/{ print \"    30-c.sh \\\\\"; print \"$line\" }"
         reg_all "[$line] on line 1" "NR == 1 { print \"$line\" } { print } $add"
     done
+    # Bash reads a leading form feed, vertical tab or CR as part of a command name.
+    for line in '\f# x; echo ran' '\v# x' '\r# x' '\f'; do
+        reg_all "[$line] outside the list" "{ print } $add /generate_report/{ print \"$line\" }"
+    done
+    reg_edit "{ print } $add /generate_report/{ print \"\\t# tabbed\" }"
+    assert_contains "$(reg_select)" "SEL:40-d.sh|" "control: a tab-indented comment there is ignored"
 }
 
 test_removed_or_changed_comment_forces_all() {

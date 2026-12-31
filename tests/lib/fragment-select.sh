@@ -267,7 +267,8 @@ _frag_registration_names() {
         }
         /^\+    [0-9A-Za-z._-]+\.sh( \\)?$/ { print "file\t" $2; next }
         /^\+run_fragment_test test_[a-z0-9_]+ "([^"\\$`]|\\.)*"$/ { print "test\t" $2; next }
-        /^\+[[:space:]]*(#|$)/ && at > 1 && !cont[at - 1] { print "none\t-"; next }
+        # Space and tab only: bash runs a line that starts with any other whitespace.
+        /^\+[ \t]*(#|$)/ && at > 1 && !cont[at - 1] { print "none\t-"; next }
         { bad = 1 }
         END { exit (bad || gone != "") ? 1 : 0 }
     ' "$1" diff=1 -
