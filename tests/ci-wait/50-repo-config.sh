@@ -386,9 +386,8 @@ STUB
     assert_not_contains "$OUT" "result=" "no verdict reaches stdout"
     assert_equals "0" "$(polls)" "and stops before polling"
     # What is at the base's path but is not a file: never "nothing declared".
-    local kind blob want
+    local kind blob
     for kind in directory symlink submodule missing; do
-        want=2
         mk_cfg 'required_checks: Merge gate' || return 0
         case "$kind" in
             directory) cfg_base .claude/ci-wait.yml/x y ;;
@@ -397,19 +396,17 @@ STUB
                 cfg_git add -A && cfg_git commit -q -m link && cfg_git update-ref refs/remotes/origin/main HEAD
                 ;;
             submodule)
-                want=3
                 cfg_git update-index --add --cacheinfo "160000,$SHA_A,.claude/ci-wait.yml" &&
                     cfg_git commit -q -m sub && cfg_git update-ref refs/remotes/origin/main HEAD
                 ;;
             missing) # a partial or damaged clone: the tree is there, the file is not
-                want=3
                 blob="$(command git -C "$CFG_MAIN" rev-parse HEAD:.claude/ci-wait.yml)"
                 command rm -f "${CFG_MAIN:?}/.git/objects/${blob:0:2}/${blob:2}"
                 ;;
         esac
         reset "$ONLY_BUILD"
         run_cfg "$CFG_WT" -- 7 --level 3
-        assert_exit "$want" "$RC" "$kind at the base's ci-wait.yml: refused"
+        assert_exit 3 "$RC" "$kind at the base's ci-wait.yml: refused"
         assert_contains "$OUT" ".claude/ci-wait.yml" "$kind: the file is named"
         assert_equals "0" "$(polls)" "$kind: and stops before polling"
     done

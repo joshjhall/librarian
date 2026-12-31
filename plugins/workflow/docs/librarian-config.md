@@ -310,6 +310,12 @@ stdout_is_output = ["src/cli.py"]
   indented or whose key is quoted. Write a regular file with a plain
   `merge_gate_check: VALUE` line.
 - `ci-wait.sh` now reads `.claude/ci-wait.yml` from the PR's base branch too.
+- On a branch, `ci-wait.sh` and `ci-tiering.sh --ref` read the two YAML files the same
+  way. A `.claude` that links to another directory of the repo is followed. A YAML file
+  that is itself a symlink is refused. If `.claude` is a submodule, or links to
+  anything else, they cannot tell whether the file exists, so they stop. Put a
+  `librarian.toml` on that branch, if only with `schema_version = 1`: it is then used
+  alone, and a line on stderr says so.
 - `ci-full-run.sh` takes the values from the PR's base branch. The PR that adds them
   still needs its first full run named with `--workflow`.
 - Every host that works on the repo needs a librarian that knows these keys. An older

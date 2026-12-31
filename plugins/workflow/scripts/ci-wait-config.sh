@@ -24,8 +24,8 @@
 # The base is the PR's baseRefName, read as this clone last fetched it from `origin`, or
 # from the first remote if there is no `origin`. A base that is not in the clone is
 # fetched once. What cannot be read is exit 3, because it could hide a declaration: a
-# git or gh failure, a failed fetch, an unusable librarian.toml. A YAML file that was
-# read and is wrong is exit 2. Outside a repo, in a bare one, or with no remote and no
+# git or gh failure, a failed fetch, an unusable librarian.toml, a YAML file that is a
+# symlink. A YAML file that was read and is wrong is exit 2. Outside a repo, in a bare one, or with no remote and no
 # settings file, nothing is declared. Everywhere else the base is looked up even if
 # nothing is declared, because only the base can say so.
 #
@@ -189,6 +189,7 @@ cw_load_config() {
     [ -n "$BASE_REF" ] || return 0
     cr_read "$BASE_REF" "$CW_YAML" || rc=$?
     [ "$rc" -eq 0 ] || die_config "$CR_WHY"
+    [ -z "$CR_NOTE" ] || command printf 'ci-wait: %s\n' "$CR_NOTE" >&2
 
     if cr_repo_value ci_wait.required_checks "$CR_ROWS"; then
         has_names=true

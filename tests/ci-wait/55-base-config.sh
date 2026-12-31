@@ -183,6 +183,20 @@ test_base_unusable_toml() {
         assert_equals "0" "$(polls)" "$body: stops before polling"
     done
     assert_equals "" "$(command ls "$tmp")" "no temp file is left"
+    cfg_base librarian.toml "$GATE_TOML"
+    reset "$ONLY_BUILD"
+    # Only the reader's own temp file: a bad TMPDIR would stop the gh call before it.
+    command mkdir -p "$SB/mktemp-stub"
+    command cat >"$SB/mktemp-stub/mktemp" <<STUB
+#!/usr/bin/env bash
+case "\$*" in *librarian-config-ref*) exit 1 ;; esac
+exec "$(command -v mktemp)" "\$@"
+STUB
+    command chmod +x "$SB/mktemp-stub/mktemp"
+    run_cfg "$CFG_WT" PATH="$SB/mktemp-stub:$STUB_BIN:$PATH" -- 7 --level 3
+    assert_exit 3 "$RC" "no temp file can be made"
+    assert_contains "$OUT" "cannot create a temp file for librarian.toml" "says so"
+    assert_equals "0" "$(polls)" "and stops before polling"
     cfg_base .librarian.toml "$GATE_TOML"
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
@@ -240,6 +254,8 @@ test_base_missing_is_fetched() {
     need_jq || return 0
     local remote rc=0
     mk_base_repo librarian.toml "$GATE_TOML" || return 0
+    # A second commit: --depth=1 makes a clone shallow only if it cuts something off.
+    cfg_base librarian.toml "$GATE_TOML"
     remote="$CFG_MAIN"
     cfg_git update-ref refs/heads/release HEAD
     mk_base_repo || return 0
@@ -250,6 +266,7 @@ test_base_missing_is_fetched() {
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "the base was fetched, and its declaration applies"
     assert_contains "$OUT" "librarian.toml requires: Merge gate" "and is announced"
+    assert_equals "false" "$(command git -C "$CFG_MAIN" rev-parse --is-shallow-repository)" "the clone is still a full one"
     # It is there now, so the next wait needs no remote.
     cfg_git remote set-url origin "$SB/no-such-remote"
     reset "$ONLY_BUILD"
@@ -284,42 +301,81 @@ test_base_unknown_fails_closed() {
     done
 }
 
+# link_base KIND — make the base's .claude something other than a directory.
+link_base() {
+    local rc=0
+    command rm -rf "${CFG_MAIN:?}/.claude"
+    case "$1" in
+        inside) command ln -s cfg "$CFG_MAIN/.claude" ;;
+        outside) command ln -s "$SB/outside" "$CFG_MAIN/.claude" ;;
+        loop) command ln -s .claude "$CFG_MAIN/.claude" ;;
+        dangling) command ln -s no-such-dir "$CFG_MAIN/.claude" ;;
+    esac
+    cfg_git add -A || rc=$?
+    [ "$1" != submodule ] || cfg_git update-index --add --cacheinfo "160000,$SHA_A,.claude" || rc=$?
+    { cfg_git commit -q -m link && cfg_git update-ref refs/remotes/origin/main HEAD; } || rc=$?
+    assert_exit 0 "$rc" "$1: the base was built"
+}
+
 # ls-tree does not look through a .claude that is a symlink, but a checkout does.
 test_base_linked_claude_dir() {
     need_jq || return 0
-    local kind out="$SB/outside" rc
-    command mkdir -p "$out"
-    command printf 'required_checks: Merge gate\n' >"$out/ci-wait.yml"
-    for kind in inside outside submodule; do
-        rc=0
+    mk_base_repo cfg/ci-wait.yml 'required_checks: Merge gate' || return 0
+    link_base inside
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 2
+    assert_exit 8 "$RC" "a link inside the repo is followed"
+    assert_contains "$OUT" "$YML requires: Merge gate" "and its file announced"
+    # The same link without the file: the base declares nothing, whatever the PR adds.
+    mk_base_repo cfg/other x || return 0
+    link_base inside
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "a link inside the repo, no file: nothing declared"
+    command ln -s cfg "$CFG_WT/.claude"
+    command printf 'required_checks: Merge gate\n' >"$CFG_WT/cfg/ci-wait.yml"
+    pr_commit
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "nor when the PR adds the file"
+    assert_equals "-" "$(val required_verified "$OUT")" "its names are not read"
+    # A link in the linked directory is not read either.
+    command ln -s other "$CFG_MAIN/cfg/ci-wait.yml"
+    link_base inside
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 3 "$RC" "a linked file in a linked directory is refused"
+    assert_contains "$OUT" "$YML at origin/main is a symlink" "says why"
+}
+
+# A .claude that git cannot look into. Whether the PR's checkout has the file proves
+# nothing about the base.
+test_base_unreadable_claude_dir() {
+    need_jq || return 0
+    local kind file
+    command mkdir -p "$SB/outside"
+    command printf 'required_checks: Merge gate\n' >"$SB/outside/ci-wait.yml"
+    for kind in outside submodule loop dangling; do
         mk_base_repo || return 0
-        case "$kind" in
-            inside)
-                cfg_base cfg/ci-wait.yml 'required_checks: Merge gate'
-                command ln -s cfg "$CFG_MAIN/.claude"
-                ;;
-            outside) command ln -s "$out" "$CFG_MAIN/.claude" ;;
-            submodule) cfg_git update-index --add --cacheinfo "160000,$SHA_A,.claude" || rc=$? ;;
-        esac
-        [ "$kind" = submodule ] || cfg_git add -A || rc=$?
-        { cfg_git commit -q -m link && cfg_git update-ref refs/remotes/origin/main HEAD; } || rc=$?
-        assert_exit 0 "$rc" "$kind: the base was built"
+        link_base "$kind"
+        for file in absent present; do
+            if [ "$file" = present ]; then
+                command mkdir -p "$CFG_WT/.claude"
+                command cp "$SB/outside/ci-wait.yml" "$CFG_WT/$YML"
+            fi
+            reset "$ONLY_BUILD"
+            run_cfg "$CFG_WT" -- 7 --level 3
+            assert_exit 3 "$RC" "$kind, file $file in the checkout: refused"
+            assert_contains "$OUT" "put a librarian.toml on that branch" "$kind, $file: says what to do"
+            assert_equals "0" "$(polls)" "$kind, $file: and stops before polling"
+        done
+        # With a librarian.toml at the base, that is the one source.
+        command printf '%s\n' "$GATE_TOML" >"$CFG_MAIN/librarian.toml"
+        link_base "$kind"
         reset "$ONLY_BUILD"
-        # The PR's checkout has no such directory yet: only a link in the repo is read.
         run_cfg "$CFG_WT" -- 7 --level 2
-        if [ "$kind" = inside ]; then
-            assert_exit 8 "$RC" "a link inside the repo is followed"
-            assert_contains "$OUT" "$YML requires: Merge gate" "and its file announced"
-            continue
-        fi
-        assert_exit 0 "$RC" "$kind: no settings in the checkout either: nothing declared"
-        command mkdir -p "$CFG_WT/.claude"
-        command cp "$out/ci-wait.yml" "$CFG_WT/$YML"
-        reset "$ONLY_BUILD"
-        run_cfg "$CFG_WT" -- 7 --level 3
-        assert_exit 3 "$RC" "$kind: settings that only a checkout can read are refused"
-        assert_contains "$OUT" "is a symlink or a submodule" "$kind: says why"
-        assert_equals "0" "$(polls)" "$kind: and stops before polling"
+        assert_exit 8 "$RC" "$kind beside a librarian.toml: its gate is required"
+        assert_contains "$OUT" "ci-wait: .claude at origin/main is a submodule, or a symlink" "$kind: and the notice is printed"
     done
 }
 

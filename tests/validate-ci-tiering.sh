@@ -253,6 +253,34 @@ test_a_symlink_to_the_hosts_file_hides_nothing() {
     check_unusable "a commit whose librarian.toml is a symlink"
 }
 
+# .claude itself as a link, as ci-wait's 55-base-config.sh tests it in full.
+test_a_linked_claude_directory() {
+    fresh
+    command rmdir "$R/.claude"
+    command mkdir "$R/cfg"
+    command printf 'merge_gate_check: Tier gate\n' >"$R/cfg/ci-tiering.yml"
+    command ln -s cfg "$R/.claude"
+    g add -A
+    g commit -q -m x
+    run 1 --ref HEAD
+    check_yaml "a link inside the repo"
+    command mv "$R/cfg" "$WORK/$N/cfg"
+    command ln -sfn "$WORK/$N/cfg" "$R/.claude"
+    g add -A
+    g commit -q -m x
+    run 1 --ref HEAD
+    check_unusable "a link out of the repo"
+    assert_contains "$ERR" "put a librarian.toml on that branch" "and says what to do"
+    toml '[ci_tiering]\nmerge_gate_check = "New gate"\n'
+    g add -A
+    g commit -q -m x
+    run 1 --ref HEAD
+    assert_equals "0:New gate" "$RC:$(value merge_gate_check)" "beside a librarian.toml, that is used"
+    assert_contains "$ERR" "only librarian.toml is used" "with a notice"
+    run 1 --ref HEAD --quiet
+    assert_equals "0:" "$RC:$ERR" "that --quiet drops"
+}
+
 check_hidden() {
     assert_equals "4:" "$RC:$OUT" "$1: exit 4"
     assert_contains "$ERR" "rename it to librarian.toml" "$1: says what to do"
@@ -288,6 +316,7 @@ run_test test_a_gate_name_cannot_carry_a_command "a gate name that a shell would
 run_test test_refs "which commit --ref reads"
 run_test test_the_hosts_own_file_is_not_a_repos "a config directory that is a repo"
 run_test test_a_symlink_to_the_hosts_file_hides_nothing "a checkout that links to the host's file"
+run_test test_a_linked_claude_directory "a .claude that is a link"
 run_test test_the_hidden_name_is_refused ".librarian.toml is refused, never untiered"
 run_test test_usage "usage errors"
 

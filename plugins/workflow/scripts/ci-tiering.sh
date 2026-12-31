@@ -12,7 +12,8 @@
 #               origin/x means the remote-tracking ref, never a tag or a local branch
 #               of that name.
 #   --checkout  read the files in the working tree DIR, a checkout's root
-#   --quiet     do not say that the YAML file is deprecated
+#   --quiet     do not say that the YAML file is deprecated, or cannot be read beside a
+#               librarian.toml
 #
 # Stdout: nothing when the repo does not tier its CI. Otherwise a `# tiering: SOURCE`
 # line, then one `key: value` line per librarian.toml setting, then the YAML file as it
@@ -105,6 +106,7 @@ if [ -n "$ref" ]; then
         3) die 3 "$CR_WHY, so cannot tell how the repo tiers its CI — git fetch it and re-run" ;;
         *) die 4 "$CR_WHY — cannot tell how the repo tiers its CI" ;;
     esac
+    [ -z "$CR_NOTE" ] || [ "$quiet" = true ] || command printf 'ci-tiering: %s\n' "$CR_NOTE" >&2
     toml="$(toml_lines "$CR_ROWS")" || exit $?
     has_yaml="$CR_HAS_YAML"
     yaml="$CR_YAML"

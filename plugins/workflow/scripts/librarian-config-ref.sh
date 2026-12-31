@@ -35,24 +35,87 @@ cr_repo_value() {
     CR_VALUE="${row%$'\t'*}"
 }
 
+# cr_git ARGS… — git that never asks for input. A partial clone fetches a missing file when
+# it is read, and that fetch could prompt.
+cr_git() { command env GIT_TERMINAL_PROMPT=0 git "$@"; }
+
+# cr_read_yaml FULL SHOWN YAML — cr_read's part for the deprecated file, once CR_ROWS is
+# set. The checkout is never asked: it is the PR author's.
+cr_read_yaml() {
+    local full="$1" shown="$2" yaml="$3" dir="${3%/*}" entry tree
+    entry="$(cr_git ls-tree --full-tree "$full" "$dir" 2>/dev/null </dev/null)" || {
+        CR_WHY="cannot read $shown in this clone"
+        return 3
+    }
+    # MODE TYPE SHA<TAB>PATH. ls-tree does not look through a linked directory, so find
+    # the tree first. git follows a link only as far as it stays in the commit.
+    case "$entry" in
+        040000*)
+            tree="${entry%%$'\t'*}"
+            tree="${tree##* }"
+            ;;
+        120000*)
+            tree="$(command printf '%s\n' "$full:$dir" | cr_git cat-file --batch-check --follow-symlinks 2>/dev/null)" || tree=""
+            [[ "$tree" =~ ^[0-9a-f]+\ tree\  ]] && tree="${tree%% *}" || tree=""
+            ;;
+        160000*) tree="" ;;
+        *) return 0 ;;
+    esac
+    if [ -z "$tree" ]; then
+        # Nobody can tell from here whether the file exists.
+        CR_WHY="$dir at $shown is a submodule, or a symlink to no directory in the repo, so $yaml cannot be read"
+        if [ -n "$CR_ROWS" ]; then
+            CR_NOTE="$CR_WHY; only $CR_TOML is used"
+            CR_WHY=""
+            return 0
+        fi
+        CR_WHY="$CR_WHY; put a $CR_TOML on that branch"
+        return 4
+    fi
+    entry="$(cr_git ls-tree --full-tree "$tree" "${yaml##*/}" 2>/dev/null </dev/null)" || {
+        CR_WHY="cannot read $dir at $shown"
+        return 4
+    }
+    case "$entry" in
+        '') return 0 ;;
+        100*) ;;
+        120000*)
+            CR_WHY="$yaml at $shown is a symlink, which is not read; move its settings to $CR_TOML"
+            return 4
+            ;;
+        *)
+            CR_WHY="$yaml at $shown is not a file"
+            return 4
+            ;;
+    esac
+    entry="${entry%%$'\t'*}"
+    CR_HAS_YAML=true
+    CR_YAML="$(cr_git cat-file blob "${entry##* }" </dev/null)" || {
+        CR_WHY="cannot read $yaml at $shown"
+        return 4
+    }
+}
+
 # cr_read REF YAML — read librarian.toml and the deprecated file YAML at REF. Call it
 # bare: it answers in globals.
 #   CR_ROWS      the loader's `list` rows; empty when REF has no librarian.toml
 #   CR_HAS_YAML  true | false
 #   CR_YAML      the YAML file as it is
+#   CR_NOTE      on success, a warning for the caller to print, or empty
 #   CR_WHY       on failure, the reason
 # Returns 0 when read, whether the files are there or not; 3 when REF cannot be read in
 # this clone; 4 when a file is unusable. NEVER read 3 or 4 as "no settings".
 cr_read() {
-    local full="$1" shown="${1#refs/remotes/}" yaml="$2" names root copy dir found rc=0
+    local full="$1" shown="${1#refs/remotes/}" yaml="$2" names root copy rc=0
     CR_ROWS=""
     CR_HAS_YAML=false
     CR_YAML=""
+    CR_NOTE=""
     CR_WHY=""
     # Git tries tags and local branches before remote-tracking refs.
     case "$full" in origin/*) full="refs/remotes/$full" ;; esac
     # ls-tree tells a tree without the files (empty) from a ref it cannot read.
-    names="$(command git ls-tree --full-tree --name-only "$full" "$CR_TOML" ".$CR_TOML" "$yaml" 2>/dev/null)" || {
+    names="$(cr_git ls-tree --full-tree --name-only "$full" "$CR_TOML" ".$CR_TOML" 2>/dev/null </dev/null)" || {
         CR_WHY="cannot read $shown in this clone"
         return 3
     }
@@ -72,7 +135,7 @@ cr_read() {
                     return 4
                 }
                 # No trap: it would replace the one of the script that sources this.
-                if ! command git show "$full:$CR_TOML" >"$copy"; then
+                if ! cr_git show "$full:$CR_TOML" >"$copy" </dev/null; then
                     CR_WHY="cannot read $CR_TOML at $shown"
                     rc=4
                 elif ! CR_ROWS="$("${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list --repo-file "$copy")"; then
@@ -84,33 +147,5 @@ cr_read() {
             fi
             ;;
     esac
-    case "$names" in
-        *$'\n'"$yaml"$'\n'*)
-            CR_HAS_YAML=true
-            CR_YAML="$(command git show "$full:$yaml")" || {
-                CR_WHY="cannot read $yaml at $shown"
-                return 4
-            }
-            return 0
-            ;;
-    esac
-    # Not listed. ls-tree does not look through a directory that is a symlink or a
-    # submodule, so the file may still be there for a checkout.
-    dir="$(command git ls-tree --full-tree "$full" "${yaml%/*}" 2>/dev/null)" || {
-        CR_WHY="cannot read $shown in this clone"
-        return 3
-    }
-    case "$dir" in 120000* | 160000*) ;; *) return 0 ;; esac
-    found="$(command printf '%s\n' "$full:$yaml" | command git cat-file --batch-check --follow-symlinks 2>/dev/null)" || found=""
-    if [[ "$found" =~ ^[0-9a-f]+\ blob\  ]]; then
-        CR_HAS_YAML=true
-        CR_YAML="$(command git cat-file blob "${found%% *}")" || {
-            CR_WHY="cannot read $yaml at $shown"
-            return 4
-        }
-    elif [ -n "$root" ] && [ -e "$root/$yaml" ]; then
-        CR_WHY="cannot read $yaml at $shown: ${yaml%/*} is a symlink or a submodule that leads out of the repo; move the settings to $CR_TOML"
-        return 4
-    fi
-    return 0
+    cr_read_yaml "$full" "$shown" "$yaml"
 }
