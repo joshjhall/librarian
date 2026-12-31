@@ -171,6 +171,8 @@ run_fragment_test test_finish_again_after_a_later_release "release PR: --finish 
 run_fragment_test test_a_late_commit_keeps_its_branch "release PR: a commit pushed after the merge keeps its branch"
 run_fragment_test test_the_changelog_trailer_is_not_an_option "release PR: the changelog trailer is not a git option"
 run_fragment_test test_a_release_that_cannot_be_rebuilt_is_not_merged "release PR: a release that cannot be rebuilt is not merged"
+run_fragment_test test_a_pr_release_needs_gh "release PR: gh is needed before anything changes"
+run_fragment_test test_a_pr_that_is_not_listed_yet "release PR: a new PR that is not listed yet stops the run"
 run_fragment_test test_an_unreachable_origin_stops_a_release "release PR: an unreachable origin stops a release"
 run_fragment_test test_two_merge_bases_need_a_human "release PR: two merge bases need a human"
 run_fragment_test test_unknown_tiering_stops_the_release "release PR: a tiering that cannot be read stops the release"

@@ -61,7 +61,7 @@ case "$1 $2" in
                 "$1" "$st" "$merged" "$4" "$1" "$3" "$5"
         }
         rows="$(pr 6 OPEN f t o/fork)"
-        [ ! -f "$PR_SB/pr.state" ] ||
+        [ ! -f "$PR_SB/pr.state" ] || [ -f "$PR_SB/list_lags" ] ||
             rows="$rows,$(pr 7 "$(cat "$PR_SB/pr.state")" "$(cat "$PR_SB/pr.head")" "$(cat "$PR_SB/pr.merge" 2>/dev/null || echo test-merge)" o/r)"
         [ ! -f "$PR_SB/merged_too" ] || rows="$(pr 5 MERGED e e o/r),$rows,$(pr 4 MERGED e e o/r)"
         printf '[%s]\n' "$rows" | jq -r "$q"
@@ -753,6 +753,37 @@ test_a_refused_branch_can_be_pushed_later() {
     pr_git "$sb" push -q origin release/v1.2.4
     pr_release "$sb" --finish 1.2.4
     assert_equals "$(command cat "$sb.d/pr.merge")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "which completes the release: $OUT"
+}
+
+test_a_pr_release_needs_gh() {
+    pr_runnable || return 0
+    local sb dir
+    make_pr_sandbox sb pr-only
+    # Every tool on PATH but gh. The first of a name wins, as it does on PATH.
+    command mkdir "$sb.d/tools"
+    while IFS= read -r dir; do
+        [ ! -d "$dir" ] || command ln -s "$dir"/* "$sb.d/tools/" 2>/dev/null || true
+    done <<<"${PATH//:/$'\n'}"
+    command rm -f "$sb.d/tools/gh" "$sb.d/bin/gh"
+    PATH="$sb.d/tools" pr_auto "$sb" patch
+    refused_untouched "$sb" "gh is needed to release through a PR" "a host without gh"
+    assert_equals "" "$(pr_git "$sb" branch --list 'release/*')" "and no branch is made"
+    PATH="$sb.d/tools" pr_release "$sb" --finish 1.2.4
+    refused_untouched "$sb" "gh is needed to release through a PR" "--finish without gh"
+}
+
+test_a_pr_that_is_not_listed_yet() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/list_lags"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "the forge does not list the new PR yet: $OUT"
+    assert_contains "$OUT" "gh does not list the PR it opened for release/v1.2.4 yet" "says so"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and merges nothing"
+    command rm -f "$sb.d/list_lags"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "--finish completes it: $OUT"
 }
 
 test_an_unreachable_origin_stops_a_release() {
