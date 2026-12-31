@@ -130,6 +130,15 @@ allow_unverified_required: false'
     assert_contains "$OUT" ".claude/ci-wait.yml requires: Merge gate" "the names' file is announced"
     assert_contains "$OUT" "judging by workflow runs only (librarian.toml [ci_wait] allow_unverified_required = true)" "the opt-in's file is named"
 
+    # The other way round, as in a repo that has moved only the names.
+    cfg_base librarian.toml "$GATE_TOML" "$YML" 'allow_unverified_required: true'
+    reset 'PAT403'
+    runs "$SHA_A" "[$(run_json CI 2026-01-01T00:00:00Z completed success)]"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 0 "$RC" "names from librarian.toml, opt-in from the YAML file"
+    assert_equals "0" "$(val required_verified "$OUT")" "and the gate is marked unverified"
+    assert_contains "$OUT" "(.claude/ci-wait.yml allow_unverified_required: true)" "the YAML file is named for the opt-in"
+
     cfg_base librarian.toml "$(toml 'allow_unverified_required = false')" "$YML" 'required_checks: Merge gate
 allow_unverified_required: true'
     reset 'PAT403'
