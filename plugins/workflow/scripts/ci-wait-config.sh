@@ -81,7 +81,12 @@ cw_base_ref() {
     BASE_REF="refs/remotes/$remote/$base"
     [ -n "$base" ] && cw_git check-ref-format "$BASE_REF" 2>/dev/null ||
         die_config "gh pr view $pr returned no usable base branch: '$(excerpt "$(gh_diag)")'"
-    ! cw_git rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null 2>&1 || return 0
+    # show-ref takes the exact ref only. rev-parse alone would also accept a tag named
+    # refs/remotes/origin/main.
+    if cw_git show-ref --verify --quiet "$BASE_REF" 2>/dev/null &&
+        cw_git rev-parse --verify --quiet "$BASE_REF^{commit}" >/dev/null 2>&1; then
+        return 0
+    fi
     # A single-branch clone, or a base created since the last fetch. No --depth: it
     # would make a full clone shallow.
     err="$(bounded_run "$POLL_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 LC_ALL=C \

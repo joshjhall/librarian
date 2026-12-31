@@ -128,6 +128,15 @@ cr_read() {
     CR_WHY=""
     # Git tries tags and local branches before remote-tracking refs.
     case "$full" in origin/*) full="refs/remotes/$full" ;; esac
+    # Nor is a missing one replaced by a tag or a branch with its full name.
+    case "$full" in
+        refs/remotes/*)
+            command git show-ref --verify --quiet "$full" 2>/dev/null || {
+                CR_WHY="cannot read $shown in this clone"
+                return 3
+            }
+            ;;
+    esac
     # ls-tree tells a tree without the files (empty) from a ref it cannot read.
     names="$(cr_git ls-tree --full-tree --name-only "$full" "$CR_TOML" ".$CR_TOML" 2>/dev/null)" || {
         CR_WHY="cannot read $shown in this clone"

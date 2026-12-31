@@ -218,6 +218,9 @@ test_refs() {
     command mkdir -p "$R/sub"
     R="$R/sub" run 1 --ref origin/main
     assert_equals "base.yml" "$(value full_run_workflow)" "a branch and a tag do not shadow the remote ref, from a subdirectory"
+    g update-ref refs/tags/refs/remotes/origin/gone "$SHA"
+    run 1 --ref origin/gone
+    assert_equals "3:" "$RC:$OUT" "a tag with the ref's full name does not stand in for it"
     run 1 --ref origin/typo
     assert_equals "3:" "$RC:$OUT" "a ref this clone cannot read is exit 3"
     assert_contains "$ERR" "cannot read origin/typo" "and is named"

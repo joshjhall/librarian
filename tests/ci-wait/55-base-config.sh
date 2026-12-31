@@ -235,6 +235,16 @@ test_base_same_named_refs_are_not_read() {
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "the remote-tracking ref is the one read"
+    # Nor does one with the ref's full name stand in for a ref that is missing.
+    rc=0
+    { cfg_git update-ref refs/tags/refs/remotes/origin/main "$empty" &&
+        cfg_git update-ref refs/heads/refs/remotes/origin/main "$empty" &&
+        cfg_git update-ref -d refs/remotes/origin/main; } || rc=$?
+    assert_exit 0 "$rc" "only the lookalikes are left"
+    reset "$ONLY_BUILD"
+    run_cfg "$CFG_WT" -- 7 --level 3
+    assert_exit 3 "$RC" "they are not the base"
+    assert_contains "$OUT" "origin/main is not in this clone" "so it is fetched, which fails here"
 }
 
 test_base_other_names() {
