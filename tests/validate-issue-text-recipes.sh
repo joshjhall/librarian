@@ -149,13 +149,18 @@ test_live_files_post_from_files() {
     done <<EOF
 $FILES
 EOF
-    local si="$PLUGINS/workflow/skills/file-issue/SKILL.md"
+    local si="$PLUGINS/workflow/skills/file-issue/SKILL.md" f
     assert_equals "yes" "$(has_fixed "$si" 'gh issue edit {N} --add-label "{labels}" --body-file {dir}/body.md')" \
         "file-issue updates a GitHub body from a file"
     assert_equals "yes" "$(has_fixed "$si" 'glab api -X PUT projects/:id/issues/{N} -F description=@{dir}/body.md')" \
         "file-issue updates a GitLab body from a file"
     assert_equals "yes" "$(has_fixed "$PLUGINS/workflow/agents/issue-filer.md" 'premise-check.sh exists --title-file {dir}/title.txt')" \
         "issue-filer checks for duplicates from the title file"
+    # A write can fail, so the ignore rule must exist before the text it hides.
+    for f in $FILES; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'write `*` to `{dir}/.gitignore` first')" \
+            "$f writes .gitignore before the title and body"
+    done
     # The agent preloads the skill, whose cleanup step the bash-guard hook denies it.
     assert_equals "yes" "$(has_fixed "$si" 'A subagent skips')" \
         "file-issue tells a subagent to skip the rm"

@@ -87,9 +87,9 @@ Denied:
 
    `Write` needs an absolute path, so put the current directory in front of `{dir}` there.
 
-   With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
-   newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
-   which keeps git from picking the files up. If a write fails,
+   With the `Write` tool, write `*` to `{dir}/.gitignore` first, which keeps git from
+   picking the files up. Then write the title to `{dir}/title.txt` (one line, no
+   newline at the end) and the body to `{dir}/body.md`. If a write fails,
    report `action: "error"` and stop.
 
 1. **Check for duplicates**: run the shared premise checker — do NOT hand-roll a
@@ -141,7 +141,8 @@ Denied:
    drop an unknown label without an error, so name any difference in `reason`.
 
 1. **Leave the files** where they are. Git ignores them, and a subagent may not run
-   `rm` in the working tree. If the create command failed, name `{dir}` in `reason`.
+   `rm` in the working tree. If the issue was created, empty `{dir}/body.md` with
+   `Write`, so issue text does not pile up. If not, name `{dir}` in `reason`.
 
 1. **Return result** as a JSON object in a \`\`\`json fence.
 

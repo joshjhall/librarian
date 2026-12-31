@@ -110,9 +110,9 @@ only as an argument, so use the `api` commands here instead.
 
    `Write` needs an absolute path, so put the current directory in front of `{dir}` there.
 
-1. With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
-   newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
-   which keeps git from picking the files up. If a write fails, stop and report it.
+1. With the `Write` tool, write `*` to `{dir}/.gitignore` first, which keeps git from
+   picking the files up. Then write the title to `{dir}/title.txt` (one line, no
+   newline at the end) and the body to `{dir}/body.md`. If a write fails, stop and report it.
 
 1. After the issue is created or updated, remove what you wrote. A subagent skips
    this, because it may not run `rm` in the working tree:
@@ -141,7 +141,7 @@ retry: the issue may exist already.
 
 ### Step 3 — Apply
 
-Write the new body to `{dir}/body.md` and add the `.gitignore` (see § Title and Body Files), then:
+Add the `.gitignore`, then write the new body to `{dir}/body.md` (see § Title and Body Files), then:
 
 - GitHub: `gh issue edit {N} --add-label "{labels}" --body-file {dir}/body.md`
 - GitLab: `glab issue update {N} --label "{labels}"`, then

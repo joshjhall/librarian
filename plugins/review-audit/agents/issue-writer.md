@@ -43,7 +43,8 @@ You receive a JSON payload in the task prompt containing:
 1. **If duplicate found**: Return a skip result (do not create)
 
 1. **If `create_label` is true**: Create the category label before filing. An
-   "already exists" error is fine: keep the label and its color.
+   "already exists" error is fine: keep the label and its color. `<category-label>`
+   is the `audit/*` entry of `labels`, never built from `category` or `scanner`.
    - GitHub: `gh label create "<category-label>" --color 1D76DB`
    - GitLab: `glab label create "<category-label>" --color '#1D76DB'`
 
@@ -57,9 +58,9 @@ You receive a JSON payload in the task prompt containing:
 
    `Write` needs an absolute path, so put the current directory in front of `{dir}` there.
 
-   With the `Write` tool, write the title to `{dir}/title.txt` (one line, no
-   newline at the end), the body to `{dir}/body.md`, and `*` to `{dir}/.gitignore`,
-   which keeps git from picking the files up. If a write fails,
+   With the `Write` tool, write `*` to `{dir}/.gitignore` first, which keeps git from
+   picking the files up. Then write the title to `{dir}/title.txt` (one line, no
+   newline at the end) and the body to `{dir}/body.md`. If a write fails,
    return `action: "error"` and stop.
 
 1. **Create the issue** from those files.
@@ -85,7 +86,8 @@ You receive a JSON payload in the task prompt containing:
    unknown label without an error, so name any difference in `reason`.
 
 1. **Leave the files** where they are. Git ignores them, and a subagent may not run
-   `rm` in the working tree. If the create command failed, name `{dir}` in `reason`.
+   `rm` in the working tree. If the issue was created, empty `{dir}/body.md` with
+   `Write`, so finding text does not pile up. If not, name `{dir}` in `reason`.
 
 1. **Return result** as a JSON object in a \`\`\`json fence
 
