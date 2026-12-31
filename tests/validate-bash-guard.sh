@@ -509,6 +509,10 @@ x=$(git status 2>/dev/null)
 ls >/dev/null|cat
 ls &>/dev/null&
 ls > /tmp/log; pwd
+cat >/dev/null<<X
+ls >/dev/null>&2
+x=`ls 2>/dev/null`
+x=`ls 2>/dev/null`; pwd
 EOF
     while IFS= read -r cmd; do
         assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $cmd"
@@ -523,6 +527,12 @@ echo x > /dev/null.py
 echo x > /tmp/a\;b/../../repo/f
 echo x > /tmp/$(id)/../../repo/f
 echo x > /tmp/"a;b"/../../repo/f
+echo x > /tmp/'a;b'/../../repo/f
+echo x > /tmp/`id;true`/../../repo/f
+ls >/dev/null>tracked.py
+cat >tracked.py<<X
+x=`ls 2>/dev/null; echo x >tracked.py`
+echo x >/dev/null`echo .py`
 EOF
 }
 

@@ -704,10 +704,11 @@ case "$norm_redir" in
             _rest="${_rest#&}"                         # `>&2` fd-dup, or `>&file`
             _rest="${_rest#"${_rest%%[![:space:]]*}"}" # trim leading spaces
             _tgt="${_rest%%[[:space:]]*}"              # token up to next whitespace
-            # A separator ends the token too: `2>/dev/null; ls`, `2>&1)` (#1889).
+            # A separator or another redirect ends the token too: `2>/dev/null; ls`,
+            # `2>&1)`, `>/dev/null<<EOF` (#1889). The loop reaches a later `>` itself.
             # After an escape, quote or expansion it may be part of the name, and
             # cutting there would hide a later `..`, so keep that token whole.
-            _cut="${_tgt%%[;|&)]*}"
+            _cut="${_tgt%%[;|&)<>]*}"
             case "$_cut" in
                 *[\\\"\'\`\$]*) ;;
                 *) _tgt="$_cut" ;;
@@ -716,6 +717,8 @@ case "$norm_redir" in
             case "$_tgt" in
                 [0-9]) continue ;;     # `2>`/`>&1` fd number, not a file
                 /dev/null) continue ;; # discards output, writes nothing (#1889)
+                # The same, closing a backtick substitution: x=`ls 2>/dev/null`; pwd
+                /dev/null\` | /dev/null\`[\;\|\&\)]*) continue ;;
             esac
             is_scratch "$_tgt" || {
                 redir_bad=0

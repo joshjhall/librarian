@@ -204,7 +204,8 @@ glab issue list --opened --label "{audit label}" --search "{search_path}"
 If a matching issue exists (same label + overlapping files):
 
 - **Skip creation** and note it in the report summary
-- Optionally **add a comment** to the existing issue with updated findings
+- Optionally **add a comment** to the existing issue with updated findings. On
+  GitLab, a comment line that starts with `/` needs the same `>` and a space
 
 ---
 

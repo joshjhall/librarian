@@ -9,8 +9,9 @@
 #
 # RULE. For those two agent types, DENY a write unless the target is a file directly
 # inside an existing `.claude/tmp/issue-text.*` directory. The directory is compared
-# by its PHYSICAL path, so a symlinked directory does not pass. A `..` segment, a
-# target that is itself a symlink, and a target this hook cannot read all deny.
+# by its PHYSICAL path, so a symlinked `issue-text.*` directory does not pass. A
+# checkout whose `.claude` or `.claude/tmp` is a symlink still works. A `..` segment,
+# a target that is itself a symlink, and a target this hook cannot read all deny.
 # Every other agent, and the main session, is allowed without output.
 #
 # The rule is not anchored to the session's cwd: any directory of that shape is
@@ -127,7 +128,15 @@ _in_scratch() {
     case "${_is_dir%/*}" in
         */.claude/tmp) return 0 ;;
     esac
-    return 1
+    # `.claude` or `.claude/tmp` may itself be a symlink. Then the path as written must
+    # have the right shape, and its last directory must really be in that tmp.
+    _is_written="${_is_path%/*}"
+    case "${_is_written%/*}" in
+        */.claude/tmp) ;;
+        *) return 1 ;;
+    esac
+    _is_tmp="$(cd -P -- "${_is_written%/*}/" 2>/dev/null && pwd -P)" || return 1
+    [ "$_is_dir" = "$_is_tmp/${_is_written##*/}" ]
 }
 
 if _in_scratch "$target"; then

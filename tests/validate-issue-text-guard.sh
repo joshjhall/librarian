@@ -36,6 +36,11 @@ command mkdir -p "$SCRATCH/nested" "$REPO/src" "$REPO/.claude/tmp/other" \
 command ln -s "$REPO/src" "$REPO/.claude/tmp/issue-text.link"
 command ln -s "$REPO/src/app.py" "$SCRATCH/link.md"
 command ln -s "$REPO/src/new.py" "$SCRATCH/dangling.md"
+# A checkout whose .claude/tmp is a symlink to another place.
+LINKED="$WORKDIR/linked"
+command mkdir -p "$LINKED/.claude" "$WORKDIR/volume/issue-text.Vol1" "$WORKDIR/elsewhere/issue-text.out"
+command ln -s "$WORKDIR/volume" "$LINKED/.claude/tmp"
+command ln -s "$WORKDIR/elsewhere/issue-text.out" "$WORKDIR/volume/issue-text.out"
 command ln -s "$REAL_BASH" "$WORKDIR/nojq-bin/bash"
 
 AGENTS="issue-filer workflow:issue-filer issue-writer review-audit:issue-writer"
@@ -85,6 +90,8 @@ test_recipe_writes_allowed() {
         done
         assert_equals "allow" "$(decide "$(payload "$agent" .claude/tmp/issue-text.AbC123/body.md)")" \
             "$agent may use a path relative to the cwd"
+        assert_equals "allow" "$(decide "$(payload "$agent" "$LINKED/.claude/tmp/issue-text.Vol1/body.md")")" \
+            "$agent may write when .claude/tmp is a symlink"
     done
 }
 
@@ -111,6 +118,9 @@ $REPO/.claude/tmp/issue-text./body.md|a directory with no suffix
 $REPO/.claude/tmp/other/body.md|another scratch directory
 $REPO/issue-text.x/body.md|the directory name outside .claude/tmp
 $SCRATCH/|the directory itself
+$LINKED/.claude/tmp/issue-text.out/body.md|a symlinked directory inside a symlinked tmp
+$LINKED/.claude/tmp/other.md|a file directly in a symlinked tmp
+$WORKDIR/volume/issue-text.Vol1/body.md|the directory a symlinked tmp points to, by its own path
 EOF
     done
 }

@@ -167,6 +167,9 @@ EOF
             '**On GitLab, put `>` and a space before every body line that starts with `/`')" \
             "$f keeps GitLab quick actions out of the body"
     done
+    assert_equals "yes" "$(has_fixed "$PLUGINS/review-audit/skills/codebase-audit/issue-templates.md" \
+        'GitLab, a comment line that starts with `/` needs the same `>` and a space')" \
+        "issue-templates.md keeps GitLab quick actions out of a comment too"
     # The placeholder allowlist trusts label tokens, so each file must state the check
     # and its action. An action is pinned per source line, because has_fixed is grep -F.
     local pin
