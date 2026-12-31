@@ -1178,3 +1178,30 @@ test_launch_print_quotes_worktree_path() {
     got="$(command awk 'on { print; exit } $0 == "-c" { on = 1 }' "$sb/argv.log" 2>/dev/null || true)"
     assert_equals "$repo/.worktrees/issue-5" "$got" "the pasted line opens exactly the worktree"
 }
+
+# tmux expands formats in the `-c` directory, so each `#` in a repo path must reach
+# it escaped, from the printed line and from `launch` alike (#1893). A run directly
+# before `[` is the exception: tmux keeps that run as it is. 118 checks the same
+# shapes against a real tmux. No `:` in the path: run_launch_auth puts its stub dir
+# on PATH, where a `:` splits it and the real tmux and claude would run.
+test_launch_escapes_tmux_formats_in_worktree_path() {
+    local sb repo want got
+    new_sandbox sb
+    plant_tmux_stub "$sb"
+    repo="$sb/"'a#Sb#{pid}##c#[d##[e#(id)#'
+    want="$sb/"'a##Sb##{pid}####c#[d##[e##(id)##/.worktrees/issue-7'
+    command mkdir -p "$repo"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$repo" init -q 2>/dev/null || return 1
+
+    run_in "$repo" "$LAUNCH" print 7
+    assert_exit 0 "$RUN_RC" "print exits 0 in a repo with # in its path"
+    TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_ARGV_LOG="$sb/print.log" \
+        command sh -c "$(command printf '%s\n' "$RUN_OUT" | command grep '^tmux new-session')" >/dev/null 2>&1 || true
+    got="$(command awk 'on { print; exit } $0 == "-c" { on = 1 }' "$sb/print.log" 2>/dev/null || true)"
+    assert_equals "$want" "$got" "the pasted line escapes # for tmux"
+
+    run_launch_auth "$repo" OP_SECRETS_CACHE="$sb/no-such-cache" TMUX_STUB_ARGV_LOG="$sb/launch.log"
+    assert_exit 0 "$RUN_RC" "launch dispatches in a repo with # in its path"
+    got="$(command awk 'on { print; exit } $0 == "-c" { on = 1 }' "$sb/launch.log" 2>/dev/null || true)"
+    assert_equals "$want" "$got" "the direct launch escapes # for tmux"
+}
