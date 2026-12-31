@@ -143,9 +143,14 @@ pr_route_steps() {
 # newer release of the same version, and the old merge must not be tagged as it.
 _pr_find() {
     local row at here
-    row="$(bounded_run "$RELEASE_CALL_BOUND" gh pr list --head "$1" --base "$RELEASE_BASE_BRANCH" --state all \
-        --json number,state,headRefOid,mergeCommit,url,isCrossRepository \
-        --jq '[.[] | select(.isCrossRepository == false and .state != "CLOSED")] | sort_by(.state != "OPEN")[0] // empty | "\(.number) \(.state) \(.headRefOid) \(.mergeCommit.oid // "-") \(.url)"')" ||
+    # `head=OWNER:BRANCH` filters on the forge. `gh pr list` filters after its limit, so PRs
+    # from forks could crowd the real one out. An open PR's merge_commit_sha is no merge.
+    row="$(bounded_run "$RELEASE_CALL_BOUND" gh api \
+        "repos/{owner}/{repo}/pulls?head={owner}:$1&base=$RELEASE_BASE_BRANCH&state=all&per_page=100" \
+        --jq '[.[] | select(.head.repo.full_name == .base.repo.full_name and (.state == "open" or .merged_at != null))]
+            | sort_by(.state != "open")[0] // empty
+            | if .state == "open" then "\(.number) OPEN \(.head.sha) - \(.html_url)"
+              else "\(.number) MERGED \(.head.sha) \(.merge_commit_sha) \(.html_url)" end')" ||
         _pr_die 1 "gh cannot list the PRs of $1"
     PR_NUM="" PR_STATE="" PR_HEAD="" PR_MERGE="" PR_URL=""
     [ -z "$row" ] || read -r PR_NUM PR_STATE PR_HEAD PR_MERGE PR_URL <<<"$row"

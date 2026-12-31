@@ -38,18 +38,6 @@ for a in "$@"; do
 done
 origin="$PR_SB/origin.git"
 case "$1 $2" in
-    "pr list")
-        fork='{"number":6,"state":"OPEN","headRefOid":"f","mergeCommit":null,"url":"https://x/6","isCrossRepository":true}'
-        rows="$fork"
-        if [ -f "$PR_SB/pr.state" ]; then
-            merge=null
-            [ ! -f "$PR_SB/pr.merge" ] || merge="{\"oid\":\"$(cat "$PR_SB/pr.merge")\"}"
-            rows="$rows,{\"number\":7,\"state\":\"$(cat "$PR_SB/pr.state")\",\"headRefOid\":\"$(cat "$PR_SB/pr.head")\",\"mergeCommit\":$merge,\"url\":\"https://x/7\",\"isCrossRepository\":false}"
-        fi
-        [ ! -f "$PR_SB/merged_too" ] ||
-            rows="{\"number\":5,\"state\":\"MERGED\",\"headRefOid\":\"e\",\"mergeCommit\":{\"oid\":\"e\"},\"url\":\"https://x/5\",\"isCrossRepository\":false},$rows"
-        printf '[%s]\n' "$rows" | jq -r "$q"
-        ;;
     "pr create")
         git -C "$origin" rev-parse "refs/heads/$head" >"$PR_SB/pr.head" || exit 1
         [ ! -f "$PR_SB/foreign_head" ] || git -C "$origin" rev-parse refs/heads/main >"$PR_SB/pr.head"
@@ -60,6 +48,22 @@ case "$1 $2" in
         [ ! -f "$PR_SB/merge_refused" ] || exit 1
         [ "$pin" = "$(cat "$PR_SB/pr.head")" ] || exit 1
         "$PR_SB/merge.sh"
+        ;;
+    "api repos/{owner}/{repo}/pulls?"*)
+        # The forge filters by head owner. A fork can have the owner's name in an organization.
+        [[ "$2" == *"?head={owner}:release/v"*"&base=main&state=all"* ]] || exit 1
+        pr() { # NUMBER STATE HEAD-SHA MERGE-SHA HEAD-REPO
+            local st=closed merged=null
+            [ "$2" != OPEN ] || st=open
+            [ "$2" != MERGED ] || merged='"2026-01-01T00:00:00Z"'
+            printf '{"number":%s,"state":"%s","merged_at":%s,"merge_commit_sha":"%s","html_url":"https://x/%s","head":{"sha":"%s","repo":{"full_name":"%s"}},"base":{"repo":{"full_name":"o/r"}}}' \
+                "$1" "$st" "$merged" "$4" "$1" "$3" "$5"
+        }
+        rows="$(pr 6 OPEN f t o/fork)"
+        [ ! -f "$PR_SB/pr.state" ] ||
+            rows="$rows,$(pr 7 "$(cat "$PR_SB/pr.state")" "$(cat "$PR_SB/pr.head")" "$(cat "$PR_SB/pr.merge" 2>/dev/null || echo test-merge)" o/r)"
+        [ ! -f "$PR_SB/merged_too" ] || rows="$(pr 5 MERGED e e o/r),$rows"
+        printf '[%s]\n' "$rows" | jq -r "$q"
         ;;
     "api "*)
         [ -f "$PR_SB/forge_answers" ] || exit 1
