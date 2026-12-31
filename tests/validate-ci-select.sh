@@ -577,6 +577,11 @@ test_label_step_reruns_an_unknown_mode_once() {
         expect_label "$m, attempt 1" 0 1 "Re-ran run 22" "$(label_step completed failure 1 "$(leg_job full),$(leg_job "$m")")"
         expect_label "$m, attempt 2" 1 0 "not re-run" "$(label_step completed failure 2 "$(leg_job full),$(leg_job "$m")")"
     done
+    # A leg name with no mode field at all must count as unknown, not drop out and
+    # leave the other legs reading full.
+    m='{"name":"Skill/agent quality gates (10-a)","conclusion":"failure"}'
+    expect_label "no mode field, attempt 1" 0 1 "Re-ran run 22" "$(label_step completed failure 1 "$(leg_job full),$m")"
+    expect_label "no mode field, attempt 2" 1 0 "not re-run" "$(label_step completed failure 2 "$(leg_job full),$m")"
     expect_label "no leg, attempt 1" 0 1 "Re-ran run 22" "$(label_step completed failure 1 '{"name":"Merge gate","conclusion":"failure"}')"
 }
 

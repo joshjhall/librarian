@@ -132,9 +132,9 @@ jobs:
           fi
           # A failed re-run call is fine ONLY when a newer attempt exists: someone
           # else (ci-full-run.sh, a human) re-ran it first, or this call landed and
-          # its answer was lost (#1462). Allow it 30s
-          # to show, since the new number may lag the call. It is not waited on,
-          # so its mode is unknown: "Re-run failed jobs" keeps a narrowed selection.
+          # its answer was lost (#1462). Allow it 30s to show, since the new number
+          # may lag the call. It is not waited on, so its mode is unknown: "Re-run
+          # failed jobs" keeps a narrowed selection.
           if ! gh run rerun "$run_id" --repo "$REPO"; then
             for _ in 1 2 3 4 5 6 7; do
               now="$(gh run view "$run_id" --repo "$REPO" --json attempt --jq .attempt)" || now=""
