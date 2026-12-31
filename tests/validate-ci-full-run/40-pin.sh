@@ -48,6 +48,13 @@ test_late_head_is_waited_for() {
     assert_exit 4 "$RC" "a head that never shows is exit 4 without --head-wait too"
     assert_equals "3" "$(gh_log | command grep -c 'headRefOid,headRefName')" "the default bound is applied"
     assert_contains "$OUT" "after waiting up to 30s" "the default wait is 30s"
+    # 0 means do not wait: one read, no nap.
+    reset "[$NARROWED_RED]"
+    command printf '%s\n' "$SHA_B" >"$SB/state/heads"
+    run_cfr --head-wait 0
+    assert_exit 4 "$RC" "--head-wait 0 reports another head at once"
+    assert_equals "1" "$(gh_log | command grep -c 'headRefOid,headRefName')" "after one read"
+    assert_not_contains "$(gh_log)" "sleep" "and no nap"
 }
 
 test_no_pull_request_run_fails_loud() {
