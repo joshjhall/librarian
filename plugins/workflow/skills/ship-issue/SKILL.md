@@ -201,7 +201,8 @@ git fetch origin '{base}'
 <skill-base-dir>/../../scripts/delivery-policy.sh routes --base 'origin/{base}'
 ```
 
-On any exit but `0`, deliver nothing: report its message and stop for a human.
+On any exit but `0`, such as with no `origin`, push nothing and report its message. At
+L1–L2 Option 3 (commit only) is the one route left; at L3–L4 stop for a human.
 
 Apply this precedence (first match wins):
 

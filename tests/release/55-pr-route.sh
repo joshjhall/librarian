@@ -84,7 +84,8 @@ STUB
     command chmod +x "$s/bin/gh" "$s/merge.sh"
     command printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' >"$s/gitconfig"
     pr_git "$dir" init -q --bare "$s/origin.git"
-    command printf '#!/usr/bin/env bash\necho "$1" >>"%s/pushed"\n' "$s" >"$s/origin.git/hooks/update"
+    command printf '#!/usr/bin/env bash\ncase "$1" in refs/tags/*) [ ! -f "%s/tag_refused" ] || exit 1 ;; esac\necho "$1" >>"%s/pushed"\n' \
+        "$s" "$s" >"$s/origin.git/hooks/update"
     command chmod +x "$s/origin.git/hooks/update"
     pr_git "$dir" init -q "$dir"
     pr_git "$dir" add -A
@@ -661,6 +662,54 @@ test_a_release_that_cannot_be_rebuilt_is_not_merged() {
     assert_exit 1 "$RC" "no verdict is not 'only a release': $OUT"
     assert_contains "$OUT" "cannot tell whether" "says so"
     assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+}
+
+# The head is a release of A and undoes B, and main has both.
+test_two_merge_bases_need_a_human() {
+    pr_runnable || return 0
+    local sb base a b
+    make_pr_sandbox sb pr-only
+    base="$(pr_git "$sb" rev-parse HEAD)"
+    : >"$sb.d/merge_refused"
+    pr_auto "$sb" patch
+    a="$(pr_git "$sb" commit-tree "$base^{tree}" -p "$base" -m a)"
+    b="$(pr_git "$sb" commit-tree "$base^{tree}" -p "$base" -m b)"
+    pr_git "$sb" push -q origin "$(pr_git "$sb" commit-tree "$base^{tree}" -p "$a" -p "$b" -m both):refs/heads/main"
+    pr_git "$sb" commit-tree 'release/v1.2.4^{tree}' -p "$a" -p "$b" -m "release of a" >"$sb.d/pr.head"
+    pr_git "$sb" push -q -f origin "$(command cat "$sb.d/pr.head"):refs/heads/release/v1.2.4"
+    command rm -f "$sb.d/merge_refused" "$sb.d/gh.log"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 3 "$RC" "a human must merge: $OUT"
+    assert_contains "$OUT" "more than one merge base" "says why"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and it is not merged"
+}
+
+test_unknown_tiering_stops_the_release() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    command printf '#!/usr/bin/env bash\nexit 3\n' >"$sb/plugins/workflow/scripts/ci-tiering.sh"
+    pr_git "$sb" commit -q -am "tiering that cannot be read"
+    pr_git "$sb" push -q origin main
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "a narrowed run may be all there is: $OUT"
+    assert_contains "$OUT" "narrows its CI" "says so"
+    assert_true "[ ! -e '$sb.d/ci.log' ]" "no CI result is asked for"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+}
+
+test_a_refused_tag_can_be_pushed_later() {
+    pr_runnable || return 0
+    local sb
+    make_pr_sandbox sb pr-only
+    : >"$sb.d/tag_refused"
+    pr_auto "$sb" patch
+    assert_exit 1 "$RC" "origin refuses the tag: $OUT"
+    assert_contains "$OUT" "Try again: bin/release.sh --finish 1.2.4" "says how to go on"
+    assert_equals "$(command cat "$sb.d/pr.head")" "$(origin_ref "$sb" refs/heads/release/v1.2.4)" "the release branch stays"
+    command rm -f "$sb.d/tag_refused"
+    pr_release "$sb" --finish 1.2.4
+    assert_equals "$(command cat "$sb.d/pr.merge")" "$(origin_ref "$sb" 'refs/tags/v1.2.4^{}')" "then the tag is pushed: $OUT"
 }
 
 test_an_unreachable_origin_stops_a_release() {

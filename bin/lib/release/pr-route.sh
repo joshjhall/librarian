@@ -207,7 +207,13 @@ _pr_release_tree() {
 # trees, not a diff's text, so no content, file mode or diff setting can hide a change.
 _pr_only_a_release() {
     local from want got
-    from="$(git merge-base "$1" "$PR_HEAD")" && got="$(git rev-parse --verify --quiet "$PR_HEAD^{tree}")" &&
+    from="$(git merge-base --all "$1" "$PR_HEAD")" || _pr_die 1 "cannot tell what $PR_URL is based on"
+    # A head built on two could be a release of one of them and undo what the other brought.
+    [ "$from" = "${from%%$'\n'*}" ] || {
+        command echo "$PR_URL has more than one merge base" >&2
+        return 1
+    }
+    got="$(git rev-parse --verify --quiet "$PR_HEAD^{tree}")" &&
         want="$(_pr_release_tree "$from" "$2")" && [ -n "$want" ] ||
         _pr_die 1 "cannot tell whether $PR_URL is only a release"
     [ "$want" != "$got" ] || return 0
