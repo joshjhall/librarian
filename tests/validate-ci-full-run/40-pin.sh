@@ -46,7 +46,8 @@ test_late_head_is_waited_for() {
     echo 10 >"$SB/state/clock-step"
     run_cfr
     assert_exit 4 "$RC" "a head that never shows is exit 4 without --head-wait too"
-    assert_equals "3" "$(gh_log | command grep -c 'headRefOid,headRefName')" "the default wait is 30s"
+    assert_equals "3" "$(gh_log | command grep -c 'headRefOid,headRefName')" "the default bound is applied"
+    assert_contains "$OUT" "after waiting up to 30s" "the default wait is 30s"
 }
 
 test_no_pull_request_run_fails_loud() {
