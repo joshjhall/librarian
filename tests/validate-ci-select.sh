@@ -480,6 +480,7 @@ seen() { grep -c "^$1" "$LBL/calls"; }
 case "$verb" in
     "run list") jq --arg f "$fields" "$cut map(cut)" "$LBL/list.json" | jq -r "$prog" ;;
     "run view")
+        [ "$(seen 'run view')" -gt "$BAD_VIEWS" ] || exit 1
         edit=.
         [ "$(seen 'run watch')" -ge "$WATCHES" ] || edit='.status = "in_progress" | .conclusion = ""'
         if [ "$(seen 'run rerun')" -gt 0 ]; then
@@ -510,6 +511,7 @@ leg_job() {
 #   WATCHES    the run reads in_progress until watched this many times (default 1)
 #   WATCH_RC, RERUN_RC   exit codes of `run watch` and `run rerun`
 #   RACED_TO   the attempt someone else started; shows after RACE_LAG sleeps (0)
+#   BAD_VIEWS  this many first reads of the run fail (0)
 #   LOST_VIEW  non-empty: every read after the re-run call fails
 label_step() {
     local rc=0 o body
@@ -520,7 +522,8 @@ label_step() {
     command printf '{"status":"%s","conclusion":"%s","attempt":%s,"jobs":[%s]}\n' "$1" "$2" "$3" "$4" >"$LBL/view.json"
     o="$(env -uBASH_ENV PATH="$LBL/bin:$PATH" LBL="$LBL" WATCH_RC="${WATCH_RC:-0}" \
         WATCHES="${WATCHES:-1}" RERUN_RC="${RERUN_RC:-0}" RACED_TO="${RACED_TO:-}" \
-        RACE_LAG="${RACE_LAG:-0}" LOST_VIEW="${LOST_VIEW:-}" GH_TOKEN=x REPO=o/r HEAD_SHA=abc123 \
+        RACE_LAG="${RACE_LAG:-0}" LOST_VIEW="${LOST_VIEW:-}" BAD_VIEWS="${BAD_VIEWS:-0}" \
+        GH_TOKEN=x REPO=o/r HEAD_SHA=abc123 \
         GITHUB_STEP_SUMMARY="$LBL/summary" "$REAL_BASH" -e -c "$body" 2>&1)" || rc=$?
     command printf '%s\nrc=%s\n' "$o" "$rc"
 }
@@ -585,6 +588,10 @@ test_label_step_leaves_other_runs_alone() {
     expect_label "green run" 0 0 "already passed" "$(label_step completed success 1 "$narrowed")"
     expect_label "no run" 1 0 "No pull_request ci.yml run on abc123" "$(LIST='[]' label_step completed failure 1 "$narrowed")"
     expect_label "watch ends early" 1 0 "still 'in_progress' after the watch" "$(label_step in_progress "" 1 "$narrowed")"
+    assert_equals "3" "$(command grep -c '^sleep 30' "$LBL/calls")" "with a pause after each try"
+    expect_label "one read fails" 0 1 "Re-ran run 22" "$(BAD_VIEWS=1 label_step completed failure 1 "$narrowed")"
+    expect_label "every read fails" 1 0 "still 'unreadable' after the watch" \
+        "$(BAD_VIEWS=9 label_step completed failure 1 "$narrowed")"
     expect_label "watch errors, run unfinished" 1 0 "still 'queued' after the watch" \
         "$(WATCH_RC=1 label_step queued "" 1 "$narrowed")"
     expect_label "watch errors, run finished" 0 1 "Re-ran run 22" "$(WATCH_RC=1 label_step completed failure 1 "$narrowed")"
@@ -603,7 +610,7 @@ test_label_workflow_survives_a_rerun_race() {
     narrowed="$(leg_job narrowed)"
     expect_label "lost the race" 0 1 "was already re-run (attempt 2)" \
         "$(RERUN_RC=1 RACED_TO=2 label_step completed failure 1 "$narrowed")"
-    assert_contains "$(command cat "$LBL/summary")" "already started" "the job summary says who re-ran it"
+    assert_contains "$(command cat "$LBL/summary")" "If that attempt is narrowed, re-add the label" "the job summary does not claim that attempt is full"
     expect_label "lost the race, attempt lags" 0 1 "was already re-run (attempt 2)" \
         "$(RERUN_RC=1 RACED_TO=2 RACE_LAG=3 label_step completed failure 1 "$narrowed")"
     # Someone re-ran it right after the first watch ended: follow that attempt.

@@ -103,12 +103,14 @@ jobs:
           # Wait out an in-flight attempt; --exit-status is off on purpose, a
           # red narrowed run is exactly what gets re-run. Completion is checked,
           # not assumed: the watch may have errored, or someone may have re-run the
-          # run just after it ended. Watching again follows that new attempt.
+          # run just after it ended. Watching again follows that new attempt, after a
+          # pause so that one brief API error cannot use up every try.
           for _ in 1 2 3; do
-            gh run watch "$run_id" --repo "$REPO" --interval 30 >/dev/null || true
-            verdict="$(read_run)"
+            gh run watch "$run_id" --repo "$REPO" --interval 60 >/dev/null || true
+            verdict="$(read_run)" || verdict="unreadable - unknown 0"
             read -r status conclusion mode attempt <<<"$verdict"
             [ "$status" != "completed" ] || break
+            sleep 30
           done
           if [ "$status" != "completed" ]; then
             echo "::error::Run ${run_id} is still '${status}' after the watch; not re-running an in-flight run. Re-add the label once it finishes."
@@ -129,14 +131,15 @@ jobs:
           fi
           # A refused re-run is fine ONLY when someone else (ci-full-run.sh, a
           # human) re-ran it first: the attempt then moves (#1462). Allow it 30s
-          # to show, since the new number may lag the refusal.
+          # to show, since the new number may lag the refusal. It is not waited on,
+          # so its mode is unknown: "Re-run failed jobs" keeps a narrowed selection.
           if ! gh run rerun "$run_id" --repo "$REPO"; then
             for _ in 1 2 3 4 5 6 7; do
               now="$(gh run view "$run_id" --repo "$REPO" --json attempt --jq .attempt)" || now=""
               if [ "${now:-0}" -gt "$attempt" ]; then
-                echo "Run ${run_id} on ${HEAD_SHA} was already re-run (attempt ${now}); nothing more to do."
-                echo "### Full CI run already started" >>"$GITHUB_STEP_SUMMARY"
-                echo "Someone else re-ran run ${run_id} on \`${HEAD_SHA}\` first (attempt ${now})." >>"$GITHUB_STEP_SUMMARY"
+                echo "Run ${run_id} on ${HEAD_SHA} was already re-run (attempt ${now}). If that attempt is narrowed, re-add the label once it finishes."
+                echo "### Already re-run by someone else" >>"$GITHUB_STEP_SUMMARY"
+                echo "Someone else re-ran run ${run_id} on \`${HEAD_SHA}\` first (attempt ${now}). If that attempt is narrowed, re-add the label once it finishes." >>"$GITHUB_STEP_SUMMARY"
                 exit 0
               fi
               sleep 5
