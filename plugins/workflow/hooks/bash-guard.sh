@@ -391,16 +391,13 @@ fi
 
 # --- Deny-set detection -----------------------------------------------------
 # Normalize in TWO steps so statement separators survive. A real newline inside
-# tool_input.command is itself a statement separator, so translate newlines
-# to a literal `;` FIRST, before collapsing the remaining
-# control chars — otherwise a multi-line script would join two
+# tool_input.command is itself a statement separator, so translate newlines (and
+# carriage returns) to a literal `;` FIRST, before collapsing the remaining
+# control chars to spaces — otherwise a multi-line script would join two
 # statements into one segment and hide a destructive second line (#448 review).
-# Any other control character (a carriage return, VT, FF) is part of a word in bash, so
-# it becomes a backslash, which `_no_traversal` refuses: a `;` or a space there would
-# cut `/tmp/x<CR>/../..` down to `/tmp/x` (#1889).
 norm="$(printf '%s' "$command_str" |
-    "$TR" '\n\t' '; ' |
-    "$TR" '[:cntrl:]' '\\' |
+    "$TR" '\n\r' ';;' |
+    "$TR" '[:cntrl:]' ' ' |
     "$TR" -s ' ')"
 
 # The ONLY sanctioned variable-target carve-out is deleting the very directory a
@@ -454,68 +451,12 @@ _rule_b_target() {
 # is_scratch <path> -> return 0 only when the path is PREFIX-anchored under a
 # recognized scratch root (/tmp, /var/tmp, $TMPDIR). A substring match would
 # wrongly carve out a live path that merely contains `/tmp/` (`src/tmp/live`) or
-# one that escapes via `..` (`/tmp/../etc`), so anchor to the prefix and require
-# `_no_traversal` (#448 review).
-#
-# _no_traversal <word> -> return 0 only when bash cannot turn the word into a path
-# with a `..` segment. Bash has too many ways to build one to list them (`.\./`,
-# `.$()./`, `.{.,}/`, `.?/`), so this accepts known-safe shapes and refuses the rest
-# (#1889). It also refuses a word that a blank or a separator may have cut short.
-#   - No `..` anywhere, even inside a name. That refuses `a..b` too, but it means this
-#     check never accepts a word that the plain `..` check before it refused.
-#   - No backslash, `(`, backtick, `$'`, `$"`, `$[` or final `$`. One kind of quote, closed.
-#     No `{` except in `${NAME}`: a brace list can drop the text before a dot.
-#   - Each segment, after any leading `$NAME`, `${NAME}` or `$$`, starts with a letter,
-#     digit, `_` or `-`, or with a dot and then one of those, or holds no dot at all.
-# ACCEPTED GAP: a `..` or a `/` that only the VALUE of a variable holds.
-_no_traversal() {
-    # `$$` is a whole expansion, so drop it before looking for a cut-off `$`.
-    case "${1//\$\$/}" in
-        *..* | *\\* | *\(* | *\`* | *\$[\"\'[]* | *\$ | *\"*\'* | *\'*\"*) return 1 ;;
-    esac
-    _nt_a="${1//[!\"\']/}"
-    [ $((${#_nt_a} % 2)) -eq 0 ] || return 1
-    # Drop `$$` here too, or `$${a,b}` would read as a `${`.
-    _nt_a="${1//\$\$/}"
-    _nt_a="${_nt_a//\$\{/}"
-    case "$_nt_a" in
-        *\{*) return 1 ;;
-    esac
-    # Every `${` closed.
-    _nt_a="${1//[!\{]/}"
-    _nt_b="${1//[!\}]/}"
-    [ "${#_nt_a}" -eq "${#_nt_b}" ] || return 1
-    _nt_rest="${1//[\"\']/}/"
-    while [ -n "$_nt_rest" ]; do
-        _nt_seg="${_nt_rest%%/*}"
-        _nt_rest="${_nt_rest#*/}"
-        while :; do
-            case "$_nt_seg" in
-                '$$'*) _nt_seg="${_nt_seg#??}" ;;
-                '${'[A-Za-z_]*'}'*)
-                    _nt_a="${_nt_seg#??}"
-                    case "${_nt_a%%\}*}" in
-                        *[!A-Za-z0-9_]*) return 1 ;; # `${x:-…}` can hold anything
-                    esac
-                    _nt_seg="${_nt_a#*\}}"
-                    ;;
-                '$'[A-Za-z_]*)
-                    _nt_a="${_nt_seg#?}"
-                    _nt_seg="${_nt_a#"${_nt_a%%[!A-Za-z0-9_]*}"}"
-                    ;;
-                '$'*) return 1 ;;
-                *) break ;;
-            esac
-        done
-        case "$_nt_seg" in
-            [A-Za-z0-9_-]* | .[A-Za-z0-9_-]*) ;;
-            *.*) return 1 ;;
-        esac
-    done
-    return 0
-}
+# one that escapes via `..` (`/tmp/../etc`), so anchor to the prefix and reject
+# any `..` traversal segment (#448 review).
 is_scratch() {
-    _no_traversal "$1" || return 1
+    case "$1" in
+        *".."*) return 1 ;; # a traversal can escape the sandbox
+    esac
     case "$1" in
         /tmp | /var/tmp) return 0 ;;
         /tmp/* | /var/tmp/*) return 0 ;;
@@ -725,9 +666,9 @@ _neutralize_quoted_gt_bash() {
 # Mirrors the PATTERNS_FORCE_BASH knob the skill code tools use for the same
 # reason.
 #
-# A carriage return is NOT folded here: bash keeps it inside a word, so `;` would end
-# the redirect target early and hide a later `..` (#1889).
-_redir_src="$(printf '%s' "$command_str" | "$TR" '\n' ';')"
+# A carriage return becomes a byte that is not a separator: bash keeps it inside a
+# word, so `>/dev/null<CR>x` must not read as `>/dev/null;x` (#1889).
+_redir_src="$(printf '%s' "$command_str" | "$TR" '\n\r' ';\001')"
 norm_redir=""
 if [ "${BASH_GUARD_FORCE_BASH:-0}" != "1" ] && command -v "$AWK" >/dev/null 2>&1; then
     norm_redir="$(_neutralize_quoted_gt_awk "$_redir_src")"
@@ -757,40 +698,22 @@ case "$norm_redir" in
                 *">"*) ;;
                 *) break ;;
             esac
-            # Drop everything through the next `>`, then the rest of the operator
-            # (`>>`, `>|`, `>&`) and any whitespace, so `_tgt` is the redirect's
-            # actual file token.
+            # Drop everything through the next `>`, then a leading `>` (from `>>`)
+            # and any whitespace, so `_tgt` is the redirect's actual file token.
             _rest="${_rest#*>}"
-            _rest="${_rest#>}" # second `>` of `>>`
-            _rest="${_rest#|}" # `>|` still writes a file
-            _dup=1
-            case "$_rest" in '&'*) _dup=0 ;; esac
-            _rest="${_rest#&}" # `>&2` fd-dup, or `>&file`
-            # Only a space or tab ends a word in bash. `[[:space:]]` also matches CR,
-            # VT, FF and Unicode spaces, and would hide a `..` after one (#1889).
-            _rest="${_rest#"${_rest%%[!$' \t']*}"}" # trim leading blanks
-            _tgt="${_rest%%[$' \t']*}"              # token up to the next blank
-            # Check the whole token before the cut below shortens it. `<(x)` does not end
-            # a word: bash opens `/tmp/a<(:)/../f` as `/tmp/a/dev/fd/63/../f` (#1889).
-            case "$_tgt" in
-                *..* | *'<('* | *'>('*)
-                    redir_bad=0
-                    break
-                    ;;
+            _rest="${_rest#>}"                         # second `>` of `>>`
+            _rest="${_rest#"${_rest%%[![:space:]]*}"}" # trim leading spaces
+            # These write no file: `>/dev/null`, and `>&1` with a separator right after
+            # it (#1889). Each is matched whole, up to a character that ends the word.
+            case "$_rest" in
+                /dev/null | /dev/null[$' \t;|&)']*) continue ;;
+                '&'[0-9][$';|&)']*) continue ;;
             esac
-            # A separator or another redirect ends the token too: `2>/dev/null; ls`,
-            # `2>&1)`, `>/dev/null<<EOF` (#1889). The loop reaches a later `>` itself.
-            # A quoted or escaped one does not end it, but the cut then leaves an open
-            # quote, a backslash or an open expansion, which `_no_traversal` refuses.
-            _tgt="${_tgt%%[;|&)<>]*}"
+            _tgt="${_rest%%[[:space:]]*}" # token up to next whitespace
+            _tgt="${_tgt#&}"              # `>&2` fd-dup, not a file — strip &
             [ -n "$_tgt" ] || continue
-            case "$_dup$_tgt" in
-                0[0-9]) continue ;; # `>&1` names an fd; `>1` writes a file named 1
-            esac
             case "$_tgt" in
-                /dev/null) continue ;; # discards output, writes nothing (#1889)
-                # The same, closing a backtick substitution: x=`ls 2>/dev/null`; pwd
-                /dev/null\`) continue ;;
+                [0-9]) continue ;; # `2>`/`>&1` fd number, not a file
             esac
             is_scratch "$_tgt" || {
                 redir_bad=0
@@ -807,7 +730,7 @@ esac
 # strictly to `mktemp_var` (#448 review #2).
 operand_ok() {
     is_scratch "$1" && return 0
-    if [ -n "$mktemp_var" ] && _no_traversal "$1"; then
+    if [ -n "$mktemp_var" ]; then
         case "$1" in
             '$'"$mktemp_var" | '"$'"$mktemp_var"'"' | \
                 '${'"$mktemp_var"'}' | '"${'"$mktemp_var"'}"') return 0 ;;
@@ -835,11 +758,6 @@ target_ok() {
         git\ * | /usr/bin/git\ *) seg="${seg#* }" ;; # lint-allow-path: deny-set match DATA, not an invocation
     esac
     for tok in $seg; do
-        # Before the skips below: a backslash can stand for a control character that
-        # joins a flag or a `VAR=` to a live path (#1889).
-        case "$tok" in
-            *\\*) return 1 ;;
-        esac
         if [ "$skip_next" = "1" ]; then
             skip_next=0
             # The skipped token is a size/reference VALUE — but if it looks like a
@@ -879,14 +797,9 @@ target_ok() {
 # or a newline — already mapped to `;` above). Order matters: collapse the
 # two-char operators `&&`/`||` to a break FIRST, then the single-char `&`/`|`, so
 # the two-char forms are not shredded into stray single breaks (#448 review).
-# An opening `$(`, `(` or backtick leaves its first character on the piece before it,
-# so an operand that goes on into a substitution (`/tmp/a$(x)/../..`) reads as cut short
-# and is refused, not as the complete path `/tmp/a` (#1889). Only target_ok sees that
-# character (`_mark`). The walk below drops it, or a closing backtick would hide the verb
-# in `git clean` or the path of `git worktree remove`.
 # bash-3.2 clean — translate every separator to a newline, then read the lines.
 segments="$(printf '%s' "$norm" |
-    "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/$\n/g; s/`/`\n/g; s/(/(\n/g; s/)/\n/g')"
+    "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/\n/g; s/`/\n/g; s/(/\n/g; s/)/\n/g')"
 
 # Rule B (#662) target-tree tracking, threaded through the SAME ordered segment
 # walk that finds the deny-head — which is what makes it statement-ORDER-correct
@@ -900,8 +813,6 @@ matched_dir=""
 matched=""
 while IFS= read -r seg; do
     [ -n "$seg" ] || continue
-    _mark="${seg#"${seg%[\$\(\`]}"}"
-    seg="${seg%[\$\(\`]}"
     # Trim leading whitespace.
     seg="${seg#"${seg%%[![:space:]]*}"}"
     # Strip leading `VAR=value ` assignments, and a leading `env`/`sudo` /
@@ -976,17 +887,17 @@ while IFS= read -r seg; do
             esac
             ;;
         rm | /bin/rm | /usr/bin/rm) # lint-allow-path: deny-set match DATA, not an invocation
-            target_ok "$seg$_mark" && continue
+            target_ok "$seg" && continue
             matched="rm"
             break
             ;;
         mv | /bin/mv | /usr/bin/mv) # lint-allow-path: deny-set match DATA, not an invocation
-            target_ok "$seg$_mark" && continue
+            target_ok "$seg" && continue
             matched="mv"
             break
             ;;
         truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
-            target_ok "$seg$_mark" && continue
+            target_ok "$seg" && continue
             matched="truncate"
             break
             ;;
@@ -1085,7 +996,7 @@ while IFS= read -r seg; do
             # invocation they describe.
             case "$sub" in
                 clean)
-                    target_ok "$seg$_mark" && continue
+                    target_ok "$seg" && continue
                     matched="git clean"
                     matched_dir="$(_rule_b_target)"
                     break

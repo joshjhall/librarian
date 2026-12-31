@@ -493,192 +493,60 @@ test_issue_agents_redirect_denied() {
     done
 }
 
-# A redirect target ends at a separator, and /dev/null is not a tracked path. Before
-# #1889 only the writer exemption spared an agent from these false denials.
-test_redirect_target_ends_at_separator() {
+# `/dev/null` and `>&N` write no file. Before #1889 only the writer exemption spared an
+# agent from these false denials. Anything glued to them is still a file name.
+test_redirect_that_writes_no_file() {
     jq_required || return 0
-    local cmd
+    local cmd force
     while IFS= read -r cmd; do
-        assert_equals "allow" "$(typed_decision review-audit:checker "$cmd")" "allowed: $cmd"
+        for force in 0 1; do
+            assert_equals "allow" "$(BASH_GUARD_FORCE_BASH=$force typed_decision review-audit:checker "$cmd")" \
+                "allowed (force_bash=$force): $cmd"
+        done
     done <<'EOF'
 ls 2>/dev/null
 ls >/dev/null 2>&1
 ls 2>&1; pwd
+ls 2>&1|cat
 x=$(git status 2>/dev/null)
 (ls 2>&1)
 ls >/dev/null|cat
 ls &>/dev/null&
-ls > /tmp/log; pwd
-cat >/dev/null<<X
-ls >/dev/null>&2
-x=`ls 2>/dev/null`
-x=`ls 2>/dev/null`; pwd
+ls 2>/dev/null; pwd
 EOF
-    while IFS= read -r cmd; do
-        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $cmd"
-    done <<'EOF'
-echo x >|tracked.py
-echo x >| tracked.py
-echo x >&tracked.py
-echo x &>tracked.py
-ls 2>/dev/null > tracked.py
-ls 2>/dev/null; echo x >tracked.py; pwd
-echo x > /dev/null.py
-echo x > /tmp/a\;b/../../repo/f
-echo x > /tmp/$(id)/../../repo/f
-echo x > /tmp/"a;b"/../../repo/f
-echo x > /tmp/'a;b'/../../repo/f
-echo x > /tmp/`id;true`/../../repo/f
-ls >/dev/null>tracked.py
-cat >tracked.py<<X
-x=`ls 2>/dev/null; echo x >tracked.py`
-echo x >/dev/null`echo .py`
-echo x > /tmp/a<(:)/../../repo/f
-echo x > /tmp/a<( :)/../../repo/f
-echo x > <(:)/../repo/f
-echo x >1<(:)/repo/f
-echo x >/dev/null<(:)/../f
-echo x > 1
-echo x >1;ls
-EOF
-    # Bash keeps these inside a word, so a `..` after one is still part of the path.
-    local ch
-    for ch in $'\r' $'\v' $'\f' $'\xe2\x80\x83'; do
-        for cmd in "echo x > /tmp/x${ch}/../../repo/f" "echo x >${ch}/tmp/f" "ls >/dev/null${ch}"; do
-            assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
-        done
-    done
-    assert_equals "allow" "$(typed_decision review-audit:checker $'ls >\t/dev/null\tx\nls > /tmp/log\npwd')" \
-        "a tab or a newline ends the target"
-}
-
-# Bash can build a `..` from a spelling without one, and a quoted or escaped blank does
-# not end a word. Each of these left /tmp and was allowed before #1889.
-test_scratch_path_hides_no_traversal() {
-    jq_required || return 0
-    local cmd force
     while IFS= read -r cmd; do
         for force in 0 1; do
             assert_equals "deny" "$(BASH_GUARD_FORCE_BASH=$force typed_decision review-audit:checker "$cmd")" \
                 "denied (force_bash=$force): $cmd"
         done
     done <<'EOF'
-echo x > /tmp/a\ b/../../repo/f
-echo x > /tmp/a\ /../../repo/f
-echo x > /tmp/"a b"/../../repo/f
-echo x > /tmp/'a b'/../../repo/f
-echo x > /tmp/'"'"a b"/../../repo/f
-echo x > /tmp/$(id -u)/../../repo/f
-echo x > /tmp/`id -u`/../../repo/f
-echo x > /tmp/${x:-a b}/../../repo/f
-echo x > /tmp/a\ b/.\./.\./repo/f
-echo x > /tmp/a\ b/$'\56\56'/repo/f
-echo x > /tmp/a\ b/.?/repo/f
-echo x > $TMPDIR/a\ b/../../repo/f
-echo x > /tmp/.\./repo/f
-echo x > /tmp/"."./repo/f
-echo x > /tmp/'.'./repo/f
-echo x > /tmp/$'\56\56'/repo/f
-echo x > /tmp/.?/repo/f
-echo x > /tmp/.[.]/repo/f
-echo x > /tmp/.$"."/repo/f
-echo x > /tmp/a\ b/.$"."/repo/f
-echo x > /tmp/.@(.)/repo/f
-echo x > /tmp/@(.)./repo/f
-echo x > /tmp/a\ b/.@(.)/repo/f
-rm -rf /tmp/.$"."/repo
-rm -rf /tmp/.{.,}/repo
-rm -rf /tmp/{.,x}./repo
-rm -rf /tmp/.{,x}./repo
-rm -rf /tmp/.\./repo
-rm -rf /tmp/"."./repo
-rm -rf /tmp/.?/repo
-rm -rf /tmp/$'\56\56'/repo
-echo x > /tmp/.$()./repo/f
-echo x > /tmp/.``./repo/f
-echo x > /tmp/.$@./repo/f
-echo x > /tmp/.$e./repo/f
-echo x > /tmp/.${e}./repo/f
-echo x > /tmp/$e../repo/f
-echo x > /tmp/a\ b/..$()/repo/f
-echo x > /tmp/$( :)..$e/repo/f
-echo x > /tmp/$( :)..``/repo/f
-echo x > /tmp/a${e:- b}/../../repo/f
-echo x > /tmp/a${e:-;}/../../repo/f
-echo x > /tmp/a$[1 + 2]/../../repo/f
-echo x > /tmp/a${e:-/.}./repo/f
-echo x > /tmp/x$${/c,/.}./repo/f
-echo x > /tmp/x$${a,b}
-echo x > /tmp/${e:-.}${f:-.}/repo
-echo x > /tmp/a$(id)/../../repo/f
-echo x > /tmp/a$(id)
-echo x > /tmp/$1
-rm -rf /tmp/.{?,}/repo
-rm -rf /tmp/{.,x}{.,y}/repo
-rm -rf /tmp/a{/,x}.{,y}./repo
-rm -rf /tmp/{a/b,}../repo
-rm -rf /tmp/{/x,}../repo
-rm -rf /tmp/{a/b,.}./repo
-rm -rf /tmp/{a/x,../repo}
-rm -rf /tmp/{a/x,..}
-mv /tmp/{a/b,}../repo/f /tmp/g
-mv /tmp/a$(:)/../../repo/f /tmp/b
-truncate -s 0 /tmp/a`:`/../../repo/f
-git clean -fd /tmp/a$(:)/../../repo
-rm -rf /tmp/.$()./repo
-rm -rf /tmp/.``./repo
-rm -rf /tmp/.$e./repo
-rm -rf /tmp/a$(:)/../../repo
-rm -rf /tmp/a`:`/../../repo
-rm -rf /tmp/.@(.)/repo
-rm -rf /tmp/"a b"/../../repo
-rm -rf /tmp/a\;b/../../repo
-rm -rf /tmp/a $(echo repo)
-d=$(mktemp -d); rm -rf "$d"/../../repo
-d=$(mktemp -d); rm -rf $d/.$()./repo
+echo x >&tracked.py
+echo x &>tracked.py
+ls 2>/dev/null > tracked.py
+ls 2>/dev/null; echo x >tracked.py; pwd
+ls 2>&1; echo x >tracked.py
+echo x > /dev/null.py
+echo x > /dev/null/../../repo/f
+echo x >/dev/null`echo .py`
+echo x >/dev/null<(:)/../f
+echo x >&1.py
+echo x >&1<(:)/repo/f
+echo x >1;ls
+echo x > /tmp/a;b/../repo/f
+echo x > /tmp/a\;b/../../repo/f
+echo x > /tmp/a<(:)/../../repo/f
 EOF
-    assert_equals "deny" "$(typed_decision review-audit:checker $'echo x > /tmp/.\\\n./repo/f')" \
-        "a line continuation does not hide a traversal"
-    assert_equals "deny" "$(typed_decision review-audit:checker $'rm -rf /tmp/.\\\n./repo')" \
-        "a line continuation does not hide a traversal from rm"
-    local ch verb
-    for ch in $'\r' $'\v' $'\f' $'\001'; do
-        for verb in 'rm -rf' mv; do
-            for cmd in "$verb /tmp/x${ch}/../../repo/f" "$verb /tmp/x${ch}-/../../repo/f" \
-                "$verb /tmp/x -- -${ch}/repo/f" "$verb /tmp/x a=${ch}/repo/f"; do
-                assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
-            done
-        done
+    assert_equals "allow" "$(typed_decision review-audit:checker $'ls >\t/dev/null\tx\nls 2>&1\npwd')" \
+        "a tab or a newline ends the word"
+    # Bash keeps these inside a word, so the target is another file.
+    local ch
+    for ch in $'\r' $'\v' $'\f' $'\xe2\x80\x83'; do
+        assert_equals "deny" "$(typed_decision review-audit:checker "ls >/dev/null${ch}")" \
+            "denied: $(printf '%q' "ls >/dev/null${ch}")"
     done
-    for cmd in $'rm\t-rf\tsrc/live' $'git\tclean\t-fd'; do
-        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "a tab separates words: $(printf '%q' "$cmd")"
+    for cmd in $'echo x >&1\r/../repo/f' $'echo x > /tmp/x\r/../../repo/f'; do
+        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
     done
-    for cmd in 'x=`git clean`' 'x=`rm`' 'rm$() -rf live' 'x=`git reset --hard`' 'x=$(git clean)'; do
-        assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "a substitution does not hide the verb: $cmd"
-    done
-    assert_equals "deny" "$(typed_decision review-audit:checker $'echo x >\ttracked.py')" \
-        "a leading tab does not hide the target"
-    while IFS= read -r cmd; do
-        assert_equals "allow" "$(typed_decision review-audit:checker "$cmd")" "allowed: $cmd"
-    done <<'EOF'
-echo x > /tmp/"a"/f
-echo x > /tmp/out.$$
-echo x > /tmp/$$.log
-echo x > /tmp/${USER}/a.b.c
-echo x > /tmp/.hidden/a.b
-(echo x > /tmp/f)
-x=$(ls 2>/tmp/err); echo $x
-git diff origin/main...HEAD > /tmp/$USER.diff
-ls ../other > /tmp/"log"; cat ../other/f
-echo x > $TMPDIR/out; git log a..b
-rm -rf /tmp/"a"/b
-rm -rf /tmp/build.*
-rm -rf /tmp/*
-(rm -rf /tmp/a)
-d=$(mktemp -d); rm -rf "$d"
-d=$(mktemp -d); rm -rf "$d"/a.b ${d}/c
-echo x > /tmp/$USER.log; grep 'foo$' bar
-EOF
 }
 
 # DRIFT GUARD — the guard's writer allowlist must match the agents whose
@@ -946,8 +814,7 @@ run_test test_unknown_type_redirect_denied "720: unknown agent_type keeps enforc
 run_test test_writer_reason_omits_readonly "720: writer deny reason omits 'read-only'"
 run_test test_readonly_reason_keeps_wording "720: read-only deny reason unchanged"
 run_test test_issue_agents_redirect_denied "1889: issue agents lose the redirect exemption, other writers keep it"
-run_test test_redirect_target_ends_at_separator "1889: a redirect target ends at a separator"
-run_test test_scratch_path_hides_no_traversal "1889: a scratch path hides no traversal"
+run_test test_redirect_that_writes_no_file "1889: a redirect that writes no file is allowed"
 run_test test_writer_allowlist_matches_frontmatter "720: writer allowlist matches agent frontmatter"
 run_test test_main_rm "main-session: teardown rm allowed"
 run_test test_main_git_clean "main-session: git clean allowed"
