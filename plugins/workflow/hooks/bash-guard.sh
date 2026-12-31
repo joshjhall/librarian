@@ -453,10 +453,24 @@ _rule_b_target() {
 # wrongly carve out a live path that merely contains `/tmp/` (`src/tmp/live`) or
 # one that escapes via `..` (`/tmp/../etc`), so anchor to the prefix and reject
 # any `..` traversal segment (#448 review).
-is_scratch() {
+#
+# Bash can also build a `..` from a spelling that does not contain one: `.\./`,
+# `"."./`, `$'\56\56'/` and the glob `.?/` (#1889). So quotes and backslashes are
+# removed before the check, and `$'` and a glob after a leading dot are refused.
+# ACCEPTED GAP: a `..` that only the VALUE of a variable or a command holds.
+_quote_chars='[\\"'"'"']'
+_has_traversal() {
     case "$1" in
-        *".."*) return 1 ;; # a traversal can escape the sandbox
+        *"\$'"*) return 0 ;;
     esac
+    # shellcheck disable=SC2295  # a pattern on purpose
+    case "${1//$_quote_chars/}" in
+        *".."* | */.[?*[]*) return 0 ;;
+    esac
+    return 1
+}
+is_scratch() {
+    _has_traversal "$1" && return 1 # a traversal can escape the sandbox
     case "$1" in
         /tmp | /var/tmp) return 0 ;;
         /tmp/* | /var/tmp/*) return 0 ;;
@@ -686,6 +700,31 @@ fi
 #
 # Scans `norm_redir` (#720), NOT `norm`: quoted `>`s have been neutralized there,
 # so only a real redirect operator is visible.
+#
+# _word_hides_traversal <token> <text from the token on> -> return 0 when the word
+# may go on past the blank that ended the token, and a `..` segment follows. A blank
+# does not end the word after a backslash, in an open quote, or in `$( )`, `${ }` or
+# backticks (#1889). Only one kind of quote, closed, proves that the word ended;
+# anything else reads all the text that follows, which can only deny more.
+_word_hides_traversal() {
+    case "$1" in
+        *[\\\`\$]* | *\"*\'* | *\'*\"*) ;;
+        *)
+            _wh_quotes="${1//[!\"\']/}"
+            [ $((${#_wh_quotes} % 2)) -eq 1 ] || return 1
+            ;;
+    esac
+    case "$2" in
+        *"\$'"*) return 0 ;;
+    esac
+    # A newline was folded to `;`, so `\;` can be a line continuation: drop both.
+    _wh_text="${2//\\;/}"
+    # shellcheck disable=SC2295  # a pattern on purpose
+    case "${_wh_text//$_quote_chars/}" in
+        *"../"* | */.[?*[]*) return 0 ;;
+    esac
+    return 1
+}
 redir_bad=1
 case "$norm_redir" in
     *">"*)
@@ -725,7 +764,7 @@ case "$norm_redir" in
                 # The same, closing a backtick substitution: x=`ls 2>/dev/null`; pwd
                 /dev/null\` | /dev/null\`[\;\|\&\)]*) continue ;;
             esac
-            is_scratch "$_tgt" || {
+            { is_scratch "$_tgt" && ! _word_hides_traversal "$_tgt" "$_rest"; } || {
                 redir_bad=0
                 break
             }

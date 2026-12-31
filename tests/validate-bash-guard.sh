@@ -545,6 +545,58 @@ EOF
         "a tab or a newline ends the target"
 }
 
+# Bash can build a `..` from a spelling without one, and a quoted or escaped blank does
+# not end a word. Each of these left /tmp and was allowed before #1889.
+test_scratch_path_hides_no_traversal() {
+    jq_required || return 0
+    local cmd force
+    while IFS= read -r cmd; do
+        for force in 0 1; do
+            assert_equals "deny" "$(BASH_GUARD_FORCE_BASH=$force typed_decision review-audit:checker "$cmd")" \
+                "denied (force_bash=$force): $cmd"
+        done
+    done <<'EOF'
+echo x > /tmp/a\ b/../../repo/f
+echo x > /tmp/a\ /../../repo/f
+echo x > /tmp/"a b"/../../repo/f
+echo x > /tmp/'a b'/../../repo/f
+echo x > /tmp/'"'"a b"/../../repo/f
+echo x > /tmp/$(id -u)/../../repo/f
+echo x > /tmp/`id -u`/../../repo/f
+echo x > /tmp/${x:-a b}/../../repo/f
+echo x > /tmp/a\ b/.\./.\./repo/f
+echo x > /tmp/a\ b/$'\56\56'/repo/f
+echo x > /tmp/a\ b/.?/repo/f
+echo x > $TMPDIR/a\ b/../../repo/f
+echo x > /tmp/.\./repo/f
+echo x > /tmp/"."./repo/f
+echo x > /tmp/'.'./repo/f
+echo x > /tmp/$'\56\56'/repo/f
+echo x > /tmp/.?/repo/f
+echo x > /tmp/.[.]/repo/f
+rm -rf /tmp/.\./repo
+rm -rf /tmp/"."./repo
+rm -rf /tmp/.?/repo
+rm -rf /tmp/$'\56\56'/repo
+EOF
+    assert_equals "deny" "$(typed_decision review-audit:checker $'echo x > /tmp/.\\\n./repo/f')" \
+        "a line continuation does not hide a traversal"
+    assert_equals "deny" "$(typed_decision review-audit:checker $'echo x >\ttracked.py')" \
+        "a leading tab does not hide the target"
+    while IFS= read -r cmd; do
+        assert_equals "allow" "$(typed_decision review-audit:checker "$cmd")" "allowed: $cmd"
+    done <<'EOF'
+echo x > /tmp/a\ b
+echo x > /tmp/"a b"/f
+echo x > /tmp/$(id -u)/f
+git diff origin/main...HEAD > /tmp/$USER.diff
+ls ../other > /tmp/"log"; cat ../other/f
+echo x > $TMPDIR/out; git log a..b
+rm -rf /tmp/"a"/b
+rm -rf /tmp/build.*
+EOF
+}
+
 # DRIFT GUARD — the guard's writer allowlist must match the agents whose
 # frontmatter actually grants Edit or Write. Without this, adding a writer agent
 # (or removing Edit from an existing one) silently desynchronizes the carve-out:
@@ -811,6 +863,7 @@ run_test test_writer_reason_omits_readonly "720: writer deny reason omits 'read-
 run_test test_readonly_reason_keeps_wording "720: read-only deny reason unchanged"
 run_test test_issue_agents_redirect_denied "1889: issue agents lose the redirect exemption, other writers keep it"
 run_test test_redirect_target_ends_at_separator "1889: a redirect target ends at a separator"
+run_test test_scratch_path_hides_no_traversal "1889: a scratch path hides no traversal"
 run_test test_writer_allowlist_matches_frontmatter "720: writer allowlist matches agent frontmatter"
 run_test test_main_rm "main-session: teardown rm allowed"
 run_test test_main_git_clean "main-session: git clean allowed"
