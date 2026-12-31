@@ -122,6 +122,24 @@ test_verdict_after_a_cancel_belongs_to_its_attempt() {
     assert_equals 1 "$(count 'run rerun 300')" "once"
 }
 
+test_a_second_narrowed_attempt_is_cancelled_too() {
+    need_jq || return 0
+    # After our cancel someone used "Re-run failed jobs": attempt 2 is narrowed too.
+    in_flight "$(view_json in_progress "" 1)"
+    {
+        view_json in_progress "" 2
+        view_json in_progress "" 2
+        view_json completed cancelled 2
+    } >"$SB/state/view.300.cancel"
+    view_json completed success 3 >"$SB/state/view.300.rerun"
+    running 1 "Skill/agent quality gates (20-golem, narrowed)"
+    running 2 "Skill/agent quality gates (20-golem, narrowed)"
+    run_cfr --timeout-min 1
+    assert_exit 0 "$RC" "re-run in full"
+    assert_equals 2 "$(count 'run cancel')" "each narrowed attempt was cancelled once"
+    assert_equals 1 "$(count 'run rerun 300')" "with one re-run"
+}
+
 test_changed_attempt_is_not_cancelled() {
     need_jq || return 0
     # The second view is the check right before the cancel.
@@ -170,6 +188,13 @@ test_unreadable_mode_in_flight_keeps_waiting() {
     run_cfr --timeout-min 1
     assert_exit 0 "$RC" "a mode that cannot be read does not end the wait"
     assert_equals 0 "$(count 'run cancel')" "and cancels nothing"
+
+    # The mode is narrowed, but the check right before the cancel cannot be read.
+    in_flight "$(view_json in_progress "" 1)" garbage "$(view_json completed success 1)"
+    legs 300 narrowed
+    run_cfr --timeout-min 1
+    assert_exit 0 "$RC" "an attempt that cannot be checked does not end the wait"
+    assert_equals 0 "$(count 'run cancel')" "and is not cancelled"
 }
 
 test_slow_cancel_is_bounded() {
