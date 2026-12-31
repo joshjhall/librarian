@@ -250,7 +250,10 @@ merges a golem branch into its own.
 At any point during monitor/watch, the live session accepts:
 
 - **`merge #N`** — the human merges PR #N (or run `gh pr merge #N` if the repo's
-  merge policy allows). The orchestrator does not merge into its own branch.
+  merge policy allows, but only after `git fetch origin` and an exit `0` from
+  `${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base origin/{base}`;
+  otherwise report its paths or message and leave the merge to the human, #1387).
+  The orchestrator does not merge into its own branch.
 - **`rebase #N`** — run Phase R scoped to PR #N.
 - **`train [#N…]`** — run Phase T to land a batch of green, approved PRs
   (merge → rebase → merge) with one up-front approval.

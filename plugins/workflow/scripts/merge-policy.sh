@@ -11,9 +11,10 @@
 #   merge-policy.sh check --head SHA --base REF
 #
 #   --head  the commit about to be merged (full lowercase SHA-1 or SHA-256)
-#   --base  the PR's base ref, e.g. origin/main, as last fetched. The policy is read
-#           there, never from the PR or its checkout, so a PR that adds or removes a
-#           path changes nothing until it merges.
+#   --base  the PR's base as last fetched: origin/BRANCH, or refs/remotes/REMOTE/BRANCH.
+#           The policy is read there, never from the PR or its checkout, so a PR that
+#           adds or removes a path changes nothing until it merges. A local branch or a
+#           commit is refused: either can hold the PR author's copy of the list.
 #
 # What counts as touched: every path that differs between --head and its merge base with
 # --base. A rename counts as both of its paths, and a submodule bump as the submodule's
@@ -80,7 +81,8 @@ case "$head" in
 esac
 [ "${#head}" -eq 40 ] || [ "${#head}" -eq 64 ] || die 2 "--head must be a full lowercase hex SHA, got '$head'"
 case "$base" in
-    '' | -*) die 2 "--base must be a base ref, got '$base'" ;;
+    origin/?* | refs/remotes/?*/?*) ;;
+    *) die 2 "--base must be the PR's base as a remote-tracking ref, such as origin/main, got '$base'" ;;
 esac
 
 rc=0

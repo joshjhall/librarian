@@ -45,6 +45,13 @@ authorization** layered over the existing pieces: the order is computed by
    below never covers it. Any other exit means unknown: leave the PR out and report
    the message.
 
+   Then check once per base that GitHub has the rules the repo expects. This never
+   blocks: repeat its stderr lines in the train report.
+
+   ```bash
+   ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy-drift.sh check --base origin/{base}
+   ```
+
 1. **One up-front batch approval.** Authorize "**land this batch**" **once** via
    `AskUserQuestion` (skipped when autonomous — see below). This single consent
    replaces the per-step merge/rebase/push prompts. It does **not** dissolve the

@@ -53,6 +53,11 @@ plain_commit() {
 }
 A="$(plain_commit a)"
 B="$(plain_commit b)"
+# merge-ready.sh needs a base to read the human-merge paths from (#1387).
+command env "${GIT_SCRUB[@]/#/-u}" git -C "$PLAIN" update-ref refs/remotes/origin/main "$A"
+command env "${GIT_SCRUB[@]/#/-u}" git -C "$TIERED" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
+    commit -q --allow-empty -m base
+command env "${GIT_SCRUB[@]/#/-u}" git -C "$TIERED" update-ref refs/remotes/origin/main HEAD
 
 RC=0
 OUT=""
@@ -340,23 +345,23 @@ test_tiering_is_read_from_head_and_base_too() {
     review true false "$deleted_sha"
     run --head "$deleted_sha" --verdict stop
     assert_equals "0 true" "$RC $(val ready)" "nothing known here has it"
-    assert_contains "$OUT" "no base ref found" "and the unread base is reported"
-    run --head "$deleted_sha" --verdict stop --rebased "$tiered_sha"
+    g update-ref refs/remotes/origin/tiered "$tiered_sha"
+    run --head "$deleted_sha" --verdict stop --rebased origin/tiered
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "the --rebased base has it, the head deletes it"
-    assert_equals "$tiered_sha" "$(val tiering)" "and the --rebased base is named"
+    assert_equals "origin/tiered" "$(val tiering)" "and the --rebased base is named"
     g update-ref refs/remotes/origin/main "$tiered_sha"
     run --head "$deleted_sha" --verdict stop
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "origin/main has it and origin/HEAD is unset"
     g update-ref refs/remotes/origin/main "$deleted_sha"
     run --head "$deleted_sha" --verdict stop
     assert_equals "0 true" "$RC $(val ready)" "a base read without it is untiered"
-    assert_not_contains "$OUT" "no base ref found" "and nothing is left unread"
     g update-ref refs/remotes/origin/trunk "$tiered_sha"
     g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
     run --head "$deleted_sha" --verdict stop
     assert_equals "1 ci-full-run-missing" "$RC $(val reasons)" "origin's default branch has it, the head deletes it"
     assert_equals "origin/HEAD" "$(val tiering)" "and the caller is told which ref to read it from"
-    run --head "$deleted_sha" --verdict stop --rebased "$deleted_sha"
+    g update-ref refs/remotes/origin/untiered "$deleted_sha"
+    run --head "$deleted_sha" --verdict stop --rebased origin/untiered
     assert_equals "0 true" "$RC $(val ready)" "--rebased names the base, so origin's default is not consulted"
     g symbolic-ref -d refs/remotes/origin/HEAD
     g update-ref -d refs/remotes/origin/main
@@ -370,9 +375,9 @@ test_tiering_is_read_from_head_and_base_too() {
     assert_equals "0 none" "$RC $(val tiering)" "the default bases cannot see origin/release"
     run --head "$deleted_sha" --verdict stop --base origin/release
     assert_equals "1 ci-full-run-missing origin/release" "$RC $(val reasons) $(val tiering)" "--base names it"
-    run --head "$deleted_sha" --verdict stop --base origin/release --rebased "$deleted_sha"
+    run --head "$deleted_sha" --verdict stop --base origin/release --rebased origin/untiered
     assert_equals "origin/release" "$(val tiering)" "--base outranks --rebased"
-    run --head "$deleted_sha" --verdict stop --base "$deleted_sha" --rebased origin/release
+    run --head "$deleted_sha" --verdict stop --base origin/untiered --rebased origin/release
     assert_equals "none" "$(val tiering)" "in both directions"
     # A tag or a local branch of the same name must not stand in for the base.
     g update-ref refs/heads/origin/release "$deleted_sha"
@@ -431,8 +436,9 @@ test_tiering_from_librarian_toml() {
     review true false "$plain_sha"
     run --head "$plain_sha" --verdict stop
     assert_equals "0 none" "$RC $(val tiering)" "a file without the table is untiered"
-    run --head "$plain_sha" --verdict stop --base "$tiered_sha"
-    assert_equals "1 ci-full-run-missing $tiered_sha" "$RC $(val reasons) $(val tiering)" "a head that removes the table is still tiered"
+    g update-ref refs/remotes/origin/tiered "$tiered_sha"
+    run --head "$plain_sha" --verdict stop --base origin/tiered
+    assert_equals "1 ci-full-run-missing origin/tiered" "$RC $(val reasons) $(val tiering)" "a head that removes the table is still tiered"
     command printf 'schema_version = 1\n[ci_tiering]\nmerge_gate_check = "Gate"\n' >"$SANDBOX/repo/librarian.toml"
     run --head "$plain_sha" --verdict stop
     assert_equals "1 checkout" "$RC $(val tiering)" "the checkout alone has it"
@@ -441,27 +447,27 @@ test_tiering_from_librarian_toml() {
     assert_exit 3 "$RC" "a checkout whose file is unusable"
     assert_contains "$OUT" "cannot use this checkout's CI-tiering settings" "says so"
     g commit -q -a -m "break the file"
-    command printf 'schema_version = 1\n' >"$SANDBOX/repo/librarian.toml"
-    run --head "$plain_sha" --verdict stop --base main
-    assert_exit 3 "$RC" "a base whose file is unusable is not untiered"
-    assert_contains "$OUT" "cannot use the CI-tiering settings at main" "names the ref"
-    assert_contains "$OUT" "malformed" "and the problem"
     g update-ref refs/remotes/origin/main main
+    command printf 'schema_version = 1\n' >"$SANDBOX/repo/librarian.toml"
+    run --head "$plain_sha" --verdict stop --base origin/main
+    assert_exit 3 "$RC" "a base whose file is unusable is not untiered"
+    assert_contains "$OUT" "cannot use the CI-tiering settings at origin/main" "names the ref"
+    assert_contains "$OUT" "malformed" "and the problem"
     run --head "$plain_sha" --verdict stop
     assert_exit 3 "$RC" "nor is one that the caller did not name"
     assert_contains "$OUT" "cannot use the CI-tiering settings at origin/main" "names that ref"
-    g update-ref -d refs/remotes/origin/main
     # Tiering is known from the head, but the base may hold a human-merge list (#1387).
-    run --head "$tiered_sha" --verdict stop --base main
+    run --head "$tiered_sha" --verdict stop --base origin/main
     assert_exit 3 "$RC" "tiering found elsewhere does not excuse an unusable base"
-    assert_contains "$OUT" "merge-policy.sh failed at main (exit 4)" "the policy is what cannot be told"
+    assert_contains "$OUT" "merge-policy.sh failed at origin/main (exit 4)" "the policy is what cannot be told"
     command printf 'garbage\n' >"$SANDBOX/repo/librarian.toml"
     g commit -q --allow-empty -a -m "a broken head"
     broken_sha="$(sha main)"
     ci pass "$broken_sha"
     review true false "$broken_sha"
     command printf 'schema_version = 1\n' >"$SANDBOX/repo/librarian.toml"
-    run --head "$broken_sha" --verdict stop --base "$plain_sha"
+    g update-ref refs/remotes/origin/plain "$plain_sha"
+    run --head "$broken_sha" --verdict stop --base origin/plain
     assert_exit 3 "$RC" "a head whose file is unusable is not untiered"
     assert_contains "$OUT" "cannot use the CI-tiering settings at $broken_sha" "names the head"
     ci pass "$plain_sha"
@@ -470,8 +476,8 @@ test_tiering_from_librarian_toml() {
     command mkdir -p "$CLAUDE_CONFIG_DIR"
     command printf 'schema_version = 1\n' >"$CLAUDE_CONFIG_DIR/librarian.toml"
     command ln -sf "$CLAUDE_CONFIG_DIR/librarian.toml" "$SANDBOX/repo/librarian.toml"
-    run --head "$plain_sha" --verdict stop --base "$tiered_sha"
-    assert_equals "1 ci-full-run-missing $tiered_sha" "$RC $(val reasons) $(val tiering)" "a symlink to the host's file hides nothing"
+    run --head "$plain_sha" --verdict stop --base origin/tiered
+    assert_equals "1 ci-full-run-missing origin/tiered" "$RC $(val reasons) $(val tiering)" "a symlink to the host's file hides nothing"
 }
 
 test_unknown_tiering_is_exit_3() {
@@ -529,6 +535,7 @@ repo() {
     command printf 'x\n' >"$SANDBOX/repo/other.txt"
     g add -A
     g commit -q -m base
+    g update-ref refs/remotes/origin/main main
     g checkout -q -b work
     command printf 'ONE\n2\n3\n4\n5\n6\n7\n8\n9\n' >"$SANDBOX/repo/shared.txt"
     g commit -q -am work
@@ -538,6 +545,7 @@ repo() {
 # advance — commit main's pending edit, then rebase work onto it.
 advance() {
     g commit -q -am advance
+    g update-ref refs/remotes/origin/main main
     g checkout -q work
     g rebase -q main >/dev/null 2>&1
     NEW="$(sha work)"
@@ -549,7 +557,7 @@ test_rebase_over_disjoint_files_carries_the_review() {
     advance
     ci pass "$NEW"
     review true false "$OLD"
-    run_in_repo --head "$NEW" --verdict stop --rebased main
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/main
     assert_equals "0 rebased" "$RC $(val review)" "the branch's own change is unchanged"
     run_in_repo --head "$NEW" --verdict stop
     assert_equals "1 review-other-head" "$RC $(val reasons)" "without --rebased the head must match exactly"
@@ -569,7 +577,7 @@ test_rebase_over_a_shared_file_needs_a_new_review() {
     advance
     ci pass "$NEW"
     review true false "$OLD"
-    run_in_repo --head "$NEW" --verdict stop --rebased main
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/main
     assert_equals "1 review-other-head" "$RC $(val reasons)" "the base advance touched a file this branch changes"
 }
 
@@ -583,7 +591,7 @@ test_rebased_does_not_excuse_a_new_commit() {
     NEW="$(sha work)"
     ci pass "$NEW"
     review true false "$OLD"
-    run_in_repo --head "$NEW" --verdict stop --rebased main
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/main
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a commit added on top of the rebase is unreviewed"
     run_in_repo --head "$NEW" --verdict stop --rebased no-such-ref
     assert_exit 3 "$RC" "a base git cannot resolve is unreadable evidence, not a match"
@@ -603,7 +611,7 @@ test_rebased_sees_an_ignored_submodule_bump() {
     g config diff.ignoreSubmodules all
     ci pass "$NEW"
     review true false "$reviewed"
-    run_in_repo --head "$NEW" --verdict stop --rebased main
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/main
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a submodule bump the repo's config hides is still unreviewed"
 }
 
@@ -620,7 +628,7 @@ test_rebased_sees_a_base_edit_to_a_renamed_file() {
     assert_equals "x2" "$(command cat "$SANDBOX/repo/renamed.txt")" "the rebase carried the base edit across the rename"
     ci pass "$NEW"
     review true false "$reviewed"
-    run_in_repo --head "$NEW" --verdict stop --rebased main
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/main
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a base edit to a file this branch only renames"
 }
 
@@ -643,7 +651,7 @@ test_rebased_ignores_diff_relative() {
     review true false "$reviewed"
     RC=0
     OUT="$(cd "$SANDBOX/repo/sub" && command env "${GIT_SCRUB[@]/#/-u}" \
-        "$MR" check --ci-out "$CI" --result "$RES" --head "$NEW" --verdict stop --rebased main 2>&1)" || RC=$?
+        "$MR" check --ci-out "$CI" --result "$RES" --head "$NEW" --verdict stop --rebased origin/main 2>&1)" || RC=$?
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a change outside the current directory is still unreviewed"
 }
 
@@ -656,7 +664,7 @@ test_rebased_onto_the_branch_itself_is_exit_3() {
     NEW="$(sha work)"
     ci pass "$NEW"
     review true false "$OLD"
-    run_in_repo --head "$NEW" --verdict stop --rebased work
+    run_in_repo --head "$NEW" --verdict stop --rebased origin/work
     assert_exit 3 "$RC" "a base that already contains the head compares two empty diffs"
 }
 
@@ -733,8 +741,25 @@ test_human_merge_path() {
     assert_equals "1 human-merge-path" "$RC $(val reasons)" "without --base the default bases are asked"
     run --head "$gate_sha" --verdict stop --rebased origin/main
     assert_equals "1 human-merge-path" "$RC $(val reasons)" "--rebased names the base too"
+    # Tiering is known from the checkout, so only the policy check can notice the ref.
+    command mkdir "$SANDBOX/repo/.claude"
+    command printf 'full_run_workflow: ci.yml\n' >"$SANDBOX/repo/.claude/ci-tiering.yml"
     run --head "$gate_sha" --verdict stop --base origin/gone
     assert_exit 3 "$RC" "a base that is not in the clone"
+    assert_contains "$OUT" "merge-policy: cannot read origin/gone" "and the policy check says so"
+    run --head "$gate_sha" --verdict stop --base main
+    assert_exit 3 "$RC" "a local branch may hold the PR author's list"
+    assert_contains "$OUT" "remote-tracking ref" "and is refused"
+    # A default branch called something else: none of the guessed bases exists.
+    g update-ref refs/remotes/origin/develop main
+    g update-ref -d refs/remotes/origin/main
+    run --head "$gate_sha" --verdict stop
+    assert_exit 3 "$RC" "no default base in the clone"
+    assert_contains "$OUT" "name the PR's base with --base" "says what to do"
+    run --head "$gate_sha" --verdict stop --base origin/develop
+    assert_equals "1 ci-full-run-missing,human-merge-path" "$RC $(val reasons)" "naming it finds the list"
+    command rm "$SANDBOX/repo/.claude/ci-tiering.yml"
+    g update-ref refs/remotes/origin/main main
 
     g checkout -q -b other "$base_sha"
     command printf 'x\n' >"$SANDBOX/repo/other.sh"

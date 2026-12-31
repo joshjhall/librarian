@@ -304,7 +304,8 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
 `merge-queue.sh arm` does not arm it. Neither has a flag to override that.
 
 - The list is read from the PR's **base branch**, as last fetched. A PR that adds,
-  edits or removes it changes nothing until it merges.
+  edits or removes it changes nothing until it merges. The scripts take the base only
+  as a remote-tracking ref (`origin/main`), not as a local branch or a commit.
 - While the list has an entry, `librarian.toml` itself is reserved too.
 - Patterns are gitignore-style. Start one with `/` to match only from the repo root. A
   pattern that is blank, starts with a space, `#`, `!`, `./` or `../`, or ends in a

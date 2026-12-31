@@ -63,6 +63,7 @@ setup() {
     command printf '1\n2\n3\n4\n5\n6\n7\n8\n9\n' >"$SANDBOX/repo/shared.txt"
     g add -A
     g commit -q -m base
+    g update-ref refs/remotes/origin/main main
     init_dir "${1-golem-7}"
 }
 init_dir() {
@@ -293,6 +294,7 @@ link() {
     g add -A
     g commit -q -m "the prior merge"
     g checkout -q work
+    g update-ref refs/remotes/origin/main main
     g rebase -q main >/dev/null 2>&1
     HEAD_NOW="$(g rev-parse work)"
     command printf 'result=pass\nverdict=-\nhead=%s\nrequired_verified=-\n' "$HEAD_NOW" >"$SANDBOX/ci.out"
@@ -307,19 +309,19 @@ ready() {
 
 test_rebased_link_with_a_changed_diff_needs_a_review() {
     link shared.txt
-    ready --rebased main
+    ready --rebased origin/main
     assert_equals "1 review-other-head" "$RC $(val reasons)" "the prior merge touched a file this link changes"
     # The golem's new review of the rebased head is what releases it.
     cycle 2 stop "$HEAD_NOW"
     evidence
     RESULT="$(val result)"
-    ready --rebased main
+    ready --rebased origin/main
     assert_equals "0 exact" "$RC $(val review)" "re-reviewed at the new head"
 }
 
 test_rebased_link_with_the_same_diff_keeps_its_review() {
     link other.txt
-    ready --rebased main
+    ready --rebased origin/main
     assert_equals "0 rebased" "$RC $(val review)" "the link's own diff is unchanged"
     ready
     assert_equals "1 review-other-head" "$RC $(val reasons)" "only --rebased accepts the older head"

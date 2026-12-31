@@ -196,18 +196,22 @@ test_submodules() {
 
 test_odd_names() {
     # shellcheck disable=SC1003
-    base "$(paths '"*.lock", '"'"'\\#x'"'"', "a b/", ":(top)y", "é.sh"')"
+    base "$(paths '"*.lock", '"'"'\\#x'"'"', "a b/", ":(top)y", "é.sh", "q\\"x", "c, d"')"
     put 'new
 line.lock' 1
     put '#x' 1
     put 'a b/c' 1
     put ':(top)y' 1
     put 'é.sh' 1
+    put 'q"x' 1
+    put 'c, d' 1
+    put 'c' 1
+    put 'd' 1
     put -- 1
     commit
     check
     assert_exit 1 "$RC" "odd names"
-    assert_equals 5 "$(command printf '%s\n' "$OUT" | command sed -n 's/^matched=//p')" "all five match, and only they"
+    assert_equals 7 "$(command printf '%s\n' "$OUT" | command sed -n 's/^matched=//p')" "all seven match, and only they"
     assert_contains "$OUT" "path=\$'new\\nline.lock'" "a line break cannot fake a line"
     assert_contains "$OUT" "path=\$'\\303\\251.sh'" "a non-ASCII name is escaped"
 }
@@ -285,7 +289,9 @@ test_usage() {
     local sha=0123456789abcdef0123456789abcdef01234567 args
     base ""
     for args in "" "chk" "check" "check --head $sha" "check --base origin/main" "check --head abc --base origin/main" \
-        "check --head $sha --base -x" "check --head $sha --base origin/main --approved"; do
+        "check --head $sha --base -x" "check --head $sha --base main" "check --head $sha --base HEAD~1" \
+        "check --head $sha --base $sha" "check --head $sha --base feature/x" "check --head $sha --base origin/" \
+        "check --head $sha --base origin/main --approved"; do
         RC=0
         # shellcheck disable=SC2086
         (cd "$REPO" && "$MP" $args) >/dev/null 2>&1 || RC=$?
@@ -356,6 +362,13 @@ test_drift() {
     drift_repo '"code-owner-review"' operator
     command rm "$GH_DIR/ruleset-2"
     drift unknown "a ruleset that cannot be read" "cannot read whether"
+    # A warning outranks "unknown" in either order.
+    local rules
+    for rules in '"unattributed-approval", "code-owner-review"' '"code-owner-review", "unattributed-approval"'; do
+        drift_repo "$rules" operator
+        command rm "$GH_DIR/ruleset-2"
+        drift warn "missing and unread: $rules" "cannot read whether"
+    done
     # A second ruleset holds the rule although the first can be bypassed.
     drift_repo '"code-owner-review"' operator
     command printf '%s\n' '[{"type":"pull_request","ruleset_id":2,"parameters":{"require_code_owner_review":true}},{"type":"pull_request","ruleset_id":3,"parameters":{"require_code_owner_review":true}}]' >"$GH_DIR/rules"
@@ -390,6 +403,8 @@ test_protocols_route_to_a_human() {
     done
     assert_file_contains "$skills/ship-issue/execute-protocol.md" 'L1–L2, or `human-merge-path` at any level — stop for a human merge' "the merge gate stops at every level"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "the train asks before the batch approval"
+    assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "the train warns about drift"
+    assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "merge #N asks first"
 }
 
 run_test test_no_policy "no list: nothing is held"
