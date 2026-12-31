@@ -1,0 +1,166 @@
+# shellcheck shell=bash
+# Spellings that hide where a scratch path goes — bash-guard tests (issue #1912).
+#
+# Each denied command starts under /tmp as text, but bash can write outside /tmp
+# with it. Each table row runs under both the awk and the bash scan.
+#
+# Sourced by tests/validate-bash-guard.sh, which defines GUARD / HOOKS_JSON /
+# REAL_BASH and sources tests/lib/bash-guard-sandbox.sh BEFORE this file. This
+# fragment only DEFINES test functions; the entry point dispatches them from its
+# explicit ordered list.
+
+# spelling_is <allow|deny> <command>
+spelling_is() {
+    local force
+    for force in 0 1; do
+        assert_equals "$1" "$(BASH_GUARD_FORCE_BASH=$force typed_decision review-audit:checker "$2")" \
+            "$1 (force_bash=$force): $(printf '%q' "$2")"
+    done
+}
+
+# Each word runs as a redirect target and as a `truncate` operand.
+test_spelling_hidden_path_words() {
+    jq_required || return 0
+    local word
+    while IFS= read -r word; do
+        spelling_is deny "echo x > $word"
+        spelling_is deny "truncate -s 0 $word"
+    done <<'EOF'
+/tmp/.\./repo/f
+/tmp/.''./repo/f
+/tmp/"."./repo/f
+/tmp/$"."./repo/f
+/tmp/$'\x2e'./repo/f
+/tmp/.?/repo/f
+/tmp/.[.]/repo/f
+/tmp/.*/repo/f
+/tmp/a/.*
+/tmp/{.,}./repo/f
+/tmp/{a,b}
+/tmp/.${e}./repo/f
+/tmp/.$1./repo/f
+/tmp/$v
+/tmp/a\ b/../../repo/f
+/tmp/$(echo a)/../../repo/f
+/tmp/`echo a`/../../repo/f
+/tmp/a<(:)/../../repo/f
+/tmp/*(.|..)/repo/f
+/tmp/@(.|..)/repo/f
+$TMPDIRX/f
+${TMPDIR}x/f
+$TMPDIR/.$e./repo/f
+EOF
+    # A line continuation, and characters that bash keeps inside a word.
+    for word in $'/tmp/.\\\n./repo/f' $'/tmp/a\r/../../repo/f' \
+        $'/tmp/a\v/../../repo/f' $'/tmp/a\f/../../repo/f'; do
+        spelling_is deny "echo x > $word"
+        spelling_is deny "truncate -s 0 $word"
+    done
+    spelling_is deny $'echo x > \v/tmp/f'
+}
+
+test_spelling_operands() {
+    jq_required || return 0
+    local cmd
+    while IFS= read -r cmd; do
+        spelling_is deny "$cmd"
+    done <<'EOF'
+d=$(mktemp -d); truncate -s 0 $d/../repo/f
+d=$(mktemp -d); truncate -s 0 "$d"/.$e./repo/f
+d=$(mktemp -d); rm -rf $d/.*
+truncate -s 0 /tmp/a live/b=c
+truncate -s 0 b=c /tmp/a
+rm /tmp/a=b
+rm -r live=x /tmp/a
+rm live:-x=y /tmp/a
+IFS=:; v=a:live/b; truncate -s 0 /tmp/$v
+IFS=/; d=$(mktemp -d); rm -rf $d
+IFS=/; rm -rf $TMPDIR/a
+truncate -s {0,live} /tmp/a
+truncate -s $v /tmp/a
+rm -rf /tmp/a $(cat list)
+rm -rf /tmp/a `cat list`
+EOF
+}
+
+# `>&` with a blank before a file name writes that file, like `>&file`.
+test_spelling_amp_blank() {
+    jq_required || return 0
+    local cmd
+    while IFS= read -r cmd; do
+        spelling_is deny "$cmd"
+    done <<'EOF'
+echo x >& tracked.py
+echo x >&  tracked.py; ls
+echo x >& 1.py
+echo x >& /dev/null.py
+echo x >& /tmp/../repo/f
+echo x >& /tmp/.\./repo/f
+echo x >& $f
+EOF
+    spelling_is deny $'echo x >&\ttracked.py'
+    while IFS= read -r cmd; do
+        spelling_is allow "$cmd"
+    done <<'EOF'
+echo x >& 2
+echo x >& 2; ls
+(echo x >& 2)
+echo x 2>& -
+echo x >& /dev/null
+echo x >& /dev/null; ls
+echo x >& /tmp/x.log
+EOF
+}
+
+test_spelling_ordinary_scratch_use() {
+    jq_required || return 0
+    local cmd
+    while IFS= read -r cmd; do
+        spelling_is allow "$cmd"
+    done <<'EOF'
+echo x > /tmp/x.log
+echo x >> /tmp/a-b/x_1.log
+echo x > /tmp/x; cat /tmp/x
+echo x > /tmp/x;cat /tmp/x
+echo x >/tmp/x&&cat /tmp/x
+echo x >/tmp/x|cat
+(ls > /tmp/x)
+y=$(ls > /tmp/x)
+ls >/tmp/x 2>/tmp/y
+ls >/tmp/x 2>&1
+ls >/tmp/x>/tmp/y
+cat > /tmp/x <<END
+cat >/tmp/x<<END
+ls 2>/dev/null
+echo x > $TMPDIR/x
+echo x > ${TMPDIR}/x
+echo x > "$TMPDIR"/x
+rm -rf /tmp/x/* /tmp/y*.log
+truncate -s 0 /tmp/x
+truncate -s +10K /tmp/x
+truncate --size=0 /tmp/x
+rm -rf /tmp/x; ls | wc -l
+(rm -rf /tmp/x)
+d=$(mktemp -d); truncate -s 0 $d/file
+d=$(mktemp -d); truncate -s 0 ${d}/file
+d=$(mktemp -d); rm -rf "$d"
+d=$(mktemp -d); rm -rf "$d"/*
+d=$(mktemp -d); while IFS= read -r l; do echo "$l"; done; rm -rf "$d"
+EOF
+    spelling_is allow $'ls > /tmp/x\nrm -rf\t/tmp/x\npwd'
+}
+
+# The mark on a cut segment must not reach the head match or Rule B.
+test_spelling_cut_mark_keeps_heads() {
+    jq_required || return 0
+    local cmd
+    while IFS= read -r cmd; do
+        spelling_is deny "$cmd"
+    done <<'EOF'
+rm$(echo) x
+`git clean`
+`git reset --hard`
+git clean`echo`
+rm() { :; }
+EOF
+}

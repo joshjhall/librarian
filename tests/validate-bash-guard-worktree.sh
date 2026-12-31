@@ -188,6 +188,15 @@ test_deny_chained_after_poll() {
     assert_decision "$MAIN_DIR" "git status && git -C $WT_DIR reset --hard" deny \
         "a destructive verb CHAINED after a legitimate poll is DENIED"
 }
+# A scratch path that Rule A refuses for its spelling (#1912) must not end the walk
+# for the main session, or the reset after it is never seen.
+test_deny_reset_after_odd_scratch_rm() {
+    jq_required || return 0
+    local cmd
+    for cmd in 'rm -rf /tmp/{a,b}' 'rm /tmp/a $(echo b)' 'truncate -s 0 /tmp/$v'; do
+        assert_decision "$MAIN_DIR" "$cmd; git -C $WT_DIR reset --hard" deny "git reset after: $cmd"
+    done
+}
 test_deny_cd_persists_across_segments() {
     jq_required || return 0
     # A `cd` is a property of the SHELL, not of the next command, so it must still
@@ -1138,6 +1147,7 @@ run_test test_deny_reset_hard_relative_cd "AC1 deny: relative cd"
 run_test test_deny_git_clean "AC1 deny: git -C <wt> clean -fd"
 run_test test_deny_git_checkout_dashdash "AC1 deny: git -C <wt> checkout --"
 run_test test_deny_chained_after_poll "AC1 deny: chained after a poll"
+run_test test_deny_reset_after_odd_scratch_rm "deny: a reset after a scratch rm with an odd spelling (#1912)"
 run_test test_deny_cd_persists_across_segments "AC1 deny: cd persists across an intervening segment"
 run_test test_deny_tilde_path_to_worktree "AC1 deny: ~/-prefixed path (review BLOCKING regression)"
 run_test test_deny_peer_to_peer "AC1 deny: peer worktree -> peer worktree"

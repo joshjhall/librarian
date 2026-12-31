@@ -34,6 +34,12 @@
 #   3. Not scratch-confined: allow when the command stages a mktemp sandbox or the
 #      destructive target resolves under /tmp, $TMPDIR, or /var/tmp (the
 #      sandbox carve-out those same prose constants grant).
+#      (#1912) The scratch path must also be spelled with plain characters: letters,
+#      digits, `/`, `_`, `-`, `.` and `*`, after an optional `$TMPDIR` or mktemp
+#      variable. Anything else can hide a `..` or a second word. The accepted cost is
+#      that some harmless spellings are denied too: `rm /tmp/{a,b}`,
+#      `> /tmp/$name.log`, `> /tmp/out.$$`, `rm /tmp/a $(cat list)`, and a write that
+#      ends right at a closing backtick. A plain path always works.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
 #      the carve-out near the end of this file for why it is redirect-only and
@@ -466,6 +472,37 @@ is_scratch() {
     return 1
 }
 
+# scratch_chars_ok <word> -> return 0 only when the word, as typed, is made of
+# characters that bash leaves alone (#1912). is_scratch reads text, and quotes, a
+# backslash, a glob, braces or an expansion can all spell a `..` that it cannot see.
+# So refuse those characters instead of parsing them: the parsing rewrite tried in
+# #1889 allowed commands that this guard denied. ALWAYS used together with is_scratch
+# or operand_ok, never instead, so it can only add a denial.
+#
+# `$TMPDIR` and the mktemp variable may lead the word. A `*` is fine except after a
+# component that starts with a dot: bash before 5.2 matches `..` with `.*`.
+# An unquoted variable is refused when the command mentions IFS, which can split it.
+scratch_chars_ok() {
+    local word="$1" name prefix
+    case "$word" in
+        '$'*) case "$norm" in *IFS*) return 1 ;; esac ;;
+    esac
+    for name in TMPDIR ${mktemp_var:+"$mktemp_var"}; do
+        for prefix in "\$$name" "\${$name}" "\"\$$name\"" "\"\${$name}\""; do
+            case "$word" in
+                "$prefix" | "$prefix"/*)
+                    word="${word#"$prefix"}"
+                    break 2
+                    ;;
+            esac
+        done
+    done
+    case "$word" in
+        *[!A-Za-z0-9/_.*-]* | *..* | */.*'*'*) return 1 ;;
+    esac
+    return 0
+}
+
 # --- Quoted-`>` neutralization (#720) ---------------------------------------
 # Only an UNQUOTED `>` is a redirect. The scan below used to read EVERY `>` in
 # the command as one, so an ASCII arrow in a string (`echo "a -> b"`), an HTML
@@ -686,6 +723,22 @@ fi
 #
 # Scans `norm_redir` (#720), NOT `norm`: quoted `>`s have been neutralized there,
 # so only a real redirect operator is visible.
+#
+# `_redir_word <text>` sets `_word` to the first word of <text>, for
+# scratch_chars_ok (#1912). Only a space or a tab ends a word, so a VT or an FF stays
+# in it and is refused. An operator ends it too, but `<(` and `>(` are part of the
+# word: they are left in, and refused. A quote or a backslash before the operator
+# also stays in, so a quoted operator cannot hide the rest of the word.
+_redir_word() {
+    _word="${1#"${1%%[!$' \t']*}"}"
+    _word="${_word%%[$' \t']*}"
+    _word="${_word#&}"
+    _word="${_word%%[;|&)]*}"
+    case "$_word" in
+        *'<('* | *'>('*) ;;
+        *) _word="${_word%%[<>]*}" ;;
+    esac
+}
 redir_bad=1
 case "$norm_redir" in
     *">"*)
@@ -710,14 +763,28 @@ case "$norm_redir" in
                 /dev/null | /dev/null[$' \t;|&)']*) continue ;;
                 '&'[0-9][$';|&)']*) continue ;;
             esac
+            _redir_word "$_rest"
             _rest="${_rest#"${_rest%%[![:space:]]*}"}" # trim leading spaces
             _tgt="${_rest%%[[:space:]]*}"              # token up to next whitespace
             _tgt="${_tgt#&}"                           # `>&2` fd-dup, not a file — strip &
-            [ -n "$_tgt" ] || continue
+            if [ -z "$_tgt" ]; then
+                case "$_rest" in
+                    '&'*) ;;
+                    *) continue ;;
+                esac
+                # `>& word`: bash allows the blank, and a word that is not a file
+                # descriptor is a file name (#1912).
+                _redir_word "${_rest#&}"
+                case "$_word" in
+                    [0-9] | [0-9][0-9] | - | /dev/null) continue ;;
+                esac
+                _tgt="$_word"
+            fi
             case "$_tgt" in
-                [0-9]) continue ;; # `2>`/`>&1` fd number, not a file
+                # `2>`/`>&1` fd number, not a file
+                [0-9]) [ "$_word" = "$_tgt" ] && continue ;;
             esac
-            is_scratch "$_tgt" || {
+            { is_scratch "$_tgt" && scratch_chars_ok "$_word"; } || {
                 redir_bad=0
                 break
             }
@@ -743,6 +810,50 @@ operand_ok() {
     return 1
 }
 
+# operand_spelling_ok <segment> -> return 1 when any word of the segment is spelled
+# so that target_ok could misread it (#1912). It runs before target_ok's own checks
+# and only adds denials. `set -f` keeps the words as typed: target_ok's loop expands
+# globs, so it may see file names in place of the pattern.
+#
+# An operand with a `=` is refused, not checked: after the command name it is a file
+# name, never an assignment.
+operand_spelling_ok() {
+    local head="${1%% *}" seg="${1#* }" tok prev="" plain rc=0 text
+    # Rule A only. The walk stops at its first match, so refusing an `rm` that the main
+    # session may run would hide a later `git reset --hard` from Rule B.
+    [ -n "$agent_id" ] || return 0
+    # A word that continues into `$(`, a backtick or `(` was cut there by the split.
+    [ "$seg_cut" = "0" ] || return 1
+    # $norm turned these into separators, but bash keeps them inside a word.
+    text="$(printf '%s' "$command_str" | "$TR" -d '\n\t')"
+    case "$text" in
+        *[[:cntrl:]]*) return 1 ;;
+    esac
+    set -f
+    for tok in $seg; do
+        plain=0
+        case "$tok" in
+            -*) plain=1 ;; # a flag
+            */*) ;;        # a path, even where a size goes
+            *) case "$head$prev" in
+                *truncate-[sr] | *truncate--size | *truncate--reference) plain=1 ;;
+            esac ;;
+        esac
+        # A flag or a truncate size names no target, but an expansion in it can add a
+        # second word.
+        if [ "$plain" = "1" ]; then
+            case "$tok" in
+                *[!A-Za-z0-9/_.,%+:=-]*) rc=1 ;;
+            esac
+        else
+            scratch_chars_ok "$tok" || rc=1
+        fi
+        prev="$tok"
+    done
+    set +f
+    return "$rc"
+}
+
 # target_ok <segment> -> return 0 (safe, skip the deny) ONLY when EVERY path-like
 # operand of the destructive command is safe (operand_ok). A single live-literal
 # target makes the whole segment unsafe — so `rm -rf src/live` is never excused by
@@ -751,6 +862,7 @@ operand_ok() {
 # all is NOT auto-safe (returns 1) so a bare destructive verb still denies.
 target_ok() {
     local seg="$1" tok saw_path=1 skip_next=0 is_truncate=1
+    operand_spelling_ok "$1" || return 1
     # Drop the command head (and, for git, the subcommand) — operands follow.
     case "$1" in
         truncate\ * | /usr/bin/truncate\ *) is_truncate=0 ;; # lint-allow-path: deny-set match DATA, not an invocation
@@ -784,8 +896,10 @@ target_ok() {
             esac
         fi
         case "$tok" in
-            -*) continue ;;  # a flag, not a path operand
-            *=*) continue ;; # inline assignment, not a target
+            -*) continue ;; # a flag, not a path operand
+            # Reached only by a file name that a `*` expanded to: operand_spelling_ok
+            # refuses an operand typed with a `=`.
+            *=*) continue ;;
         esac
         saw_path=0
         operand_ok "$tok" || return 1 # any unsafe operand -> not safe
@@ -800,8 +914,15 @@ target_ok() {
 # two-char operators `&&`/`||` to a break FIRST, then the single-char `&`/`|`, so
 # the two-char forms are not shredded into stray single breaks (#448 review).
 # bash-3.2 clean — translate every separator to a newline, then read the lines.
+#
+# A `$(`, a backtick or a `(` can sit in the middle of a word (`/tmp/$(echo a)/../x`),
+# so a segment cut at one ends with \002 (#1912). The walk removes the mark before it
+# reads the segment, and only operand_spelling_ok uses it. $norm has no control
+# characters, so \002 cannot come from the command. Not \001, which bash 3.2 uses
+# internally.
+_cut=$'\002'
 segments="$(printf '%s' "$norm" |
-    "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/\n/g; s/`/\n/g; s/(/\n/g; s/)/\n/g')"
+    "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/'"$_cut"'\n/g; s/`/'"$_cut"'\n/g; s/(/'"$_cut"'\n/g; s/)/\n/g')"
 
 # Rule B (#662) target-tree tracking, threaded through the SAME ordered segment
 # walk that finds the deny-head — which is what makes it statement-ORDER-correct
@@ -814,6 +935,10 @@ cd_dir=""
 matched_dir=""
 matched=""
 while IFS= read -r seg; do
+    seg_cut=0
+    case "$seg" in
+        *"$_cut") seg_cut=1 seg="${seg%"$_cut"}" ;;
+    esac
     [ -n "$seg" ] || continue
     # Trim leading whitespace.
     seg="${seg#"${seg%%[![:space:]]*}"}"
