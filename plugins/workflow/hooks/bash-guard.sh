@@ -701,16 +701,18 @@ case "$norm_redir" in
             # Drop everything through the next `>`, then a leading `>` (from `>>`)
             # and any whitespace, so `_tgt` is the redirect's actual file token.
             _rest="${_rest#*>}"
-            _rest="${_rest#>}"                         # second `>` of `>>`
-            _rest="${_rest#"${_rest%%[![:space:]]*}"}" # trim leading spaces
+            _rest="${_rest#>}" # second `>` of `>>`
             # These write no file: `>/dev/null`, and `>&1` with a separator right after
             # it (#1889). Each is matched whole, up to a character that ends the word.
-            case "$_rest" in
+            # Only a space or a tab may come first: the trim below also drops a VT or an
+            # FF, which bash keeps as part of the file name.
+            case "${_rest#"${_rest%%[!$' \t']*}"}" in
                 /dev/null | /dev/null[$' \t;|&)']*) continue ;;
                 '&'[0-9][$';|&)']*) continue ;;
             esac
-            _tgt="${_rest%%[[:space:]]*}" # token up to next whitespace
-            _tgt="${_tgt#&}"              # `>&2` fd-dup, not a file — strip &
+            _rest="${_rest#"${_rest%%[![:space:]]*}"}" # trim leading spaces
+            _tgt="${_rest%%[[:space:]]*}"              # token up to next whitespace
+            _tgt="${_tgt#&}"                           # `>&2` fd-dup, not a file — strip &
             [ -n "$_tgt" ] || continue
             case "$_tgt" in
                 [0-9]) continue ;; # `2>`/`>&1` fd number, not a file

@@ -508,6 +508,7 @@ ls 2>/dev/null
 ls >/dev/null 2>&1
 ls 2>&1; pwd
 ls 2>&1|cat
+ls 2>&1&
 x=$(git status 2>/dev/null)
 (ls 2>&1)
 ls >/dev/null|cat
@@ -541,8 +542,9 @@ EOF
     # Bash keeps these inside a word, so the target is another file.
     local ch
     for ch in $'\r' $'\v' $'\f' $'\xe2\x80\x83'; do
-        assert_equals "deny" "$(typed_decision review-audit:checker "ls >/dev/null${ch}")" \
-            "denied: $(printf '%q' "ls >/dev/null${ch}")"
+        for cmd in "ls >/dev/null${ch}" "ls >${ch}/dev/null" "ls > ${ch}/dev/null" "echo x >${ch}tracked.py"; do
+            assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
+        done
     done
     for cmd in $'echo x >&1\r/../repo/f' $'echo x > /tmp/x\r/../../repo/f'; do
         assert_equals "deny" "$(typed_decision review-audit:checker "$cmd")" "denied: $(printf '%q' "$cmd")"
