@@ -240,14 +240,16 @@ test_head_that_moved_in_the_window_is_exit_4() {
 # attempt's red gate is not a failed full run.
 test_narrowed_attempt_that_won_the_race_is_re_run() {
     need_jq || return 0
+    # It finishes just before the cancel (#1860), whose own check reads that first.
     narrowed_then "$(view_json in_progress "" 2)" "$(view_json in_progress "" 2)" "$(view_json completed failure 2)" \
-        "$(view_json queued "" 3)" "$(view_json completed success 3)"
+        "$(view_json completed failure 2)" "$(view_json queued "" 3)" "$(view_json completed success 3)"
     : >"$SB/state/raced.100"
     run_declared
     assert_exit 0 "$RC" "the full attempt 3 passed"
     assert_contains "$OUT" "joining it" "after joining the automatic attempt 2"
     assert_not_contains "$OUT" "result=fail" "whose narrowed red was not reported"
     assert_equals "2" "$(gh_log | command grep -c '^run rerun 100')" "one refused re-run, one of the narrowed attempt"
+    assert_not_contains "$(gh_log)" "run cancel" "and a finished attempt is not cancelled"
     # This script's own re-run gets no further one, whatever mode its legs show.
     narrowed_then "$(view_json in_progress "" 2)" "$(view_json completed failure 2)" \
         "$(view_json queued "" 3)" "$(view_json completed failure 3)"

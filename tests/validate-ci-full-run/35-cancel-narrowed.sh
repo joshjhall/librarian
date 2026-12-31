@@ -140,6 +140,27 @@ test_a_second_narrowed_attempt_is_cancelled_too() {
     assert_equals 1 "$(count 'run rerun 300')" "with one re-run"
 }
 
+test_narrowed_attempt_joined_after_a_lost_race_is_cancelled() {
+    need_jq || return 0
+    # Our re-run was refused because someone else's attempt 2 had started.
+    local mode want
+    for mode in narrowed full; do
+        narrowed_then "$(view_json in_progress "" 2)" "$(view_json in_progress "" 2)" \
+            "$(view_json in_progress "" 2)" "$(view_json completed cancelled 2)" \
+            "$(view_json completed success 3)"
+        : >"$SB/state/raced.100"
+        legs 100 narrowed
+        legs 100.raced "$mode"
+        command mv "$SB/state/jobs.100.raced" "$SB/state/raced-jobs.100"
+        run_cfr
+        want=0
+        [ "$mode" = full ] || want=1
+        assert_equals "$want" "$(count 'run cancel 100')" "$mode attempt: cancelled $want time(s)"
+        assert_equals "$((want + 1))" "$(count 'run rerun 100')" "$mode attempt: $want re-run(s) after the refused one"
+        assert_exit "$((1 - want))" "$RC" "$mode attempt: a full one that did not pass is a fail, a narrowed one is re-run"
+    done
+}
+
 test_changed_attempt_is_not_cancelled() {
     need_jq || return 0
     # The second view is the check right before the cancel.

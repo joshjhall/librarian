@@ -696,5 +696,7 @@ while :; do
         emit timeout "$src" "$run_id" 9
     fi
     ! conflicts || emit conflict "$src" "$run_id" "$PR_CONFLICT_EXIT"
+    # An attempt someone else started may be narrowed too; the RACED arm re-runs it.
+    [ "$RACED" = false ] || cancel_narrowed "$s_att" || true
     command sleep "$interval"
 done
