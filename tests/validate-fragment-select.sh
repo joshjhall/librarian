@@ -333,6 +333,7 @@ reg_reset() {
         '    20-b.sh \' \
         '    40-d.sh' \
         '' \
+        '# section' \
         'run_fragment_test test_a "a"' \
         'run_fragment_test test_b "b"' \
         '' \
@@ -354,13 +355,14 @@ reg_edit() {
 }
 
 # reg_select [<other changed path>...] — select with the edited entry point in the
-# list, diffed from REG_FROM (default: the committed base).
+# list, diffed from REG_FROM (default: the committed base). REG_FIRST is a path to
+# list before it.
 reg_select() {
     PREPUSH_CHANGED_BASE="${REG_FROM-$REG_BASE}" FX_ENTRY="$REG_ENTRY" FX_OWNERS="test_a	10-a.sh
 test_b	20-b.sh
 test_c	30-c.sh
 test_d	40-d.sh
-" fx_select tests/validate-reg.sh "$@"
+" fx_select ${REG_FIRST:+"$REG_FIRST"} tests/validate-reg.sh "$@"
 }
 
 test_added_registration_selects_its_owner() {
@@ -401,8 +403,6 @@ test_any_other_entry_edit_forces_all() {
     reg_all "a removed last list entry, as the last change" '/40-d/{ next } { print } /10-a/{ print "    30-c.sh \\" }'
     reg_all "a replaced last list entry" "/40-d/{ print \"    50-e.sh\"; next } { print } $add"
     reg_all "a moved last list entry" '/10-a/{ print "    40-d.sh \\" } /40-d/{ next } /20-b/{ print "    20-b.sh"; next } { print }'
-    reg_all "a comment" "{ print } $add /generate_report/{ print \"# note\" }"
-    reg_all "a blank line" "{ print } $add /generate_report/{ print \"\" }"
     reg_all "code beside a registration" "{ print } $add /source_/{ x = 1 } /generate_report/{ print \"export X=1\" }"
     reg_all "a command after the description" '{ print } /test_b /{ print "run_fragment_test test_d \"d\"; X=1" }'
     reg_all "a command inside the description" '{ print } /test_b /{ print "run_fragment_test test_d \"$(x)\"" }'
@@ -413,6 +413,53 @@ test_any_other_entry_edit_forces_all() {
     command chmod +x "$REG_ENTRY"
     assert_all "$(reg_select)" "the edit does more than register tests" "a mode change beside a registration"
     command chmod -x "$REG_ENTRY"
+}
+
+# Comments and blank lines run nothing, so beside a registration they are ignored
+# (#1880), unless they land where they would change what the shell reads.
+test_added_comment_or_blank_is_ignored() {
+    local out
+    reg_edit '{ print } /test_b /{ print ""; print "# 40-d.sh (#1)"; print "  # shellcheck disable=SC2034"; print "run_fragment_test test_d \"d\"" }'
+    assert_contains "$(reg_select)" "SEL:40-d.sh|" "a blank line and comments above the new registration"
+    reg_edit '{ print } /test_b /{ print "run_fragment_test test_d \"d\""; print "# after"; print " " }'
+    assert_contains "$(reg_select)" "SEL:40-d.sh|" "the same below it"
+    reg_edit '{ print } /ALPHA/{ print "# note" } /40-d/{ print "# past the list" } /test_b /{ print "run_fragment_test test_d \"d\"" }'
+    assert_contains "$(reg_select)" "SEL:40-d.sh|" "separate hunks: above the list and right after its last entry"
+    reg_edit '/40-d/{ print $0 " \\"; print "    50-e.sh"; print "# past the list"; next } { print }'
+    assert_contains "$(reg_select)" "SEL:50-e.sh|" "right after a last entry this edit added"
+
+    # Alone it changes no test, so it adds nothing to what other paths select.
+    reg_edit '{ print } /test_b /{ print ""; print "# note" }'
+    out="$(reg_select plugins/p/scripts/alpha.sh)"
+    assert_contains "$out" "SEL:10-a.sh|" "a comment-only edit beside a script: the script decides"
+    out="$(REG_FIRST=plugins/p/scripts/alpha.sh reg_select)"
+    assert_contains "$out" "SEL:10-a.sh|" "the same with the script listed first"
+    assert_all "$(reg_select)" "never run zero" "a comment-only edit as the only change"
+}
+
+test_misplaced_comment_or_blank_forces_all() {
+    local add='/test_b /{ print "run_fragment_test test_d \"d\"" }' line
+    for line in '# note' '    # 30-c.sh \\' '' '    '; do
+        reg_all "[$line] inside the list" "{ print } $add /10-a/{ print \"$line\" }"
+        reg_all "[$line] before the first entry" "{ print } $add /source_/{ print \"$line\" }"
+        reg_all "[$line] before the last entry" "{ print } $add /20-b/{ print \"$line\" }"
+        reg_all "[$line] after an entry added mid-list" "{ print } $add /20-b/{ print \"    30-c.sh \\\\\"; print \"$line\" }"
+        reg_all "[$line] on line 1" "NR == 1 { print \"$line\" } { print } $add"
+    done
+    # Bash reads a leading form feed, vertical tab or CR as part of a command name.
+    for line in '\f# x; echo ran' '\v# x' '\r# x' '\f'; do
+        reg_all "[$line] outside the list" "{ print } $add /generate_report/{ print \"$line\" }"
+    done
+    reg_edit "{ print } $add /generate_report/{ print \"\\t# tabbed\" }"
+    assert_contains "$(reg_select)" "SEL:40-d.sh|" "control: a tab-indented comment there is ignored"
+}
+
+test_removed_or_changed_comment_forces_all() {
+    local add='/test_b /{ print "run_fragment_test test_d \"d\"" }'
+    reg_all "a removed comment" "!/^# section/; $add"
+    reg_all "a removed blank line" "NF; $add"
+    reg_all "a reworded comment" "{ sub(/^# section/, \"# other\"); print } $add"
+    reg_all "a moved comment" "/^# section/{ next } { print } $add /generate_report/{ print \"# section\" }"
 }
 
 test_unowned_registration_forces_all() {
@@ -457,7 +504,7 @@ test_parser_reads_the_real_entry_point() {
     names="$(command printf '@@\n%s\n' "$added" | (
         # shellcheck source=tests/lib/fragment-select.sh
         . "$SELECT_LIB"
-        _frag_registration_names
+        _frag_registration_names "$real"
     ))" || rc=$?
     assert_equals "0" "$rc" "every registration and list entry in the real entry point is a form the parser reads"
     assert_equals "$want" "$(command awk 'END { print NR }' <<<"$names")" "and each yields a name"
@@ -465,6 +512,34 @@ test_parser_reads_the_real_entry_point() {
     assert_equals "$(command find "$SCRIPT_DIR/golem-scripts" -name '*.sh' | command awk 'END { print NR }')" \
         "$(command awk '$1 == "file" { n++ } END { print n + 0 }' <<<"$names")" "one of them per fragment on disk"
     assert_true "[ '$want' -gt 100 ]" "the real entry point was read (non-vacuity): $want lines"
+}
+
+# An added comment is judged by the line before it alone. That is sound only while the
+# real entry point has no heredoc or multi-line string, where such a line is data. So
+# add both kinds at every accepted position: bash must still parse the same program.
+test_ignored_lines_are_inert_in_the_real_entry_point() {
+    local real="$SCRIPT_DIR/validate-golem-scripts.sh" padded="$SANDBOX/padded.sh" before after
+    command awk '{ print } !/\\$/ { print "# added"; print "" }' "$real" >"$padded"
+    before="$(parsed_program "$real")"
+    after="$(parsed_program "$padded")"
+    assert_contains "$before" "120-watch-deleted-dir.sh" "the real entry point was parsed (non-vacuity)"
+    assert_true "[ $(command awk 'END { print NR }' "$padded") -gt 2000 ]" "and the copy was padded"
+    assert_equals "$(command cksum <<<"$before")" "$(command cksum <<<"$after")" \
+        "a comment and a blank line at every accepted position change nothing bash runs"
+    command printf '%s\n' 'cat <<X' 'a' 'X' >"$SANDBOX/doc.sh"
+    command printf '%s\n' 'cat <<X' '# added' 'a' 'X' >"$SANDBOX/doc2.sh"
+    assert_true "[ '$(parsed_program "$SANDBOX/doc.sh" | command cksum)' != '$(parsed_program "$SANDBOX/doc2.sh" | command cksum)' ]" \
+        "control: a comment inside a heredoc does change the parse"
+}
+
+# parsed_program <file> — bash's own rendering of the file, parsed but never run.
+parsed_program() {
+    # Piped, because the padded file is too long for one argument.
+    {
+        command printf 'parsed() {\n'
+        command cat "$1"
+        command printf '}\ndeclare -f parsed\n'
+    } | bash
 }
 
 # --- The dispatch filter in fragments.sh -------------------------------------
@@ -609,10 +684,14 @@ run_test test_unset_or_unreadable_list "inactive unless PREPUSH_CHANGED_FILES is
 run_test test_added_registration_selects_its_owner "entry point: an added registration selects its fragment (#1875)"
 run_test test_added_list_entry_selects_that_fragment "entry point: an added fragment-list entry selects that fragment (#1875)"
 run_test test_any_other_entry_edit_forces_all "fail-toward-all: any other entry-point edit (#1875)"
+run_test test_added_comment_or_blank_is_ignored "entry point: an added comment or blank line outside the list is ignored (#1880)"
+run_test test_misplaced_comment_or_blank_forces_all "fail-toward-all: a comment or blank line inside the list or on line 1 (#1880)"
+run_test test_removed_or_changed_comment_forces_all "fail-toward-all: a removed, reworded or moved comment (#1880)"
 run_test test_unowned_registration_forces_all "fail-toward-all: a registration no declared fragment owns (#1875)"
 run_test test_no_base_or_diff_forces_all "fail-toward-all: no base commit, or an unreadable diff (#1875)"
 run_test test_diff_ignores_user_config "entry point: the user's git config does not change the verdict (#1875)"
 run_test test_parser_reads_the_real_entry_point "entry point: the parser reads every line form of the real one (#1875)"
+run_test test_ignored_lines_are_inert_in_the_real_entry_point "entry point: ignored lines are inert at every accepted position of the real one (#1880)"
 run_test test_run_fragment_test_filters_and_notes_once "dispatch: run_fragment_test skips unselected fragments, notes each once"
 run_test test_run_fragment_test_unfiltered_by_default "dispatch: no selection dispatches everything"
 run_test test_testless_fragment_fails_by_name "source_fragments: a fragment with no test fails by name under set -euo pipefail (#1776)"

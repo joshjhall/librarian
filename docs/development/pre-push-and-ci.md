@@ -148,7 +148,8 @@ fragments whose code names a changed path. A one-script `golem-launch.sh` push
 measured 263 s → 150 s.
 An edit to the suite's entry point runs every fragment unless it only adds
 `run_fragment_test` lines or fragment-list entries; then it runs the fragments that
-own them (#1875). Any other changed line, even a comment, still runs them all. The
+own them (#1875). Comments and blank lines added outside the fragment list are ignored
+(#1880); one added inside it, or any other changed line, still runs them all. The
 selector diffs the entry point from the commit given as `run-all.sh --changed-base`:
 the hook passes the base of the pushed range, and a narrowed CI leg passes the main
 parent of the merge commit it tests. With no base, every fragment runs.

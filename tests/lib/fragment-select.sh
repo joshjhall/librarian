@@ -46,7 +46,17 @@
 # change to the fragments that own them. The diff runs from PREPUSH_CHANGED_BASE
 # (the base of the pushed range, exported with the list by run-all.sh) to the
 # working tree, which is what the suite runs. Anything else runs every fragment: a
-# comment, a removed, moved or reworded line, no base, or a diff git cannot give.
+# removed, moved or reworded line, no base, or a diff git cannot give.
+#
+# An ADDED full-line comment or blank line is ignored (#1880), because it runs
+# nothing. Position decides: the fragment list is one command continued with `\`,
+# and a comment or blank line inside it ends the list early, so one that follows a
+# line ending in `\` runs every fragment. So does one on line 1, where it displaces
+# the shebang. This holds only while the entry point has no heredoc or multi-line
+# string, which validate-fragment-select.sh checks. An edit that adds ONLY such
+# lines changes no test, so it selects nothing: other changed paths decide, and
+# when it is the only change the never-zero rule runs every fragment.
+#
 # Only validate-golem-scripts.sh's line forms are read: a one-line `run_fragment_test
 # test_x "desc"` at column 0, and a list entry indented four spaces. A suite that
 # adopts this selector with other forms runs every fragment until they are added here.
@@ -235,14 +245,19 @@ $extra}" 2>/dev/null | command cut -f1 | command sort -u
     return 0
 }
 
-# _frag_registration_names — read a `git diff -U0` of an entry point on stdin and
-# print `test<TAB>name` / `file<TAB>name` per added registration / list entry.
+# _frag_registration_names <entry> — read a `git diff -U0` of <entry> on stdin and
+# print `test<TAB>name` / `file<TAB>name` per added registration / list entry, and
+# `none<TAB>-` per added comment or blank line outside a continued command. <entry>
+# must be the diff's new side: its text says which line each added line follows.
 # Returns 1 when any changed line is something else. One removal is allowed: the
 # old last list entry, replaced in place by itself plus ` \`, which is how an
 # entry is appended after it.
 _frag_registration_names() {
+    [ -r "$1" ] || return 1
     command awk '
-        /^@@/ { if (gone != "") bad = 1; hunk = 1; next }
+        !diff { cont[FNR] = /\\$/; next }
+        /^@@/ { if (gone != "") bad = 1; hunk = 1; at = substr($3, 2) - 1; next }
+        hunk && /^\+/ { at++ }
         !hunk { if (/^(old mode|new mode|Binary)/) bad = 1; next }
         /^-    [0-9A-Za-z._-]+\.sh$/ && gone == "" { gone = substr($0, 2); next }
         gone != "" {
@@ -252,14 +267,17 @@ _frag_registration_names() {
         }
         /^\+    [0-9A-Za-z._-]+\.sh( \\)?$/ { print "file\t" $2; next }
         /^\+run_fragment_test test_[a-z0-9_]+ "([^"\\$`]|\\.)*"$/ { print "test\t" $2; next }
+        # Space and tab only: bash runs a line that starts with any other whitespace.
+        /^\+[ \t]*(#|$)/ && at > 1 && !cont[at - 1] { print "none\t-"; next }
         { bad = 1 }
         END { exit (bad || gone != "") ? 1 : 0 }
-    '
+    ' "$1" diff=1 -
 }
 
 # _frag_registered <repo-root> <entry-rel> — the fragments that own what the
-# entry point's diff registers, one per line. Returns 1, printing why, when the
-# edit is anything more than that or cannot be read.
+# entry point's diff registers, one per line; none when it adds only comments or
+# blank lines. Returns 1, printing why, when the edit is anything more than that or
+# cannot be read.
 _frag_registered() {
     local root="$1" erel="$2" base="${PREPUSH_CHANGED_BASE:-}" diff names kind name f out=""
     case "$base" in
@@ -274,11 +292,12 @@ _frag_registered() {
         command printf 'its diff from %s is unreadable' "$base"
         return 1
     }
-    names="$(_frag_registration_names <<<"$diff")" && [ -n "$names" ] || {
+    names="$(_frag_registration_names "$root/$erel" <<<"$diff")" && [ -n "$names" ] || {
         command printf 'the edit does more than register tests'
         return 1
     }
     while IFS='	' read -r kind name; do
+        [ "$kind" != none ] || continue
         f="$name"
         # fragment_of is dispatch's own owner lookup, so the two always agree.
         [ "$kind" = file ] || f="$(fragment_of "$name" 2>/dev/null)" || f=""
@@ -335,6 +354,7 @@ select_fragments() {
                     break
                 fi
                 while IFS= read -r f; do
+                    [ -n "$f" ] || continue
                     _frag_in_set "$sel" "$f" || sel="$sel${sel:+
 }$f"
                 done <<<"$extra"
