@@ -518,9 +518,8 @@ test_status_watch_bad_interval_exits_2() {
     assert_contains "$RUN_OUT" "positive integer" "reports the bad interval"
 }
 
-# --watch re-renders on the interval: a planted row appears more than once within
-# the bounded window. GOLEM_SWEEP_INTERVAL=1 keeps the test fast and proves the
-# env override beats the level default (L3 would otherwise wait 480s).
+# --watch re-renders on the interval: the table appears once per sweep.
+# GOLEM_SWEEP_INTERVAL=1 proves the env override beats the level default (480s at L3).
 test_status_watch_loops_with_env_override() {
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (golem-status table needs jq)"
@@ -532,25 +531,38 @@ test_status_watch_loops_with_env_override() {
 { "golem": "golem-42", "issue": 42, "branch": "feature/issue-42",
   "state": "impl", "phase": "make-it-work", "blocking": false }
 EOF
-    run_in_watch "$sb" 3 GOLEM_SWEEP_INTERVAL=1 -- --watch --level 3
-    assert_exit 0 "$RUN_RC" "bounded --watch loop exits cleanly (killed by timeout)"
+    run_in_watch "$sb" 2 GOLEM_SWEEP_INTERVAL=1 -- --watch --level 3
+    assert_exit 0 "$RUN_RC" "the --watch loop keeps sweeping ($WATCH_NOTE)"
     assert_contains "$RUN_OUT" "Status sweep every 1s (level 3)" \
         "header shows the env-override interval, not the L3 default"
-    # The planted header line should render at least twice across ~3 one-second
-    # sweeps — proof the loop re-polls rather than rendering once.
+    # One table per sweep: proof the loop re-polls rather than rendering once.
     local count
     count="$(command printf '%s\n' "$RUN_OUT" | command grep -c '^GOLEM ')"
-    assert_true "[ '$count' -ge 2 ]" "renders repeatedly (>=2 sweeps in 3s, got $count)"
+    assert_true "[ '$count' = 2 ]" "renders the table on both sweeps (got $count)"
 }
 
 # With no --interval and no env override, the cadence comes from the resolver's
-# level-scaled default (L4 -> 900s). We can't wait 900s, so assert only that the
-# header reports the resolved default and the first render happened.
+# level-scaled default (L4 -> 900s), which the header reports.
 test_status_watch_uses_resolver_default() {
     local sb
     new_sandbox sb
-    run_in_watch "$sb" 2 -- --watch --level 4
-    assert_exit 0 "$RUN_RC" "bounded --watch loop exits cleanly"
+    run_in_watch "$sb" 1 -- --watch --level 4
+    assert_exit 0 "$RUN_RC" "the --watch loop finishes a sweep ($WATCH_NOTE)"
     assert_contains "$RUN_OUT" "Status sweep every 900s (level 4)" \
         "header shows the L4 resolver default (900s)"
+}
+
+# run_in_watch itself (#1900): a loop that stops rendering must fail within the
+# limit and say how far it got, and one that ends by itself is not a pass.
+test_run_in_watch_reports_a_stalled_loop() {
+    local sb STATUS="$WORKDIR/stalled-watch.sh"
+    new_sandbox sb
+    command printf 'echo rendered\nsleep 1\nwhile :; do :; done\n' >"$STATUS"
+    WATCH_LIMIT=3 run_in_watch "$sb" 2 -- --watch
+    assert_exit 124 "$RUN_RC" "a loop that never sweeps again is stopped at the limit"
+    assert_equals "finished 1 of 2 sweeps, limit 3s" "$WATCH_NOTE" "the note says what was missing"
+    command printf 'echo rendered\nsleep 1\n' >"$STATUS"
+    run_in_watch "$sb" 2 -- --watch
+    assert_exit 1 "$RUN_RC" "a loop that ends by itself after one sweep is a failure"
+    assert_contains "$RUN_OUT" "rendered" "control: it did render once"
 }

@@ -623,6 +623,7 @@ run_fragment_test test_status_watch_bad_level_exits_2 "golem-status: --watch --l
 run_fragment_test test_status_watch_bad_interval_exits_2 "golem-status: --watch --interval non-integer exits 2 (#304)"
 run_fragment_test test_status_watch_loops_with_env_override "golem-status: --watch re-renders; GOLEM_SWEEP_INTERVAL overrides the level default (#304)"
 run_fragment_test test_status_watch_uses_resolver_default "golem-status: --watch uses the resolver's level-scaled default cadence (#304)"
+run_fragment_test test_run_in_watch_reports_a_stalled_loop "run_in_watch: a loop that stalls or ends early fails and says how far it got (#1900)"
 run_fragment_test test_status_checkpoint_suppresses_noop_sweep "golem-status: --checkpoint --watch suppresses no-op sweeps (full table once, then heartbeat) (#488)"
 run_fragment_test test_status_checkpoint_reemits_on_state_change "golem-status: --checkpoint re-emits promptly on a row state change after suppression (#488)"
 run_fragment_test test_status_verbose_no_raw_feed_dump "golem-status: verbose render shows a feed count, not the raw JSON tail (#488)"

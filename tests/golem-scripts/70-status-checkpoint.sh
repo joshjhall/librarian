@@ -12,7 +12,7 @@
 # --- golem-status.sh --checkpoint change-suppression (#488) ------------------
 
 # A no-op --watch checkpoint sweep must not re-emit the whole table. With one
-# stable cache row and GOLEM_SWEEP_INTERVAL=1 over a ~3s window, the full
+# stable cache row over two sweeps, the full
 # "STATUS CHECKPOINT" table renders exactly ONCE (first sweep) and every later
 # unchanged sweep collapses to a single "no change since" heartbeat line. This is
 # the primary AC: two consecutive no-change sweeps emit no repeated full table.
@@ -27,8 +27,8 @@ test_status_checkpoint_suppresses_noop_sweep() {
 { "golem": "golem-42", "issue": 42, "branch": "feature/issue-42",
   "state": "impl", "phase": "make-it-work", "blocking": false }
 EOF
-    run_in_watch "$sb" 3 GOLEM_SWEEP_INTERVAL=1 -- --checkpoint --watch --level 3
-    assert_exit 0 "$RUN_RC" "bounded --checkpoint --watch loop exits cleanly"
+    run_in_watch "$sb" 2 GOLEM_SWEEP_INTERVAL=1 -- --checkpoint --watch --level 3
+    assert_exit 0 "$RUN_RC" "the --checkpoint --watch loop keeps sweeping ($WATCH_NOTE)"
     local table_count
     table_count="$(command printf '%s\n' "$RUN_OUT" | command grep -c '^STATUS CHECKPOINT')"
     assert_true "[ '$table_count' = '1' ]" \
@@ -494,12 +494,11 @@ test_status_checkpoint_watch_composes() {
     fi
     local sb
     write_two_golem_tracks_sandbox sb
-    # run_in_watch bounds the loop; --level 2 resolves the ~5-min cadence banner.
-    run_in_watch "$sb" 2 \
+    run_in_watch "$sb" 1 \
         GOLEM_STATUS_DIR=.worktrees/.status \
         CLAUDE_PROJECTS_DIR="$sb/projects" \
         -- --checkpoint --watch --level 2 --interval 1
-    assert_exit 0 "$RUN_RC" "--checkpoint --watch is a valid, bounded sweep (exit 0)"
+    assert_exit 0 "$RUN_RC" "--checkpoint --watch finishes a sweep ($WATCH_NOTE)"
     assert_contains "$RUN_OUT" "STATUS CHECKPOINT" "the watch loop renders the compact table"
     assert_contains "$RUN_OUT" "Status sweep every 1s" "the sweep banner reports the resolved cadence"
 }
@@ -1452,7 +1451,7 @@ EOF
 # --watch run, so the claim was prose. This is the regression test for it.
 #
 # Armed, not vacuous: the fallback age was measured advancing ~0s -> ~1s -> ~2s
-# across consecutive 1s sweeps, so folding ELAPSED into cp_sig makes every sweep's
+# across the two sweeps, so folding ELAPSED into cp_sig makes every sweep's
 # signature differ and the full table re-renders each time — failing the
 # exactly-once assertion below.
 #
@@ -1476,8 +1475,10 @@ test_status_checkpoint_elapsed_fallback_watch_suppression() {
 EOF
     command mkdir -p "$sb/.worktrees/issue-42"
     command printf 'gitdir: /somewhere/.git/worktrees/issue-42\n' >"$sb/.worktrees/issue-42/.git"
-    run_in_watch "$sb" 3 GOLEM_SWEEP_INTERVAL=1 -- --checkpoint --watch --level 3
-    assert_exit 0 "$RUN_RC" "bounded --checkpoint --watch loop over a fallback-ELAPSED golem exits cleanly"
+    # Nothing waits between sweeps, so age the worktree by hand.
+    WATCH_BETWEEN='touch -t 202601010000 .worktrees/issue-42/.git' \
+        run_in_watch "$sb" 2 GOLEM_SWEEP_INTERVAL=1 -- --checkpoint --watch --level 3
+    assert_exit 0 "$RUN_RC" "the --checkpoint --watch loop keeps sweeping over a fallback-ELAPSED golem ($WATCH_NOTE)"
     assert_true "command grep -Eq '~[0-9]+[sm]' <<<\"\$RUN_OUT\"" \
         "the rendered row really used the ~-marked mtime fallback (not a bare —)"
     table_count="$(command printf '%s\n' "$RUN_OUT" | command grep -c '^STATUS CHECKPOINT')"
