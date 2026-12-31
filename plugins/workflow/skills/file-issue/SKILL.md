@@ -117,6 +117,9 @@ only as an argument, so use the `api` commands here instead.
    picking the files up. Then write the title to `{dir}/title.txt` (one line, no
    newline at the end) and the body to `{dir}/body.md`. If a write fails, stop and report it.
 
+   **On GitLab, put `>` and a space before every body line that starts with `/`**, in an update too.
+   GitLab runs such a line (`/close`, `/merge`) as a quick action, with your rights.
+
 1. After the issue is created or updated, remove what you wrote. A subagent skips
    this, because it may not run `rm` in the working tree:
 

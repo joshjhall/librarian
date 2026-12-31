@@ -141,6 +141,9 @@ picking the files up. Then write the title, `audit: {category} — {title}`, to
 `{dir}/title.txt` (one line, no newline at the end) and the rendered template to
 `{dir}/body.md`.
 
+**On GitLab, put `>` and a space before every body line that starts with `/`.**
+GitLab runs such a line (`/close`, `/merge`) as a quick action, with your rights.
+
 A label may hold only letters, digits and `_./:-`. If one has any other character, run
 no command here or under § Duplicate Detection for that issue, and report the label as
 an error.

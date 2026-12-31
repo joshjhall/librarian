@@ -161,6 +161,12 @@ EOF
         assert_equals "yes" "$(has_fixed "$PLUGINS/$f" 'write `*` to `{dir}/.gitignore` first')" \
             "$f writes .gitignore before the title and body"
     done
+    # GitLab runs a description line that starts with `/` as a quick action (#1888).
+    for f in $FILES; do
+        assert_equals "yes" "$(has_fixed "$PLUGINS/$f" \
+            '**On GitLab, put `>` and a space before every body line that starts with `/`')" \
+            "$f keeps GitLab quick actions out of the body"
+    done
     # The placeholder allowlist trusts label tokens, so each file must state the check
     # and its action. An action is pinned per source line, because has_fixed is grep -F.
     local pin
