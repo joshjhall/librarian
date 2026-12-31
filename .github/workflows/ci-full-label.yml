@@ -122,8 +122,14 @@ jobs:
                 break
               fi
               now="$(gh run view "$run_id" --repo "$REPO" --json attempt --jq .attempt)" || now=""
-              [ "${now:-0}" -gt "$attempt" ] || break
-              status="superseded by attempt ${now}"
+              # An attempt that cannot be read is not known to be unchanged: try again.
+              if [ -z "$now" ]; then
+                status="unconfirmed (its attempt could not be read again)"
+              elif [ "$now" -gt "$attempt" ]; then
+                status="superseded by attempt ${now}"
+              else
+                break
+              fi
             fi
             sleep 30
           done

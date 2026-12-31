@@ -51,6 +51,7 @@ case "$verb" in
     "run list") jq --arg f "$fields" "$cut map(cut)" "$LBL/list.json" | jq -r "$prog" ;;
     "run view")
         [ "$(seen 'run view')" -gt "$BAD_VIEWS" ] || exit 1
+        [ "$fields" != attempt ] || [ "$(seen 'run view .*--json attempt ')" -gt "$BAD_REREADS" ] || exit 1
         edit=.
         [ "$(seen 'run watch')" -ge "$WATCHES" ] || edit='.status = "in_progress" | .conclusion = ""'
         if [ "$(seen 'run rerun')" -gt 0 ]; then
@@ -85,6 +86,7 @@ leg_job() {
 #   WATCH_RC, RERUN_RC   exit codes of `run watch` and `run rerun`
 #   RACED_TO   the attempt someone else started; shows after RACE_LAG sleeps (0)
 #   BAD_VIEWS  this many first reads of the run fail (0)
+#   BAD_REREADS  this many first attempt-only reads fail (0)
 #   LOST_VIEW  non-empty: every read after the re-run call fails
 #   NEXT       the fields of a newer attempt, as JSON. Every attempt-only read sees
 #              it; the full reads see it after the first SPANS watches (1)
@@ -98,7 +100,7 @@ label_step() {
     o="$(env -uBASH_ENV PATH="$LBL/bin:$PATH" LBL="$LBL" WATCH_RC="${WATCH_RC:-0}" \
         WATCHES="${WATCHES:-1}" RERUN_RC="${RERUN_RC:-0}" RACED_TO="${RACED_TO:-}" \
         RACE_LAG="${RACE_LAG:-0}" LOST_VIEW="${LOST_VIEW:-}" BAD_VIEWS="${BAD_VIEWS:-0}" \
-        NEXT="${NEXT:-}" SPANS="${SPANS:-1}" \
+        NEXT="${NEXT:-}" SPANS="${SPANS:-1}" BAD_REREADS="${BAD_REREADS:-0}" \
         GH_TOKEN=x REPO=o/r HEAD_SHA=abc123 \
         GITHUB_STEP_SUMMARY="$LBL/summary" "$REAL_BASH" -e -c "$body" 2>&1)" || rc=$?
     command printf '%s\nrc=%s\n' "$o" "$rc"
@@ -224,6 +226,13 @@ test_label_step_follows_an_attempt_that_started_mid_read() {
     expect_label "a newer attempt every time" 1 0 "still 'superseded by attempt 3' after the watch" \
         "$(SPANS=9 NEXT='{"attempt":3}' label_step completed failure 2 "$unnamed")"
     assert_equals "3" "$(command grep -c '^run watch' "$LBL/calls")" "and the tries are bounded"
+    # A second read that fails has not shown that the attempt is unchanged.
+    expect_label "second read fails once, attempt moved" 0 0 "already passed" \
+        "$(BAD_REREADS=1 NEXT='{"attempt":3,"conclusion":"success"}' label_step completed failure 2 "$unnamed")"
+    expect_label "second read fails once, attempt unmoved" 1 0 "that is a real failure" \
+        "$(BAD_REREADS=1 label_step completed failure 1 "$full")"
+    expect_label "second read always fails" 1 0 "still 'unconfirmed (its attempt could not be read again)' after the watch" \
+        "$(BAD_REREADS=9 label_step completed failure 1 "$full")"
 }
 
 # label_verdict <jobs JSON array> — the label workflow's OWN jq over a payload.
