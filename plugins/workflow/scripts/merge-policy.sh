@@ -27,7 +27,8 @@
 # A pattern is refused when it holds a `[`, `]` or backslash, because git still counts case
 # there. It is also refused when it is blank, starts or ends with a space, starts with `#`
 # or `!`, or has an empty, `.` or `..` path segment (`//x`, `./x`, `/`): git would skip it,
-# never match it, or let it exempt a path. `?` stands for any one character of a name.
+# never match it, or let it exempt a path. `?` stands for one ASCII
+# character: git compares bytes, and any other character has several.
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   human_merge  true | false
@@ -127,7 +128,7 @@ while cr_next_item; do
     esac
     case "$segments" in
         *//* | */./* | */../*)
-            die 4 "$CR_TOML at $base: $KEY: '$CR_ITEM' is not a usable pattern: it may not hold a [, ] or backslash (? stands for any one character), be blank, start or end with a space, start with # or !, or have an empty, . or .. path segment"
+            die 4 "$CR_TOML at $base: $KEY: '$CR_ITEM' is not a usable pattern: it may not hold a [, ] or backslash (? stands for one ASCII character), be blank, start or end with a space, start with # or !, or have an empty, . or .. path segment"
             ;;
     esac
     patterns="$patterns$CR_ITEM"$'\n'

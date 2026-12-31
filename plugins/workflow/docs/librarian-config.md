@@ -310,7 +310,8 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
 - Patterns are gitignore-style. Start one with `/` to match only from the repo root. A
   pattern is refused when it holds a `[`, `]` or backslash, is blank, starts or ends with
   a space, starts with `#` or `!`, or has an empty, `.` or `..` path segment (`//x`,
-  `./x`). `?` stands for any one character, so `/app/?id?/` reserves `app/[id]/`.
+  `./x`). `?` stands for one ASCII character, so `/app/?id?/` reserves `app/[id]/`. Write
+  any other character, such as `é`, as it is, or cover it with `*`.
 - The case of ASCII letters does not count, because on a Mac `bin/Gate.sh` overwrites
   `bin/gate.sh`. Other spellings that a filesystem may treat as the same name, such as
   `É` and `é`, are not recognised.

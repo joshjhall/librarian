@@ -267,6 +267,19 @@ test_bracket_in_a_path() {
     human "a bracket in a path" 'app/\[id\]/page'
 }
 
+# git compares bytes, so `?` is not enough for a character that has two.
+test_non_ascii_names() {
+    base "$(paths '"/a/café", "/b/caf*"')"
+    put a/café 1
+    put b/café 1
+    commit
+    human "written as it is, or covered with *" "\$'a/caf\\303\\251'" "\$'b/caf\\303\\251'"
+    base "$(paths '"/caf?"')"
+    put café 1
+    commit
+    free "? is one byte, as the docs say"
+}
+
 test_a_long_list_is_cut() {
     local i=0
     base "$(paths '"/d/"')"
@@ -520,6 +533,7 @@ run_test test_every_merge_base_counts "every merge base counts"
 run_test test_submodules "submodules"
 run_test test_odd_names "odd file names"
 run_test test_bracket_in_a_path "a bracket in a path"
+run_test test_non_ascii_names "non-ASCII names"
 run_test test_letter_case "letter case"
 run_test test_letter_case_trial "letter case: every small pattern"
 run_test test_a_long_list_is_cut "a long list of paths"
