@@ -247,8 +247,8 @@ for ref in "${bases[@]}"; do
             break
             ;;
         3:*)
-            # Only a default base that does not exist is skipped, not one that git
-            # could not read this time.
+            # Only a default base whose ref does not resolve is skipped, not one whose
+            # commit git could not read this time.
             if [ -n "$named_base" ] || command git rev-parse --verify --quiet "refs/remotes/$ref" >/dev/null; then
                 die_evidence "$policy"
             fi

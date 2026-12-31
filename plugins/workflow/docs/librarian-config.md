@@ -308,8 +308,8 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
   as a remote-tracking ref (`origin/main`), not as a local branch or a commit.
 - While the list has an entry, `librarian.toml` itself is reserved too.
 - Patterns are gitignore-style. Start one with `/` to match only from the repo root. A
-  pattern that is blank, starts with a space, `#`, `!`, `./` or `../`, or ends in a
-  lone backslash is refused.
+  pattern is refused when it is blank, starts with a space, `#` or `!`, has an empty,
+  `.` or `..` path segment (`//x`, `./x`), or ends in a lone backslash.
 - Every path that the PR changes counts: both sides of a rename, a deletion, a mode
   change and a submodule bump.
 - If the base's file or the diff cannot be read, nothing merges until that is fixed.

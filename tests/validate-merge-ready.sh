@@ -595,6 +595,9 @@ test_rebased_does_not_excuse_a_new_commit() {
     assert_equals "1 review-other-head" "$RC $(val reasons)" "a commit added on top of the rebase is unreviewed"
     run_in_repo --head "$NEW" --verdict stop --rebased origin/no-such-ref
     assert_exit 3 "$RC" "a base git cannot resolve is unreadable evidence, not a match"
+    run_in_repo --head "$NEW" --verdict stop --base origin/main --rebased origin/no-such-ref
+    assert_exit 3 "$RC" "the same when --base names a good one"
+    assert_contains "$OUT" "git could not diff" "and the comparison is what fails"
 }
 
 test_rebased_sees_an_ignored_submodule_bump() {

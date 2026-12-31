@@ -254,9 +254,9 @@ At any point during monitor/watch, the live session accepts:
   `git fetch origin`, read `{head}` and `{base}` from
   `gh pr view N --json headRefOid,baseRefName`, and run
   `${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base origin/{base}`.
-  On exit `0`, run `gh pr merge N --match-head-commit {head}`; if the pin is refused,
-  the head moved, so start over. On any other exit, report its paths or message and
-  leave the merge to the human (#1387).
+  On exit `0`, run `gh pr merge N --squash --match-head-commit {head}`. If it says the
+  head moved, start over; report any other error. On any other exit of the check,
+  report its paths or message and leave the merge to the human (#1387).
 - **`rebase #N`** — run Phase R scoped to PR #N.
 - **`train [#N…]`** — run Phase T to land a batch of green, approved PRs
   (merge → rebase → merge) with one up-front approval.

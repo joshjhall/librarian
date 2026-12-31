@@ -280,7 +280,8 @@ test_cannot_tell() {
     check
     cannot_tell 4 "an unusable file" "unusable"
     # git would skip each of these, never match it, or let it exempt a path.
-    for bad in '" "' '"#x"' '"!gate.sh"' '" gate.sh"' '"./gate.sh"' '"../gate.sh"' "'gate.sh\\\\'"; do
+    for bad in '" "' '"#x"' '"!gate.sh"' '" gate.sh"' '"./gate.sh"' '"../gate.sh"' '"/./gate.sh"' '"/../gate.sh"' '"//gate.sh"' \
+        '"a/../gate.sh"' '"a//gate.sh"' '"/"' '"."' '"a/.."' "'gate.sh\\\\'"; do
         base "$(paths "\"/ok\", $bad")" gate.sh
         put gate.sh weaker
         commit
@@ -365,6 +366,11 @@ test_drift() {
     drift warn "no identity named" "this token can bypass it (pull_requests_only)"
     drift_repo '"unattributed-approval"' operator
     drift warn "a rule that is switched off" "no active ruleset has it"
+    command printf '%s\n' '[{"type":"pull_request","ruleset_id":1,"parameters":{"require_extra_approval_for_unattributed_changes":true}},{"type":"required_status_checks","ruleset_id":1,"parameters":{"required_status_checks":[]}}]' >"$GH_DIR/rules"
+    drift none "the same rule switched on"
+    drift_repo '"required-checks"' operator
+    command printf '%s\n' '[{"type":"required_status_checks","ruleset_id":1,"parameters":{"required_status_checks":[]}}]' >"$GH_DIR/rules"
+    drift warn "required checks that name none" "no active ruleset has it"
     drift_repo '"code-owner"' operator
     drift warn "a misspelt rule" "is not a rule this script knows"
     drift_repo '"code-owner-review"' operator
@@ -413,7 +419,7 @@ test_protocols_route_to_a_human() {
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "the train asks before the batch approval"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'scripts/merge-policy-drift.sh check --base origin/{base}' "the train warns about drift"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base origin/{base}' "merge #N asks first"
-    assert_file_contains "$skills/orchestrate/SKILL.md" 'gh pr merge N --match-head-commit {head}' "and merges only the head it asked about"
+    assert_file_contains "$skills/orchestrate/SKILL.md" 'gh pr merge N --squash --match-head-commit {head}' "and merges only the head it asked about"
 }
 
 run_test test_no_policy "no list: nothing is held"

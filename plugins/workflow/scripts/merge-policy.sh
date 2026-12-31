@@ -21,9 +21,10 @@
 # directory. While human_merge_paths has an entry, librarian.toml itself is protected
 # too, or one PR could remove the list and the next would be free.
 #
-# Patterns are gitignore-style and matched by git. A pattern that is blank or starts
-# with a space, `#`, `!`, `./` or `../`, or ends in a lone backslash, is refused: git
-# would skip it, never match it, or let it exempt a path.
+# Patterns are gitignore-style and matched by git. A pattern is refused when it is blank,
+# starts with a space, `#` or `!`, has an empty, `.` or `..` path segment (`//x`, `./x`,
+# `/`), or ends in a lone backslash: git would skip it, never match it, or let it exempt
+# a path.
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1):
 #   human_merge  true | false
@@ -118,11 +119,13 @@ CR_REST="$CR_VALUE"
 while cr_next_item; do
     tail="${CR_ITEM##*[!\\]}"
     case "$CR_ITEM" in
-        '' | [[:space:]]* | '#'* | '!'* | ./* | ../*) tail='\' ;;
+        '' | [[:space:]]* | '#'* | '!'*) tail='\' ;;
     esac
+    segments="${CR_ITEM#/}"
+    case "/${segments%/}/" in *//* | */./* | */../*) tail='\' ;; esac
     # An odd number of backslashes at the end escapes nothing.
     [ $((${#tail} % 2)) -eq 0 ] ||
-        die 4 "$CR_TOML at $base: $KEY: '$CR_ITEM' is not a usable pattern: it may not be blank, start with a space, #, !, ./ or ../, or end in a lone backslash"
+        die 4 "$CR_TOML at $base: $KEY: '$CR_ITEM' is not a usable pattern: it may not be blank, start with a space, # or !, have an empty, . or .. path segment, or end in a lone backslash"
     patterns="$patterns$CR_ITEM"$'\n'
 done
 command printf '%s' "$patterns" >"$work/repo/.git/info/exclude" || die 4 "cannot write the patterns"
