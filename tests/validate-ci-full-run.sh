@@ -92,6 +92,7 @@ run_fragment_test test_refused_cancel_falls_back_to_waiting "cancel: a refused c
 run_fragment_test test_unreadable_mode_in_flight_keeps_waiting "cancel: an unreadable mode keeps waiting"
 run_fragment_test test_slow_cancel_is_bounded "cancel: the wait for the cancelled attempt is bounded"
 run_fragment_test test_moved_head_is_exit_4_without_rerun "pin: a moved PR head is exit 4 and re-runs nothing"
+run_fragment_test test_late_head_is_waited_for "pin: a just-pushed head that shows late is waited for, within a bound (#1901)"
 run_fragment_test test_no_pull_request_run_fails_loud "pin: no pull_request run on the head is exit 6"
 run_fragment_test test_late_run_is_waited_for "pin: a run that registers late is waited for, within a bound (#1626)"
 run_fragment_test test_rerun_that_never_registers_fails_loud "pin: a re-run that never registers is exit 3"

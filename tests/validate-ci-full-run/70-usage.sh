@@ -6,7 +6,7 @@
 
 test_usage_errors_exit_2() {
     local rc
-    for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1" "7 --head $SHA_A --rerun-wait x" "7 --head $SHA_A --dispatch-wait 5"; do
+    for args in "" "7" "7 --head abc" "7 --head $SHA_A --bogus" "x --head $SHA_A" "7 --head $SHA_A --interval -1" "7 --head $SHA_A --rerun-wait x" "7 --head $SHA_A --head-wait x" "7 --head $SHA_A --dispatch-wait 5"; do
         rc=0
         # shellcheck disable=SC2086  # deliberate word splitting of the case
         "$CFR" $args --workflow ci.yml >/dev/null 2>&1 || rc=$?

@@ -464,55 +464,66 @@ gate_age_unit() {
     printf -v "$__out" '%s' "$_gau_out"
 }
 
-# run_in_watch <sandbox> <timeout-secs> [env KEY=VAL ...] -- <args...>
-# Like run_in but for the never-terminating --watch loop: runs golem-status.sh
-# under `timeout` (SIGTERM after N s) so the poll loop is bounded, with optional
-# extra env (e.g. GOLEM_SWEEP_INTERVAL) prepended. `timeout` exit 124 (killed)
-# is normalized to 0 — a bounded watch that had to be killed is the SUCCESS case
-# here. Captures combined output in RUN_OUT, the (normalized) code in RUN_RC.
+# run_in_watch <sandbox> <sweeps> <interval> [env KEY=VAL ...] -- <args...>
+# Like run_in but for the never-terminating --watch loop: runs golem-status.sh for
+# exactly <sweeps> sweeps. A stub `sleep` counts them and ends the loop after the
+# last one, so nothing waits in real time and a slow render cannot fail a test
+# (#1900). $WATCH_BETWEEN, when set, is a shell snippet run in the sandbox after
+# each sweep but the last, for a case that needs something to change in between.
+#
+# Only a sleep of exactly <interval> counts as a sweep. Any other really sleeps:
+# a child's own (#1910), or a loop that waits the wrong time, which then fails at
+# the limit. Pick an <interval> that no child of the loop would sleep.
+#
+# RUN_OUT is the combined output. RUN_RC is 0 only when every sweep was reached,
+# 124 when $WATCH_LIMIT seconds (default 60) passed first. WATCH_NOTE says how far
+# the loop got: put it in the exit assertion's message.
 run_in_watch() {
-    local dir="$1" secs="$2"
-    shift 2
+    local dir="$1" sweeps="$2" every="$3" stub real_sleep swept=0 limit="${WATCH_LIMIT:-60}"
+    shift 3
     local extra_env=()
     while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
         extra_env+=("$1")
         shift
     done
     shift # drop the `--`
+    stub="$(command mktemp -d "$WORKDIR/watch.XXXXXX")" || return 1
+    command printf '%s\n' "${WATCH_BETWEEN:-:}" >"$stub/between"
+    real_sleep="$(command -v sleep)" || return 1
+    # The loop runs `sleep` directly, so the stub's PPID is the loop.
+    command cat >"$stub/sleep" <<EOF
+#!/usr/bin/env bash
+[ "\$*" = "$every" ] || exec "$real_sleep" "\$@"
+echo swept >>"$stub/sweeps"
+if [ "\$(wc -l <"$stub/sweeps")" -ge "$sweeps" ]; then
+    kill -TERM "\$PPID"
+    exit 0
+fi
+. "$stub/between"
+EOF
+    command chmod +x "$stub/sleep"
     RUN_RC=0
-    RUN_OUT="$(cd "$dir" &&
-        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
+    # bin/bounded-run.sh, not GNU `timeout`, which base macOS lacks (#543/#932). It
+    # stays outside the stubbed PATH because its own watchdog sleeps too.
+    RUN_OUT="$(cd "$dir" && . "$REPO_ROOT/bin/bounded-run.sh" &&
+        bounded_run "$limit" /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
             HOME="$dir" \
+            PATH="$stub:$PATH" \
             GOLEM_PLUGIN_PROBE="$dir/no-plugin-probe" \
             TMUX= TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$dir/.tmux}" \
             GOLEM_WORKTREE_DIR=.worktrees \
             GOLEM_STATUS_DIR=.worktrees/.status \
             GOLEM_BASE_REF=HEAD \
             GOLEM_WORKTREE_LOCAL_FILES="" \
-            "${extra_env[@]}" \
-            "$REAL_BASH" -c '
-                # Bound via bin/bounded-run.sh, NOT GNU `timeout` (#543/#932).
-                # `timeout` ships with GNU coreutils and is ABSENT on base macOS,
-                # where this line failed with `env: timeout: No such file or
-                # directory` and rc=127. The calling test guards on
-                # `command -v timeout` and skips, but that guard never protected
-                # this helper: the check lives in the fragment while the call
-                # lives here, so on a Mac the arm ran anyway and reported 127 as
-                # a test failure. bounded_run has timeout(1) semantics (including
-                # the 124 bound-fired status) with no coreutils dependency.
-                #
-                # Those fragment guards are GONE as of #960. Once the bound moved
-                # here they protected nothing and only hid coverage: measured on a
-                # PATH with neither `timeout` nor `gtimeout`, every case they
-                # skipped PASSES. The note above had said as much for two issues
-                # without anyone acting on it — which is the lesson. If a caller
-                # ever needs a real bound again, use bounded_run; do not
-                # reintroduce a presence check.
-                source "$1"; shift
-                bounded_run "$@"
-            ' _ "$REPO_ROOT/bin/bounded-run.sh" "$secs" \
+            ${extra_env[@]+"${extra_env[@]}"} \
             "$REAL_BASH" "$STATUS" "$@" 2>&1)" || RUN_RC=$?
-    [ "$RUN_RC" = "124" ] && RUN_RC=0
+    [ ! -e "$stub/sweeps" ] || swept="$(command wc -l <"$stub/sweeps" | command tr -d ' ')"
+    WATCH_NOTE="finished $swept of $sweeps sweeps of ${every}s, limit ${limit}s"
+    if [ "$swept" -ge "$sweeps" ] && [ "$RUN_RC" = 143 ]; then
+        RUN_RC=0 # ended by the stub
+    elif [ "$RUN_RC" = 0 ]; then
+        RUN_RC=1 # a watch loop never ends by itself
+    fi
 }
 
 # slug_for <abs-worktree-path> — the Claude Code project-dir slug for a worktree:

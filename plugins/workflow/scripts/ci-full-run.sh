@@ -12,7 +12,7 @@
 # Usage:
 #   ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE)
 #                  [--repo OWNER/NAME] [--interval S] [--timeout-min M]
-#                  [--rerun-wait S] [--retry-wait S]
+#                  [--rerun-wait S] [--retry-wait S] [--head-wait S]
 #
 #   --base      the PR's base ref, e.g. origin/main. The workflow is then
 #               full_run_workflow in the base's CI-tiering settings, or ci.yml
@@ -59,6 +59,9 @@
 # What it does, in order:
 #   1. Pin: the PR's head must BE --head. Otherwise it reports result=head-moved,
 #      because a full run of any other commit proves nothing about this merge.
+#      GitHub can show the old head for a few seconds after a push (#1901), so
+#      another head is read again for up to --head-wait seconds (default 30). Only
+#      here: a head that moves later is reported at once.
 #   2. Find the LATEST pull_request run of the workflow on that SHA. GitHub can
 #      take a minute to create it after a push (#1626), so poll for it, bounded by
 #      --rerun-wait. Still none is exit 6: nothing was checked.
@@ -134,7 +137,8 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 POLL_TIMEOUT_SECS="${LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT:-60}"
 USAGE="Usage: ci-full-run.sh <pr> --head SHA (--base REF | --workflow FILE) [--repo OWNER/NAME]
-                     [--interval S] [--timeout-min M] [--rerun-wait S] [--retry-wait S]"
+                     [--interval S] [--timeout-min M] [--rerun-wait S] [--retry-wait S]
+                     [--head-wait S]"
 
 die_usage() {
     command printf 'ci-full-run: %s\n%s\n' "$1" "$USAGE" >&2
@@ -167,12 +171,13 @@ interval=30
 timeout_min=45
 rerun_wait=120
 retry_wait=300
+head_wait=30
 retry_job=""
 retry_max=0
 gate_job=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --head | --base | --workflow | --repo | --interval | --timeout-min | --rerun-wait | --retry-wait)
+        --head | --base | --workflow | --repo | --interval | --timeout-min | --rerun-wait | --retry-wait | --head-wait)
             [ "$#" -ge 2 ] || die_usage "$1 needs a value"
             case "$1" in
                 --head) head="$2" ;;
@@ -190,6 +195,7 @@ while [ "$#" -gt 0 ]; do
                 --timeout-min) timeout_min="$2" ;;
                 --rerun-wait) rerun_wait="$2" ;;
                 --retry-wait) retry_wait="$2" ;;
+                --head-wait) head_wait="$2" ;;
             esac
             shift 2
             ;;
@@ -276,6 +282,7 @@ is_nonneg_int "$interval" || die_usage "--interval must be a non-negative intege
 is_nonneg_int "$timeout_min" || die_usage "--timeout-min must be a non-negative integer"
 is_nonneg_int "$rerun_wait" || die_usage "--rerun-wait must be a non-negative integer"
 is_nonneg_int "$retry_wait" || die_usage "--retry-wait must be a non-negative integer"
+is_nonneg_int "$head_wait" || die_usage "--head-wait must be a non-negative integer"
 is_nonneg_int "$POLL_TIMEOUT_SECS" && [ "$POLL_TIMEOUT_SECS" -ge 1 ] ||
     die_usage "LIBRARIAN_CI_FULL_RUN_POLL_TIMEOUT must be an integer >= 1"
 bounded_run_available || die_gh "cannot bound gh calls on this host (bounded_run unavailable)"
@@ -336,11 +343,20 @@ runs_on_sha() {
 }
 
 # --- 1. Pin ----------------------------------------------------------------------
-read -r cur branch <<<"$(current_head)" || true
-is_sha "${cur:-}" || die_gh "gh pr view $pr returned no head SHA"
-[ -n "${branch:-}" ] || die_gh "gh pr view $pr returned no head branch"
+# "Not updated yet" and "someone pushed again" read the same, so only time tells
+# them apart. Bounded by the clock, since a read can take as long as a sleep.
+head_end=""
+while :; do
+    read -r cur branch <<<"$(current_head)" || true
+    is_sha "${cur:-}" || die_gh "gh pr view $pr returned no head SHA"
+    [ -n "${branch:-}" ] || die_gh "gh pr view $pr returned no head branch"
+    [ "$cur" != "$head" ] || break
+    [ -n "$head_end" ] || head_end=$(($(elapsed) + head_wait))
+    [ "$(elapsed)" -lt "$head_end" ] || break
+    command sleep 5
+done
 if [ "$cur" != "$head" ]; then
-    command printf 'ci-full-run: PR #%s head is %s, not %s\n' "$pr" "$cur" "$head" >&2
+    command printf 'ci-full-run: PR #%s head is %s, not %s, after waiting up to %ss\n' "$pr" "$cur" "$head" "$head_wait" >&2
     emit head-moved - "" 4
 fi
 

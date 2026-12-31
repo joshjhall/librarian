@@ -17,6 +17,46 @@ test_moved_head_is_exit_4_without_rerun() {
     assert_not_contains "$(gh_log)" "run rerun" "nothing is re-run for a commit that will not merge"
 }
 
+# Right after a push GitHub still shows the previous head (#1901). The date stub
+# adds 60s per call and the sleep stub returns at once, so nothing really waits.
+test_late_head_is_waited_for() {
+    need_jq || return 0
+    local before
+    narrowed_then "$(view_json completed success 2)"
+    command printf '%s\n' "$SHA_B" "$SHA_B" "$SHA_A" >"$SB/state/heads"
+    run_cfr --head-wait 600
+    assert_exit 0 "$RC" "a head shown on the 3rd read is carried on with"
+    assert_contains "$OUT" "source=rerun" "and gets its full run"
+    before="$(gh_log | command sed '/^run /,$d')"
+    assert_equals "3" "$(command grep -c 'headRefOid,headRefName' <<<"$before")" \
+        "no run is read, started or cancelled before the head matched"
+    # It never shows: the same verdict as before, once the bound is reached.
+    reset "[$NARROWED_RED]"
+    command printf '%s\n' "$SHA_B" >"$SB/state/heads"
+    run_cfr --head-wait 240
+    assert_exit 4 "$RC" "a head that never shows is exit 4"
+    assert_contains "$STDOUT" "result=head-moved" "result=head-moved"
+    # 60s per clock read: 240s is 4 reads, with a nap between them.
+    assert_equals "4" "$(gh_log | command grep -c 'headRefOid,headRefName')" "the wait is bounded by elapsed time"
+    assert_equals "3" "$(gh_log | command grep -c '^sleep 5')" "with a nap between reads"
+    assert_not_contains "$(gh_log)" "run " "no run is read, started or cancelled"
+    # No flag: 30s at 10s per clock read is 3 reads. Callers rely on this default.
+    reset "[$NARROWED_RED]"
+    command printf '%s\n' "$SHA_B" >"$SB/state/heads"
+    echo 10 >"$SB/state/clock-step"
+    run_cfr
+    assert_exit 4 "$RC" "a head that never shows is exit 4 without --head-wait too"
+    assert_equals "3" "$(gh_log | command grep -c 'headRefOid,headRefName')" "the default bound is applied"
+    assert_contains "$OUT" "after waiting up to 30s" "the default wait is 30s"
+    # 0 means do not wait: one read, no nap.
+    reset "[$NARROWED_RED]"
+    command printf '%s\n' "$SHA_B" >"$SB/state/heads"
+    run_cfr --head-wait 0
+    assert_exit 4 "$RC" "--head-wait 0 reports another head at once"
+    assert_equals "1" "$(gh_log | command grep -c 'headRefOid,headRefName')" "after one read"
+    assert_not_contains "$(gh_log)" "sleep" "and no nap"
+}
+
 test_no_pull_request_run_fails_loud() {
     need_jq || return 0
     reset "[$(run_json 200 completed success workflow_dispatch 2026-12-07T11:00:00Z)]"
