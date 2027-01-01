@@ -440,11 +440,13 @@ message_commands() { join_continuations "$1" | message_scan; }
 message_scan() {
     command awk '
         { sub(/^[[:space:]]+/, ""); hit = 0 }
-        /git (.* )?(commit|merge) / && /[[:space:]](-[a-zA-Z]*m|--message)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
-        /(gh|glab) (pr|mr) (create|new|edit|update|merge) / {
+        /git (.* )?(commit|merge|tag) / && /[[:space:]](-[a-zA-Z]*m|--message)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        /(gh|glab) (pr|mr|issue) (create|new|edit|update|merge|accept) / {
             if ($0 ~ /[[:space:]](-[tbd]|--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
+            if ($0 ~ /[[:space:]]-[tbd][\047"{<$]/) hit = 1
         }
-        /(gh|glab) issue create / && /[[:space:]](-[tbd]|--title|--body|--description)[[:space:]=]/ { hit = 1 }
+        # For gh, -m is --merge.
+        /glab mr (merge|accept) / && /[[:space:]]-m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
         /(gh|glab) api .*\/(pulls|merge_requests|issues)/ && /[[:space:]=\047"](title|body|description|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
         /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
         hit { print }
@@ -493,6 +495,12 @@ gh pr edit {pr} --title='{description}'
 gh pr merge {pr} --squash --subject "{title}"
 glab mr merge {pr} --squash-message "{title}"
 glab mr update {pr} -d "{body}"
+glab mr merge {pr} -m "{title}"
+glab mr accept {pr} -m'{title}'
+gh pr new -t"{title}" -F x
+gh issue edit {N} --title "{title}"
+glab issue new -t "{title}"
+git tag -a v1 -m "{title}"
 gh issue create --title "{title}" --body-file x
 run `git commit -m "fix({scope}): {summary}"` now
 git commit -am '{summary}'
@@ -509,7 +517,7 @@ git merge x -m "sync: merge orchestrator updates" && gh pr create --title "{titl
 glab api projects/:id/issues -F title='Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})' -F description="{body}"
 EOF
     command printf '%s\n' "git commit -F x" "git commit --amend -F x" "gh pr create --base '{base}' --fill-first --body-file x" \
-        "gh pr merge 5 --squash --match-head-commit {head}" "--ignore-check '{merge_gate_check}'" \
+        "gh pr merge 5 --squash --match-head-commit {head}" "gh pr merge 5 -m --match-head-commit {head}" "--ignore-check '{merge_gate_check}'" \
         "glab api projects/:id/merge_requests -F title=@x -F description=@y" \
         'never with `-m`' >"$f"
     assert_equals "" "$(unknown_messages "$f")" "the from-file spellings pass"
