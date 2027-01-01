@@ -218,7 +218,7 @@ EOT
 }
 
 test_scan_stays_quiet() {
-    local text
+    local text nl=$'\n'
     while IFS= read -r text; do
         text="${text//@/$}"
         assert_not_contains "$(verdict 1 "$text")" "bad" "not flagged in a suite: $text"
@@ -233,11 +233,18 @@ bash -c "run" && cd "@sb"
 assert_true "(cd \"@sb\" && run)"
 git -C "@sb/sub" commit
 git -C "@REPO_ROOT" log
+git -C "@PROJECT_ROOT" log
+git -C "@SCRIPT_DIR" log
+git -C @sb log
 # git -C "@sb" commit
 git -C "@sb" log # lint-allow-unguarded-sandbox: a documented reason
 bash -c 'cd "@{1:?}" && run' _ "@sb"
 bash -c 'run' && cd "@sb"
 EOT
+    for text in "bash -c '|    run|' _ x|(cd \"@sb\" && run)" "bash -c \"|    run|\"|(cd \"@sb\" && run)"; do
+        text="${text//@/$}"
+        assert_equals "" "$(verdict 1 "${text//|/$nl}")" "not flagged after a -c string closes: $text"
+    done
     while IFS= read -r text; do
         text="${text//@/$}"
         assert_equals "" "$(verdict 0 "$text")" "not flagged without the harness: $text"
