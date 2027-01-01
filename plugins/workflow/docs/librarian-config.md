@@ -3,10 +3,10 @@
 `librarian.toml` records how librarian should work on a host and in a repo.
 Most settings are also environment variables, which outrank both files. With no
 `librarian.toml`, the scripts use the environment and the defaults below.
+`/workflow:setup` recommends values for the main keys and writes both files.
 
-It replaces `.claude/pre-review.yml`, `.claude/ci-tiering.yml` and
-`.claude/ci-wait.yml`, which are deprecated but still read. See
-[Moving from the YAML files](#moving-from-the-yaml-files).
+It replaces `.claude/pre-review.yml`, `.claude/ci-tiering.yml` and `.claude/ci-wait.yml`,
+which are deprecated but still read. See [Moving from the YAML files](#moving-from-the-yaml-files).
 
 ## Files
 

@@ -1,0 +1,160 @@
+"""Unit tests for plugins/workflow/scripts/setup_questions.py (#1385)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from conftest import load_tool
+
+sq = load_tool("plugins/workflow/scripts/setup_questions.py")
+
+
+def fact(value, unknown=""):
+    return type(sq.Facts().rules)(value, unknown)
+
+
+def facts(**changes):
+    base = {
+        "forge": "github",
+        "default_branch": fact("main"),
+        "merge_methods": fact(["squash", "merge", "rebase"]),
+        "rules": fact([]),
+        "ci_files": [".github/workflows/ci.yml"],
+        "codeowners": ["CODEOWNERS"],
+    }
+    return sq.Facts(**(base | changes))
+
+
+def asked(given, current=None):
+    return {item["key"]: item for item in sq.questions(given, current or {})}
+
+
+CASES = [
+    facts(),
+    facts(forge="none", default_branch=fact(None, "x"), merge_methods=fact(None, "x")),
+    facts(forge="gitlab", ci_files=[], codeowners=[]),
+    facts(merge_methods=fact([]), default_branch=fact("trunk")),
+]
+
+
+@pytest.mark.parametrize("given", CASES)
+@pytest.mark.parametrize("who", [None, "operator", "separate"])
+def test_every_question_has_a_reason_and_says_when_it_recommends_nothing(given, who):
+    found = asked(given, {"identity.golem": who} if who else {})
+    for item in found.values():
+        assert item["reason"]
+        if item["recommended"] is None:
+            assert "No recommendation" in item["reason"]
+
+
+@pytest.mark.parametrize(
+    ("methods", "expected"),
+    [
+        (["squash", "merge"], "squash"),
+        (["rebase"], "rebase"),
+        ([], None),
+        (None, None),
+    ],
+)
+def test_the_merge_method_is_one_the_forge_allows(methods, expected):
+    item = asked(facts(merge_methods=fact(methods, "x")))["merge.method"]
+    assert item["recommended"] == expected
+
+
+def test_a_current_method_that_is_not_allowed_is_named():
+    given = facts(merge_methods=fact(["squash"]))
+    item = asked(given, {"merge.method": "rebase"})["merge.method"]
+    assert item["current"] == "rebase"
+    assert "rebase, so merges stop" in item["reason"]
+
+
+def test_base_ref_is_asked_only_when_it_matters():
+    assert "branch.base_ref" not in asked(facts())
+    item = asked(facts(default_branch=fact("trunk")))["branch.base_ref"]
+    assert item["recommended"] == "origin/trunk"
+    given = facts(default_branch=fact(None, "x"))
+    assert "branch.base_ref" not in asked(given)
+    assert asked(given, {"branch.base_ref": "origin/x"})["branch.base_ref"]["current"]
+
+
+@pytest.mark.parametrize(
+    ("who", "expected"),
+    [
+        (None, ["required-checks"]),
+        ("operator", ["required-checks"]),
+        ("separate", ["required-checks", "code-owner-review", "unattributed-approval"]),
+    ],
+)
+def test_review_rules_need_someone_else_to_approve(who, expected):
+    item = asked(facts(), {"identity.golem": who} if who else {})
+    assert item["review.expected_rules"]["recommended"] == expected
+
+
+def test_expected_rules_are_a_github_matter():
+    assert "review.expected_rules" not in asked(facts(forge="gitlab"))
+
+
+def test_merge_paths_keep_what_the_user_has():
+    current = {"review.human_merge_paths": ["/mine", "/CODEOWNERS"]}
+    item = asked(facts(), current)["review.human_merge_paths"]
+    assert item["recommended"] == ["/mine", "/CODEOWNERS", "/.github/workflows/"]
+
+
+def test_notes():
+    given = facts(
+        worktree_ignored=fact(False),
+        default_branch=fact(None, "x"),
+        legacy_yaml=[".claude/ci-wait.yml"],
+    )
+    found = sq.notes(given, {"worktree.dir": "wt"})
+    assert "/wt/" in found[0]
+    assert "branch.base_ref" in found[1]
+    assert ".claude/ci-wait.yml" in found[2]
+    assert sq.notes(facts(), {}) == []
+
+
+PULL = {"type": "pull_request", "parameters": {"require_code_owner_review": True}}
+CHECKS = {
+    "type": "required_status_checks",
+    "parameters": {"required_status_checks": [{"context": "ci"}]},
+}
+
+
+@pytest.mark.parametrize(
+    ("rules", "missing"),
+    [
+        ([], ["required-checks", "code-owner-review", "pull-request"]),
+        ([PULL], ["required-checks"]),
+        ([CHECKS], ["code-owner-review", "pull-request"]),
+        ([PULL, CHECKS], []),
+    ],
+)
+def test_missing_rules(rules, missing):
+    current = {
+        "review.expected_rules": ["required-checks", "code-owner-review"],
+        "commit.default_branch": "pr-only",
+    }
+    assert sq.missing_rules(facts(rules=fact(rules)), current) == missing
+
+
+def payload(text):
+    return json.loads(text.split("<<'JSON'\n")[1].split("\nJSON\n")[0])
+
+
+def test_the_printed_ruleset_has_only_what_is_missing():
+    text = sq.github_commands("main", ["required-checks"], ["Merge gate"])
+    body = payload(text)
+    assert [rule["type"] for rule in body["rules"]] == ["required_status_checks"]
+    assert body["bypass_actors"] == []
+    assert body["conditions"]["ref_name"]["include"] == ["refs/heads/main"]
+    body = payload(sq.github_commands("main", ["code-owner-review"], []))
+    given = body["rules"][0]["parameters"]
+    assert given["require_code_owner_review"] is True
+    assert "require_extra_approval_for_unattributed_changes" not in given
+
+
+def test_an_unnamed_check_is_looked_up_and_never_invented():
+    text = sq.github_commands("main", ["required-checks"], [])
+    assert "POST" not in text
+    assert "check-runs" in text

@@ -66,7 +66,7 @@ default `~/.claude/settings.json` (see
 [joshjhall/containers#682](https://github.com/joshjhall/containers/issues/682)),
 so this manual step is only for host / bare-Linux installs.
 
-## Skills (10)
+## Skills (11)
 
 **User-directed — the entry points a human invokes:**
 
@@ -79,6 +79,8 @@ so this manual step is only for host / bare-Linux installs.
 - `orchestrate` — master orchestrator for **2+** issues in parallel: PR-per-golem
   dispatch, status monitoring, cross-PR rebase, and a one-approval integration
   train
+- `setup` — guided, re-runnable configuration: detects the repo and host, recommends
+  settings with reasons, and writes `librarian.toml` after showing the diff (#1385)
 
 **Supporting / automatic — driven by the entry points or as sub-steps:**
 
@@ -143,6 +145,7 @@ them as `${CLAUDE_PLUGIN_ROOT}/scripts/<name>.sh`.
 | `token-attribute.sh debt\|floor\|growth\|prefix\|bash-class\|attachments\|bash-shape` | The transcript side of the same question (#788): the gateway says HOW MUCH, this says WHERE it went — per-tool re-read debt (result size x turns resident), context-floor decomposition, per-decile growth within a session, spawn prefix distribution, Bash read-vs-mutate, attachment volume, and what kind of Bash output filled the window before the pull request (#1080). Emits the same TSV contract keyed on `(window_start, model)` so its rows join against `token-report.sh window` — **pass the same `--since`/`--until`**, since an unscoped scan spans the whole transcript history and joins against nothing (it warns when you omit them). Every aggregation is grouped per model, so a multi-model window never collapses onto the majority one. Python 3.11+ with NO bash fallback by design — exits `77` rather than degrade. Four transcript-parsing traps (dedup by `message.id`, union blocks across its lines, thinking tokens from `usage`, UTC normalization) are pinned by unit tests in `tests/python/test_token_attribute_engine.py`. Ships as four files: the CLI plus `token_attribute_engine.py` (turn grouping, where the traps live), `token_attribute_reports.py` (six reports) and `token_attribute_shapes.py` (`bash-shape`). The engine reads JSONL through `transcript_records.py`, shared with `delegation-adoption` and `measure-spawn-prefix`, and splits Bash commands with `bash_segments.py` |
 | `context-budget.sh check <worktree>` | Report a session's CURRENT context size and an `ok`/`advise`/`handoff` verdict against the derived 175k threshold — the session-length bounding signal (#784). A POINT reading of the newest top-level request, deliberately the opposite of `golem-token-scrape.sh`'s cumulative sum; fails loud rather than returning a silent `0` |
 | `librarian-config.sh get <key>\|list\|env` | Read a setting from env, the repo's `librarian.toml`, the system `librarian.toml`, or its default; a config it cannot read is exit 4, never the defaults. Contract and keys: [`docs/librarian-config.md`](docs/librarian-config.md). The scripts load `env` through `librarian-config-env.sh` (#1388) |
+| `librarian-setup.sh detect\|plan\|apply\|forge-commands` | The script behind `/workflow:setup`. `detect` and `plan` only read. `apply` writes the two `librarian.toml` files, and only the change whose `digest=` `plan` printed. `forge-commands` prints `gh` commands for missing rules and never runs them. Needs Python 3.11+ (#1385) |
 | `merge-policy.sh check --head SHA --base REF` | Must a human merge this commit? Exit 1, with the paths, when it touches a `review.human_merge_paths` entry of the base's `librarian.toml`. `merge-ready.sh` and `merge-queue.sh arm` obey it at every level (#1387). `match --toml FILE --paths FILE` answers the same without a clone, for `merge-when-green.sh` (#1898) |
 | `delivery-policy.sh routes\|merge-method --base REF` | Which delivery routes the base's `commit.default_branch` allows, and how to merge a PR by its `merge.method`. Exit 1, naming both, when the forge does not allow that method (#1386) |
 | `base-ref.sh [--pr N]` | The branch the work is compared with and lands on: the PR's target with `--pr`, else `branch.base_ref`, else `origin`'s default branch. Prints nothing and exits non-zero when it cannot tell (#1928) |

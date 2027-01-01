@@ -1,0 +1,316 @@
+"""setup_detect: what librarian-setup can find out about a repo and its host (#1385).
+
+Read-only: every forge call is a GET, and nothing here writes a file. A fact that
+cannot be read is unknown, with the cause. It is never replaced by a guess.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import quote
+
+SCRIPTS = Path(__file__).resolve().parent
+TIMEOUT = 30
+METHODS = ("squash", "merge", "rebase")
+CODEOWNERS = (
+    "CODEOWNERS",
+    ".github/CODEOWNERS",
+    ".gitlab/CODEOWNERS",
+    "docs/CODEOWNERS",
+)
+LEGACY_YAML = ("ci-tiering.yml", "ci-wait.yml", "pre-review.yml")
+
+
+@dataclass(frozen=True)
+class Done:
+    rc: int
+    out: str
+    err: str = ""
+
+
+Runner = Callable[[list[str]], Done]
+
+
+@dataclass(frozen=True)
+class Fact:
+    """A value, or None with the reason it is unknown."""
+
+    value: object
+    unknown: str = ""
+
+    def as_json(self) -> dict[str, object]:
+        if self.value is None:
+            return {"value": None, "unknown": self.unknown}
+        return {"value": self.value}
+
+
+@dataclass
+class Facts:
+    forge: str = "none"  # github | gitlab | none
+    default_branch: Fact = Fact(None, "not read")
+    protected: Fact = Fact(None, "not read")
+    merge_methods: Fact = Fact(None, "not read")
+    rules: Fact = Fact(None, "not read")  # the raw GitHub rules of the branch
+    worktree_ignored: Fact = Fact(None, "not read")
+    plugin_access: Fact = Fact(None, "not read")
+    codeowners: list[str] = field(default_factory=list)
+    ci_files: list[str] = field(default_factory=list)
+    legacy_yaml: list[str] = field(default_factory=list)
+
+    def as_json(self) -> dict[str, object]:
+        rules = self.rules
+        if rules.value is not None:
+            rules = Fact(sorted({str(rule.get("type")) for rule in self.rule_list()}))
+        return {
+            "forge": self.forge,
+            "default_branch": self.default_branch.as_json(),
+            "protected": self.protected.as_json(),
+            "ruleset_rules": rules.as_json(),
+            "merge_methods": self.merge_methods.as_json(),
+            "worktree_dir_ignored": self.worktree_ignored.as_json(),
+            "plugin_access": self.plugin_access.as_json(),
+            "codeowners": self.codeowners,
+            "ci_files": self.ci_files,
+            "legacy_yaml": self.legacy_yaml,
+        }
+
+    def rule_list(self) -> list[dict]:
+        return self.rules.value if isinstance(self.rules.value, list) else []
+
+
+def runner(root: Path) -> Runner:
+    """Run a command in ROOT, with a time limit and nothing to read from."""
+    # A git hook's GIT_DIR and the like would make git answer for another repository.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GH_PROMPT_DISABLED": "1", "NO_COLOR": "1", "NO_PROMPT": "1"}
+
+    def run(argv: list[str]) -> Done:
+        try:
+            done = subprocess.run(
+                argv,
+                cwd=root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=TIMEOUT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return Done(124, "", f"no answer in {TIMEOUT}s")
+        except OSError as exc:
+            return Done(127, "", f"{argv[0]}: {exc.strerror}")
+        return Done(done.returncode, done.stdout, done.stderr)
+
+    return run
+
+
+def why(done: Done) -> str:
+    """The first line of stderr, or the exit code."""
+    lines = done.err.strip().splitlines()
+    return lines[0] if lines else f"exit {done.rc}"
+
+
+def documents(text: str) -> list[object]:
+    """Every JSON document in TEXT: --paginate may print one per page."""
+    decoder = json.JSONDecoder()
+    found = []
+    rest = text.strip()
+    while rest:
+        value, end = decoder.raw_decode(rest)
+        found.append(value)
+        rest = rest[end:].strip()
+    return found
+
+
+def ask(run: Runner, cli: str, path: str, kind: type, *flags: str) -> Fact:
+    """GET one path of the forge's API. An answer of another shape is unknown."""
+    done = run([cli, "api", *flags, path])
+    if done.rc != 0:
+        return Fact(None, f"{cli} cannot read {path}: {why(done)}")
+    try:
+        pages = documents(done.out)
+    except ValueError:
+        pages = []
+    if not pages or not all(isinstance(page, kind) for page in pages):
+        return Fact(None, f"{cli}'s answer for {path} is not usable")
+    if kind is list:
+        rows = [row for page in pages for row in page]
+        if not all(isinstance(row, dict) for row in rows):
+            return Fact(None, f"{cli}'s answer for {path} is not usable")
+        return Fact(rows)
+    return Fact(pages[0])
+
+
+def text_field(answer: Fact, name: str) -> Fact:
+    if not isinstance(answer.value, dict):
+        return answer
+    value = answer.value.get(name)
+    if isinstance(value, str) and value:
+        return Fact(value)
+    return Fact(None, f"the forge's answer has no {name}")
+
+
+def local_default_branch(run: Runner, because: str) -> Fact:
+    """What the clone recorded for origin, when the forge did not say."""
+    done = run(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+    name = done.out.strip().removeprefix("origin/")
+    return Fact(name) if done.rc == 0 and name else Fact(None, because)
+
+
+def parameters(rule: dict) -> dict:
+    value = rule.get("parameters")
+    return value if isinstance(value, dict) else {}
+
+
+def github_methods(repo: Fact, rules: Fact) -> Fact:
+    """The methods that the repo's buttons and the branch's rules all allow."""
+    if not isinstance(repo.value, dict):
+        return repo
+    if not isinstance(rules.value, list):
+        return rules
+    buttons = [
+        repo.value.get(f"allow_{name}")
+        for name in ("squash_merge", "merge_commit", "rebase_merge")
+    ]
+    if not all(isinstance(button, bool) for button in buttons):
+        return Fact(None, "this token cannot read the repo's merge settings")
+    allowed = [m for m, on in zip(METHODS, buttons, strict=True) if on]
+    for rule in rules.value:
+        kind, given = rule.get("type"), parameters(rule)
+        if kind == "pull_request":
+            only = given.get("allowed_merge_methods")
+            if isinstance(only, list):
+                allowed = [m for m in allowed if m in only]
+        elif kind == "merge_queue":
+            queue = str(given.get("merge_method")).lower()
+            allowed = [m for m in allowed if m == queue]
+        elif kind == "required_linear_history":
+            allowed = [m for m in allowed if m != "merge"]
+    return Fact(allowed)
+
+
+def gitlab_methods(project: Fact) -> Fact:
+    """Same reading as delivery-policy.sh: GitLab merges by the project's method."""
+    if not isinstance(project.value, dict):
+        return project
+    method = project.value.get("merge_method")
+    squash = project.value.get("squash_option")
+    if not isinstance(method, str) or not isinstance(squash, str):
+        return Fact(None, "the project's answer has no merge_method or squash_option")
+    allowed = [] if squash == "never" else ["squash"]
+    if squash != "always":
+        allowed.append("rebase" if method == "ff" else "merge")
+    return Fact(allowed)
+
+
+def read_github(run: Runner, facts: Facts) -> None:
+    repo = ask(run, "gh", "repos/{owner}/{repo}", dict)
+    facts.default_branch = text_field(repo, "default_branch")
+    if facts.default_branch.value is None:
+        facts.default_branch = local_default_branch(run, facts.default_branch.unknown)
+    branch = facts.default_branch
+    if branch.value is None:
+        unread = Fact(None, f"the default branch is unknown: {branch.unknown}")
+        facts.rules = facts.protected = facts.merge_methods = unread
+        return
+    name = quote(str(branch.value), safe="")
+    facts.rules = ask(
+        run, "gh", f"repos/{{owner}}/{{repo}}/rules/branches/{name}", list, "--paginate"
+    )
+    answer = ask(run, "gh", f"repos/{{owner}}/{{repo}}/branches/{name}", dict)
+    facts.protected = answer
+    if isinstance(answer.value, dict):
+        on = answer.value.get("protected")
+        facts.protected = (
+            Fact(on)
+            if isinstance(on, bool)
+            else Fact(None, "the answer does not say whether the branch is protected")
+        )
+    facts.merge_methods = github_methods(repo, facts.rules)
+
+
+def read_gitlab(run: Runner, facts: Facts) -> None:
+    facts.rules = Fact(None, "GitLab has no rulesets")
+    project = ask(run, "glab", "projects/:id", dict)
+    facts.default_branch = text_field(project, "default_branch")
+    if facts.default_branch.value is None:
+        facts.default_branch = local_default_branch(run, facts.default_branch.unknown)
+    facts.merge_methods = gitlab_methods(project)
+    if facts.default_branch.value is None:
+        facts.protected = Fact(None, "the default branch is unknown")
+        return
+    name = quote(str(facts.default_branch.value), safe="")
+    answer = ask(run, "glab", f"projects/:id/protected_branches/{name}", dict)
+    if answer.value is not None:
+        facts.protected = Fact(True)
+    else:
+        missing = "404" in answer.unknown and project.value is not None
+        facts.protected = Fact(False) if missing else answer
+
+
+def forge_of(run: Runner) -> str:
+    """github, gitlab, or none for a repo with no remote."""
+    remotes = run(["git", "remote"])
+    if remotes.rc != 0 or not remotes.out.strip():
+        return "none"
+    helper = str(SCRIPTS / "forge-platform.sh")
+    done = run(["bash", "-c", '. "$1" && fp_detect', "_", helper])
+    return {"gh": "github", "glab": "gitlab"}.get(done.out.strip(), "none")
+
+
+def ignored(run: Runner, directory: str) -> Fact:
+    """Whether git ignores a worktree made in DIRECTORY."""
+    done = run(["git", "check-ignore", "-q", "--", f"{directory}/issue-1"])
+    if done.rc in (0, 1):
+        return Fact(done.rc == 0)
+    return Fact(None, f"git check-ignore: {why(done)}")
+
+
+def plugin_access(run: Runner) -> Fact:
+    """golem-launch.sh's own answer. It writes no settings either."""
+    done = run(["bash", str(SCRIPTS / "golem-launch.sh"), "plugin-dir", "check"])
+    rows = dict(line.split("=", 1) for line in done.out.splitlines() if "=" in line)
+    if "plugin_dir_status" not in rows:
+        return Fact(None, f"golem-launch.sh plugin-dir: {why(done)}")
+    return Fact({key.removeprefix("plugin_dir_"): rows[key] for key in rows})
+
+
+def workflow_files(root: Path) -> list[str]:
+    found = []
+    folder = root / ".github" / "workflows"
+    if folder.is_dir():
+        found = [
+            f".github/workflows/{item.name}"
+            for item in sorted(folder.iterdir())
+            if item.suffix in (".yml", ".yaml")
+        ]
+    if (root / ".gitlab-ci.yml").is_file():
+        found.append(".gitlab-ci.yml")
+    return found
+
+
+def detect(root: Path, run: Runner, worktree_dir: str) -> Facts:
+    facts = Facts(forge=forge_of(run))
+    if facts.forge == "github":
+        read_github(run, facts)
+    elif facts.forge == "gitlab":
+        read_gitlab(run, facts)
+    else:
+        unread = Fact(None, "the repo has no remote on a known forge")
+        facts.protected = facts.merge_methods = facts.rules = unread
+        facts.default_branch = local_default_branch(run, unread.unknown)
+    facts.worktree_ignored = ignored(run, worktree_dir)
+    facts.plugin_access = plugin_access(run)
+    facts.codeowners = [name for name in CODEOWNERS if (root / name).is_file()]
+    facts.ci_files = workflow_files(root)
+    facts.legacy_yaml = [
+        f".claude/{name}" for name in LEGACY_YAML if (root / ".claude" / name).is_file()
+    ]
+    return facts
