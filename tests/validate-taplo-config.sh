@@ -88,12 +88,17 @@ test_excluded_trees_are_not_checked() {
 }
 
 test_own_bad_toml_still_fails() {
-    local dir
+    local dir f
     dir="$(new_tree own with-config)"
-    printf '%s\n' "$BAD_TOML" >"$dir/plugins/p/own.toml"
+    # One file at the root and one nested: an exclude can match only one depth.
+    for f in own.toml plugins/p/own.toml; do
+        printf '%s\n' "$BAD_TOML" >"$dir/$f"
+    done
     run_taplo "$dir" --check
     assert_exit 1 "$TAPLO_RC" "Badly formatted TOML in this repo's own files must still fail"
-    assert_contains "$TAPLO_OUT" "not properly formatted path=\"$dir/plugins/p/own.toml\""
+    for f in own.toml plugins/p/own.toml; do
+        assert_contains "$TAPLO_OUT" "not properly formatted path=\"$dir/$f\"" "$f is reported"
+    done
 }
 
 test_fmt_leaves_excluded_trees_alone() {
