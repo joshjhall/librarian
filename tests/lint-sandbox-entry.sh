@@ -19,8 +19,8 @@
 # operator but `:?`: an empty "$x/sub" is "/sub", which is not the checkout.
 # $REPO_ROOT, $PROJECT_ROOT and $SCRIPT_DIR are the checkout by design.
 #
-# Not seen: a script a test writes to a file and then runs, and a path from a
-# command substitution.
+# Not seen: a script a test writes to a file and then runs, a path from a command
+# substitution, and a fallback that holds a quote or a brace ("${x:-${y}}").
 #
 # Deliberate exception: `# lint-allow-unguarded-sandbox: <reason>` on the line.
 # The reason is required.
@@ -88,7 +88,7 @@ scan_files() {
 
         text = $0
         seen = ""
-        while (match(text, /(^|[^A-Za-z0-9_.-])cd +(-- +)?/)) {
+        while (match(text, /(^|[^A-Za-z0-9_.-])cd +(-[A-Za-z-]* +)*/)) {
             before = seen substr(text, 1, RSTART)
             seen = seen substr(text, 1, RSTART + RLENGTH - 1)
             text = substr(text, RSTART + RLENGTH)
@@ -110,13 +110,13 @@ scan_files() {
 LOADS_HARNESS='^[[:space:]]*(source|\.) .*lib/(harness|hermetic-env)\.sh'
 
 # scan_tree ROOT — set BAD to the violations under ROOT and GUARDED to the count
-# of guarded -C sites.
+# of guarded -C sites. Fails when a scan does.
 #
 # A file has the `cd` function when it loads the harness. A library or fragment has
 # no shebang and takes the function from the file that sources it, so it lacks one
 # when a top-level suite without the harness names it.
 scan_tree() {
-    local file name named first loaders bare="" row
+    local file name named first loaders bare="" row rows
     local with=() without=()
     loaders=$'\n'"$(command grep -rlE "$LOADS_HARNESS" "$1" --include='*.sh')"$'\n'
     for file in "$1"/*.sh; do
@@ -149,16 +149,18 @@ scan_tree() {
 
     BAD=""
     GUARDED=0
+    # Captured, since the status of a `< <(…)` is lost and a failed scan has no rows.
+    rows="$(scan_files 1 ${with[@]+"${with[@]}"} && scan_files 0 ${without[@]+"${without[@]}"})" || return 1
     while IFS= read -r row; do
         case "$row" in
             ok) GUARDED=$((GUARDED + 1)) ;;
             bad*) row="${row#bad?}" && BAD="$BAD${row#"$1"/}"$'\n' ;;
         esac
-    done < <(scan_files 1 ${with[@]+"${with[@]}"} && scan_files 0 ${without[@]+"${without[@]}"} | command sort)
+    done < <(command printf '%s\n' "$rows" | command sort)
 }
 
 test_sites_are_guarded() {
-    scan_tree "$SCRIPT_DIR"
+    scan_tree "$SCRIPT_DIR" || _fail "the scan stopped before the end"
     assert_equals "" "$BAD" \
         "every sandbox path is guarded (write \"\${x:?}\", or load tests/lib/harness.sh)"
     assert_true "[ $GUARDED -ge $MIN_GUARDED ]" "the scan found $GUARDED guarded sites (floor $MIN_GUARDED)"
@@ -196,6 +198,7 @@ git -C "@{dirs[0]}" log
 bash -c "cd '@sb' && run"
 bash -c "cd \"@sb\" && run"
 bash -c "true; cd @sb"
+bash -c 'cd -P "@1" && run' _ "@sb"
 EOT
     for text in "bash -c '|    cd \"@1\" && run|' _ x" "bash -c \"|    cd '@sb' && run|\""; do
         text="${text//@/$}"
@@ -209,6 +212,8 @@ EOT
 cd @sb || exit 1
     cd "@{sb}" &&
 (cd "@{sb:-}" && run)
+(cd -P "@sb" && run)
+(cd -L -- "@sb" && run)
 EOT
 }
 
@@ -240,6 +245,8 @@ EOT
 (cd "@{sb:?}" && run)
 cd "@REPO_ROOT"
 cd "@sb/sub"
+cd - && run
+cd -P "@{sb:?}"
 ROOT="@(cd "@SCRIPT_DIR/.." && pwd)"
 EOT
 }
@@ -259,6 +266,8 @@ test_harness_detection() {
 bare.sh:5: $line
 frags/run.sh:2: $line
 lib/shared.sh:1: $line" "${BAD%$'\n'}" "only the files whose shell lacks the function are reported"
+    # Only the second pass fails: the first one alone can meet the floor.
+    assert_true "! (scan_files() { [ \$1 = 1 ]; }; scan_tree '$t')" "a failed scan is not a clean one"
 }
 
 # suite BODY — run a suite with one test in a child, from a directory holding

@@ -6,7 +6,10 @@ each one is a case here.
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
+from pathlib import Path
 
 import lane_helpers
 import okf_helpers
@@ -17,8 +20,17 @@ URL = "https://host.invalid/x.git"
 REFUSED = "transport 'https' not allowed"
 
 
-def test_the_inherited_environment_refuses_https():
-    done = subprocess.run(["git", "ls-remote", URL], capture_output=True, text=True)
+def test_conftest_sets_the_limit():
+    # A child without the variable: the shell harness exports it to this process.
+    env = {k: v for k, v in os.environ.items() if k != "GIT_ALLOW_PROTOCOL"}
+    code = f"import conftest, subprocess; subprocess.run(['git', 'ls-remote', '{URL}'])"
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).parent,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
     assert REFUSED in done.stderr
 
 
