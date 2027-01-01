@@ -86,7 +86,8 @@
 #          variable, since only the first is known;
 #        - a `$(`, a backtick, a `(` or a quoted `;`, `&` or `|` in any argument:
 #          `cp "$(pwd)/a" /tmp/x`, `cp "a;b" /tmp/x`, `tee >(wc)`;
-#        - an odd number of `"` or of `'`: `cp "it's" /tmp/x`; and a here-string with a blank, `tee /tmp/x <<< "a b"`;
+#        - an odd number of `"` or of `'`: `cp "it's" /tmp/x`; and a here-string or a redirect file with a
+#          blank, `tee /tmp/x <<< "a b"`, `tee /tmp/x < "my file"`;
 #        - a device, other than `/dev/null` for `cp`, `tee` and `dd`, `/dev/stdout` and
 #          `/dev/stderr` for `tee` and `dd`, and `/dev/tty` for `tee`;
 #        - `"$d/x"` or `"$TMPDIR/x"` when the command mentions IFS; write `"$d"/x`;
@@ -220,7 +221,8 @@
 #     path that is a symlink to a live one.
 #   - a single `cp` or `install` operand that braces turn into two (`cp live{,.bak}`), a
 #     `dd` with a ` #` inside `${…}`, a continued copy with a line that is itself one of
-#     the five names, and `/bin/tee` and `/bin/install`.
+#     the five names, `/bin/tee` and `/bin/install`, and a `-t` inside a quoted word with
+#     blanks (`cp "x -t /tmp y" live`).
 #   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a

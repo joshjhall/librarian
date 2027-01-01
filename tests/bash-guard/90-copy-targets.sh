@@ -272,6 +272,7 @@ cp a\"b /tmp/x # note
 cp "a #1" /tmp/x # note
 cp "it's" /tmp/x
 tee /tmp/x <<< "a b"
+tee /tmp/x < "my file"
 cp a /dev/stdout
 ls | tee /dev/fd/3
 while IFS= read -r f; do cp "$f" "$TMPDIR/x"; done
