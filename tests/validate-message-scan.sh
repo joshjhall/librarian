@@ -40,15 +40,16 @@ message_scan() {
         /(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept) / && /[[:space:]]-d[[:space:]=\047"{<$]/ { hit = 1 }
         # Text on stdin, or in `<(...)`, comes from a heredoc or a pipe in the same command.
         /git (.* )?(commit|merge|tag) |(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept|comment|note|review|close|reopen) |(gh|glab) api / {
-            if ($0 ~ /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)-([[:space:]`]|$)|<\(/) hit = 1
+            if ($0 ~ /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)(-|\/dev\/(stdin|fd\/[0-9]+))([[:space:]`]|$)|<<|<\(/) hit = 1
         }
         # glab reads a note from stdin without a flag.
-        /glab (.* )?(mr|issue) (note|comment) / && /<<|[|][[:space:]]*glab / { hit = 1 }
+        /glab (.* )?(mr|issue) (note|comment) / && /[|][[:space:]]*glab / { hit = 1 }
         # On `gh pr review`, --comment takes no text.
         /(gh|glab) (.* )?(pr|mr|issue) (close|reopen) / && /[[:space:]](-[a-zA-Z]*c|--comment)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
         # For gh, -m is --merge.
         /glab (.* )?(mr|issue) (merge|accept|note|comment) / && /[[:space:]]-[a-zA-Z]*m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
-        /(gh|glab) api .*\/(pulls|merge_requests|issues|commits|comments|notes)/ && /[[:space:]=\047"](title|body|description|note|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
+        # Any endpoint, GraphQL included. A field can follow its flag directly: `-fbody=`.
+        /(gh|glab) api / && /([[:space:]=\047"]|-[fF])(title|body|description|note|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
         /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
         hit { print }
     '
@@ -162,6 +163,14 @@ glab mr note {pr} -m'{text}'
 glab issue note {N} <<'END'
 glab mr note {pr} <<< "{text}"
 echo "{text}" | glab issue note {N}
+glab mr comment {pr} <<'END'
+glab issue comment {N} -m "{text}"
+glab mr update {pr} -d"{body}"
+gh issue comment {N} --body-file /dev/stdin <<'END'
+echo "{text}" | gh issue comment {N} -F /dev/stdin
+echo "{text}" | gh pr comment {pr} -F /dev/fd/0
+gh api repos/o/r/issues/5/comments -fbody="{body}"
+gh api graphql -F query=@q -f body="{body}"
 glab issue note {N} < <(echo "{text}")
 gh issue comment {N} --body-file <(echo "{text}")
 gh pr review {pr} -ab "{body}"
@@ -183,7 +192,7 @@ EOF
         "glab api projects/:id/merge_requests -F title=@x -F description=@y" \
         "gh issue comment {N} --body-file x" "gh pr comment {pr} -F x" "gh pr review {pr} --comment --body-file x" \
         "gh pr review {pr} -c -F x" "gh issue close {N} --reason completed" "gh pr close {pr} --delete-branch" "gh pr close {pr} -d --repo o/r" \
-        "gh api repos/o/r/commits/{sha}/comments -F body=@x" \
+        "gh api repos/o/r/commits/{sha}/comments -F body=@x" "gh api graphql -F query=@q -Fbody=@x" \
         "glab issue note {N} < x" "glab mr close {pr}" 'use `gh issue close {N} --comment`' \
         'never with `-m`' >"$f"
     assert_equals "" "$(unknown_messages "$f")" "the from-file spellings pass"
