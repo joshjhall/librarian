@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 
 import pytest
 from conftest import load_tool
@@ -261,7 +263,84 @@ def test_scripts_that_the_ci_files_name(tmp_path):
     (tmp_path / "ci.yml").write_text(
         "run: ./bin/pick.sh && python3 gate.py\nrun: bin/gone.sh /etc/x.sh ../y.sh\n"
     )
-    assert sd.named_scripts(tmp_path, ["ci.yml"]) == ["bin/pick.sh", "gate.py"]
+    assert sd.named_scripts(tmp_path, ["ci.yml"]).value == ["bin/pick.sh", "gate.py"]
+
+
+def dangling(path):
+    path.symlink_to("gone.yml")
+
+
+def looping(path):
+    path.symlink_to(path.name)
+
+
+def outside(path):
+    path.symlink_to("/dev/zero")
+
+
+def too_big(path):
+    path.write_bytes(b"#" * (sd.CI_FILE_LIMIT + 1))
+
+
+@pytest.mark.parametrize(
+    ("make", "cause"),
+    [
+        (dangling, "cannot read"),
+        (looping, "cannot read"),
+        (outside, "outside this repo"),
+        (type(sd.SCRIPTS).mkdir, "not a regular file"),
+        (os.mkfifo, "not a regular file"),
+        (too_big, "larger than"),
+    ],
+)
+def test_a_ci_file_that_cannot_be_used_leaves_only_the_scripts_unknown(
+    tmp_path, make, cause
+):
+    flows = tmp_path / ".github" / "workflows"
+    flows.mkdir(parents=True)
+    (tmp_path / "gate.py").touch()
+    (flows / "a.yml").write_text("run: gate.py\n")
+    make(flows / "x.yml")
+    facts = sd.detect(tmp_path, fake({"remote": sd.Done(0, "")}), ".worktrees")
+    assert facts.ci_scripts.value is None
+    assert cause in facts.ci_scripts.unknown
+    assert ".github/workflows/x.yml" in facts.ci_scripts.unknown
+    assert facts.as_json()["ci_scripts"]["unknown"]
+    assert len(facts.ci_files) == 2
+
+
+def test_a_ci_file_may_link_inside_the_repo_and_name_any_word(tmp_path):
+    (tmp_path / "gate.py").touch()
+    long = "x" * 5000
+    (tmp_path / "real.yml").write_text(f"run: {long}.sh gate.py\n")
+    (tmp_path / "ci.yml").symlink_to("real.yml")
+    assert sd.named_scripts(tmp_path, ["ci.yml"]).value == ["gate.py"]
+
+
+def test_one_long_word_in_a_ci_file_is_read_in_good_time(tmp_path):
+    (tmp_path / "ci.yml").write_text("x" * sd.CI_FILE_LIMIT)
+    started = time.monotonic()
+    assert sd.named_scripts(tmp_path, ["ci.yml"]).value == []
+    assert time.monotonic() - started < 10
+
+
+@pytest.mark.parametrize(
+    ("ref", "branch", "protected"),
+    [("", "main", True), ("origin/develop", "develop", False)],
+)
+def test_detect_reads_the_base_branch_on_gitlab(tmp_path, ref, branch, protected):
+    forge = fake(
+        {
+            "remote": sd.Done(0, "origin\n"),
+            str(sd.SCRIPTS / "forge-platform.sh"): sd.Done(0, "glab"),
+            "projects/:id": {"default_branch": "main"},
+            "projects/:id/protected_branches": [{"name": "main"}],
+        }
+    )
+    facts = sd.detect(tmp_path, forge, ".worktrees", ref)
+    assert facts.forge == "gitlab"
+    assert facts.base_branch.value == branch
+    assert facts.protected.value is protected
 
 
 @pytest.mark.parametrize(("rc", "value"), [(0, True), (1, False), (128, None)])

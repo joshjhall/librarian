@@ -512,6 +512,19 @@ def test_event_sinks_can_be_unset_and_the_diff_hides_them(host):
     assert "sinks" not in host.system.read_text()
 
 
+def test_neither_detect_nor_plan_prints_a_sink_that_has_no_scheme(host, offline):
+    host.system.parent.mkdir()
+    host.system.write_text(
+        'schema_version = 1\n[events]\nsinks = ["h.example/s3cret"]\n'
+        "[golem]\nlevel = 2\n"
+    )
+    assert "s3cret" not in host("detect")
+    for flags in (["--set", "golem.level=3"], ["--unset", "events.sinks"]):
+        out = host("plan", *flags)
+        assert 'sinks = ["(hidden)"]' in out
+        assert "s3cret" not in out
+
+
 @pytest.mark.parametrize("end", ["\n", "\r\n"])
 def test_the_diff_hides_urls_in_comments_and_escaped_ones(host, end):
     lines = [

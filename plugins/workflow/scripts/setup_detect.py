@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,6 +18,7 @@ from urllib.parse import quote
 
 SCRIPTS = Path(__file__).resolve().parent
 TIMEOUT = 30
+CI_FILE_LIMIT = 1024 * 1024  # bytes
 METHODS = ("squash", "merge", "rebase")
 CODEOWNERS = (
     "CODEOWNERS",
@@ -60,9 +62,9 @@ class Facts:
     rules: Fact = Fact(None, "not read")  # the raw GitHub rules
     worktree_ignored: Fact = Fact(None, "not read")
     plugin_access: Fact = Fact(None, "not read")
+    ci_scripts: Fact = Fact(None, "not read")
     codeowners: list[str] = field(default_factory=list)
     ci_files: list[str] = field(default_factory=list)
-    ci_scripts: list[str] = field(default_factory=list)
     legacy_yaml: list[str] = field(default_factory=list)
 
     def as_json(self) -> dict[str, object]:
@@ -80,7 +82,7 @@ class Facts:
             "plugin_access": self.plugin_access.as_json(),
             "codeowners": self.codeowners,
             "ci_files": self.ci_files,
-            "ci_scripts": self.ci_scripts,
+            "ci_scripts": self.ci_scripts.as_json(),
             "legacy_yaml": self.legacy_yaml,
         }
 
@@ -324,17 +326,39 @@ def workflow_files(root: Path) -> list[str]:
     return found
 
 
-def named_scripts(root: Path, files: list[str]) -> list[str]:
+def ci_text(root: Path, name: str) -> Fact:
+    """The text of one CI file. Git can commit a link, so it may lead anywhere."""
+    try:
+        real = Path(os.path.realpath(root / name, strict=True))
+        if not real.is_relative_to(os.path.realpath(root)):
+            return Fact(None, f"{name} is a link to a place outside this repo")
+        if not stat.S_ISREG(real.stat().st_mode):
+            return Fact(None, f"{name} is not a regular file")
+        with real.open("rb") as source:
+            data = source.read(CI_FILE_LIMIT + 1)
+    except OSError as exc:
+        return Fact(None, f"cannot read {name}: {exc.strerror}")
+    if len(data) > CI_FILE_LIMIT:
+        return Fact(None, f"{name} is larger than {CI_FILE_LIMIT} bytes")
+    return Fact(data.decode("utf-8", errors="replace"))
+
+
+def named_scripts(root: Path, files: list[str]) -> Fact:
     """Scripts of this repo whose path is written in one of FILES."""
     found = set()
     for name in files:
-        text = (root / name).read_text(encoding="utf-8", errors="replace")
-        for word in re.findall(r"[\w./-]+\.(?:sh|py|rb|ts|[cm]?js)\b", text):
+        text = ci_text(root, name)
+        if text.value is None:
+            return text
+        # Starting only where a word starts keeps one long word from taking minutes.
+        words = r"(?<![\w./-])[\w./-]+\.(?:sh|py|rb|ts|[cm]?js)\b"
+        for word in re.findall(words, str(text.value)):
             path = PurePosixPath(word)
             inside = not path.is_absolute() and ".." not in path.parts
-            if inside and (root / path).is_file():
+            # os.path.isfile, because Path.is_file raises for a name that is too long.
+            if inside and os.path.isfile(root / path):
                 found.add(str(path))
-    return sorted(found)
+    return Fact(sorted(found))
 
 
 def detect(root: Path, run: Runner, worktree_dir: str, base_ref: str = "") -> Facts:

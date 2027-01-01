@@ -25,6 +25,7 @@ sr = load_tool("plugins/workflow/scripts/setup_redact.py")
         ("https://me:12/s3cret@h.example", "https://(hidden)"),
         ("https://s3cret:x/y", "https://(hidden)"),
         ("h.example/s3cret", "(hidden)"),
+        ("h.example/s3cret?u=https://h.example", "(hidden)"),
         ("", "(hidden)"),
     ],
 )
@@ -67,9 +68,55 @@ def test_toml_hides_every_url_and_keeps_the_line_count(text, shown):
     assert shown.count("\n") == text.count("\n")
 
 
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (
+            '[events]\nsinks = ["h.example/s3cret", "https://h.example"]\n',
+            '[events]\nsinks = ["(hidden)", "https://h.example"]\n',
+        ),
+        (
+            "[events]\n\"sinks\" = [\n  'h/s3cret',\n]\n[a]\nb = 'h/x'\n",
+            "[events]\n\"sinks\" = [\n  '(hidden)',\n]\n[a]\nb = 'h/x'\n",
+        ),
+        ('events.sinks = ["h/s3cret"]\n', 'events.sinks = ["(hidden)"]\n'),
+        (
+            'events = { "sinks" = ["h/s3cret?u=https://i"] }\n',
+            'events = { "sinks" = ["(hidden)"] }\n',
+        ),
+        (
+            '[events]\nsinks = ["""h/\\\n  s3cret"""]\n',
+            '[events]\nsinks = ["""(hidden)\n(hidden)"""]\n',
+        ),
+        # Not TOML, so the sinks cannot be told from the rest.
+        ('sinks = ["h/s3cret"\n', 'sinks = ["(hidden)"\n'),
+    ],
+)
+def test_toml_hides_a_sink_that_has_no_scheme(text, shown, end):
+    given = text.replace("\n", end)
+    assert sr.toml(given).replace("\r", "") == shown
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ('# sinks = ["h.example/s3cret"]', '# sinks = ["h.example/(hidden)'),
+        ("#h.example:80/s3cret", "#h.example:80/(hidden)"),
+        ("# localhost:80/s3cret", "# localhost:80/(hidden)"),
+        ("# me:s3cret@h.example/x", "# h.example/(hidden)"),
+        ("# h.example/s3cret https://i/x", "# h.example/(hidden)"),
+        ("# https://i/x h.example/s3cret", "# https://i/(hidden)"),
+    ],
+)
+def test_toml_hides_a_path_after_a_host_in_a_comment(text, shown):
+    assert sr.toml(text) == shown
+
+
 @pytest.mark.parametrize(
     "text",
     [
+        "# .github/workflows/ and docs/a.md, 1.5/2\n",
         "# See https://h.example.\n",
         'a = "https://h.example/"\n',
         'a = ""\nb = """"""\nc = "x\\u0041"  # note: a//b\n',

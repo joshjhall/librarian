@@ -10,6 +10,7 @@ import json
 import posixpath
 import shlex
 from collections.abc import Callable, Mapping
+from urllib.parse import quote
 
 from setup_detect import Facts, parameters
 
@@ -205,7 +206,7 @@ def merge_paths(facts: Facts, current: Mapping[str, Value]) -> Question:
             "These files decide whether a PR may merge, so a golem that could merge a"
             " change to them could weaken its own checks."
         )
-        if facts.ci_scripts:
+        if facts.ci_scripts.value:
             reason += (
                 " The CI files also name scripts of this repo. Add those that decide"
                 " whether a PR may merge, such as one that picks the tests to run."
@@ -410,7 +411,8 @@ def github_commands(branch: str, missing: list[str], checks: list[str]) -> str:
     """Commands for the operator to read, edit and run. Setup never runs them."""
     lines = []
     if "required-checks" in missing and not checks:
-        path = shlex.quote(f"repos/{{owner}}/{{repo}}/commits/{branch}/check-runs")
+        ref = quote(branch, safe="")
+        path = shlex.quote(f"repos/{{owner}}/{{repo}}/commits/{ref}/check-runs")
         lines += [
             "# required-checks needs the name of a check. A name that never reports",
             "# blocks every merge, so list the real ones, then run forge-commands",

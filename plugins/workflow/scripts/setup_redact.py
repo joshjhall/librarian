@@ -1,11 +1,14 @@
 """setup_redact: hide the secret part of a URL in text that setup prints (#1385).
 
-A webhook's URL often holds its token, so only the scheme and the host are shown.
+A webhook's URL often holds its token, so only the scheme and the host are shown. An
+event sink can also be written without a scheme, so its strings are found by key too.
 """
 
 from __future__ import annotations
 
 import re
+
+import setup_toml
 
 HIDDEN = "(hidden)"
 
@@ -25,7 +28,14 @@ _URL = re.compile(
     re.IGNORECASE,
 )
 _HOST = re.compile(r"(?:[\w.-]+|\[[0-9a-f:.]+\])(?::\d+)?", re.IGNORECASE)
+# A host and the start of its path, with no scheme, as in a commented-out event sink.
+_BARE = re.compile(
+    r"(?<![^\s\"'(\[,=#])(?:[^\s\"'@]*@)?"
+    r"(?P<host>(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?|[\w-]+:\d+)/(?=\S)",
+    re.IGNORECASE,
+)
 _CONTINUED = re.compile(r"\\[ \t]*\r?\n\s*")
+_KEY_END = re.compile(r"[ \t]*[=.]")
 _ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2}))")
 
 
@@ -60,25 +70,63 @@ def _hide(text: str) -> str | None:
     return f"{plain[: url.start()]}{url['scheme']}://{host}/{HIDDEN}"
 
 
+def _hide_comment(text: str) -> str | None:
+    """As _hide(), and it also finds a host with a path but no scheme."""
+    plain = _decoded(text)
+    bare, full = _BARE.search(plain), _URL.search(plain)
+    if bare is None or (full is not None and full.start() <= bare.start()):
+        return _hide(text)
+    return f"{plain[: bare.start()]}{bare['host']}/{HIDDEN}"
+
+
+def _sinks(text: str) -> list[tuple[int, int]]:
+    """Where the statements that set events.sinks are, as offsets in TEXT.
+
+    Text that cannot be read as statements counts as one, so that nothing is missed.
+    """
+    try:
+        found = setup_toml.statements(text.replace("\r\n", "\n").split("\n"))
+    except setup_toml.CannotEdit:
+        return [(0, len(text))]
+    starts = [0]
+    for line in text.split("\n"):
+        starts.append(starts[-1] + len(line) + 1)
+    spans = []
+    for item in found:
+        body = item.data if item.table == "events" else item.data.get("events")
+        if not item.header and isinstance(body, dict) and "sinks" in body:
+            spans.append((starts[item.start], starts[item.end]))
+    return spans
+
+
 def url(value: str) -> str:
-    """One event sink. A value that is no URL is hidden whole."""
-    if _URL.search(_decoded(value)) is None:
+    """One event sink. A value that does not start as a URL is hidden whole."""
+    if _URL.match(_decoded(value)) is None:
         return HIDDEN
     hidden = _hide(value)
     return value if hidden is None else hidden
 
 
 def toml(text: str) -> str:
-    """TOML text with its URLs hidden. It keeps the number of lines."""
+    """TOML text with its URLs and event sinks hidden. It keeps the number of lines."""
+    sinks = _sinks(text)
 
     def token(match: re.Match[str]) -> str:
         raw = match[0]
-        hidden = _hide(raw)
+        end = ""
+        if raw[0] == "#":
+            hidden = _hide_comment(raw)
+        else:
+            end = raw[:3] if raw[:3] in ('"""', "'''") else raw[0]
+            hidden = _hide(raw)
+            inside = any(start <= match.start() < stop for start, stop in sinks)
+            # A quoted key is a string too, and is no secret.
+            if inside and _KEY_END.match(text, match.end()) is None:
+                value = raw[len(end) : -len(end)]
+                if url(value) == HIDDEN:
+                    hidden = end + HIDDEN
         if hidden is None:
             return raw
-        end = ""
-        if raw[0] != "#":
-            end = raw[:3] if raw[:3] in ('"""', "'''") else raw[0]
         more = f"\n{HIDDEN}" * raw.count("\n")
         return hidden.replace("\n", " ") + more + end
 

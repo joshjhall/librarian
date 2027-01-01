@@ -9,6 +9,7 @@ with the loader, so a wrong edit is caught before anything is written.
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from dataclasses import dataclass
 
@@ -111,10 +112,34 @@ def _comments(lines: list[str], item: Statement) -> list[str]:
     return found
 
 
-def _join(lines: list[str], text: str) -> str:
-    """Join edited lines, with the line ending that the file used."""
-    joined = "\n".join(lines)
-    return joined.replace("\n", "\r\n") if "\r\n" in text else joined
+def _split(text: str) -> tuple[list[str], list[str]]:
+    """The lines of TEXT with their own endings, and the same lines without them."""
+    raw = re.findall(r"[^\n]*\n|[^\n]+", text)
+    return raw, [line.removesuffix(_ending(line)) for line in raw]
+
+
+def _ending(line: str) -> str:
+    if line.endswith("\r\n"):
+        return "\r\n"
+    return "\n" if line.endswith("\n") else ""
+
+
+def _splice(raw: list[str], start: int, end: int, new: list[str]) -> str:
+    """The text of RAW with the lines [start, end) replaced by NEW.
+
+    Every other line keeps its own ending, since a file may mix them. A new line gets
+    the ending of the line that it replaces or follows. A last line without an ending
+    stays without one.
+    """
+    before, after = raw[:start], raw[end:]
+    near = raw[start] if start < end else "".join(before[-1:])
+    ending = _ending(near) or _ending("".join(raw[:1])) or "\n"
+    added = [line + ending for line in new]
+    if added and not after and raw and not _ending(raw[-1]):
+        added[-1] = new[-1]
+        if start == end:
+            before[-1] += ending
+    return "".join([*before, *added, *after])
 
 
 def set_key(text: str, key: str, value: str) -> str:
@@ -124,7 +149,7 @@ def set_key(text: str, key: str, value: str) -> str:
     move above it.
     """
     table, name = key.split(".")
-    lines = text.replace("\r\n", "\n").split("\n")
+    raw, lines = _split(text)
     found = statements(lines)
     old = _find(found, table, name)
     new = f"{name} = {value}".split("\n")
@@ -136,23 +161,23 @@ def set_key(text: str, key: str, value: str) -> str:
             new[0] += "".join(comments)
         else:
             new = [*(comment.strip() for comment in comments), *new]
-        lines[old.start : old.end] = new
-        return _join(lines, text)
+        return _splice(raw, old.start, old.end, new)
     inside = [item.end for item in found if item.table == table]
     if inside:
-        lines[max(inside) : max(inside)] = new
-        return _join(lines, text)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return _join([*lines, "", f"[{table}]", *new, ""], text)
+        return _splice(raw, max(inside), max(inside), new)
+    while raw and not raw[-1].strip():
+        raw.pop()
+    if raw and not _ending(raw[-1]):
+        raw[-1] += _ending(raw[0]) or "\n"
+    return _splice(raw, len(raw), len(raw), ["", f"[{table}]", *new])
 
 
 def unset_key(text: str, key: str) -> str:
     """TEXT without ``key``. A table left empty stays, and so does every comment."""
     table, name = key.split(".")
-    lines = text.replace("\r\n", "\n").split("\n")
+    raw, lines = _split(text)
     old = _find(statements(lines), table, name)
     if old is None:
         return text
-    lines[old.start : old.end] = [item.strip() for item in _comments(lines, old)]
-    return _join(lines, text)
+    comments = [item.strip() for item in _comments(lines, old)]
+    return _splice(raw, old.start, old.end, comments)

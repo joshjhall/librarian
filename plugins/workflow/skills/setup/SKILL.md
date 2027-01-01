@@ -60,7 +60,8 @@ text. Never drop one.
 
 For `review.human_merge_paths`, also show `facts.ci_scripts`: scripts that the CI files
 name. None is recommended, because most only run a check. Ask which of them decide
-whether a PR may merge, and add each with a leading `/`.
+whether a PR may merge, and add each with a leading `/`. If the fact is unknown, give its
+cause, and ask the user which scripts decide that.
 
 If `multiple` is true, several values may be chosen, and the user may add their own.
 
