@@ -101,6 +101,7 @@ FOO=/tmp rm -rf /tmp/a
 FOO=/tmp ls live
 FOO=/tmp
 FOO="/tmp rm live"
+FOO='/tmp rm live'
 ./a=b rm live
 EOF
 }
