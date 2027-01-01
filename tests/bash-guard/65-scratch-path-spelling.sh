@@ -114,6 +114,8 @@ rm -rf /tmp/a &>/dev/null live
 rm -rf /tmp/a &>> /dev/null live; ls
 truncate -s 0 /tmp/a &>/tmp/log live/f
 rm /tmp/a &>/dev/null /tmp/b &>/dev/null live
+rm /tmp/a &>/dev/null 2>&1
+ls &>/tmp/x.log </dev/null; rm /tmp/a
 EOF
     spelling_is deny $'rm /tmp/a &\\\n>/dev/null live'
     spelling_is deny '/bin/mv -tlive /tmp/a' # lint-allow-path: guard input DATA, not an invocation

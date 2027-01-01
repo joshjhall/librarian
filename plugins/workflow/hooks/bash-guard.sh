@@ -42,11 +42,13 @@
 #      ends right at a closing backtick. A redirect into the mktemp variable
 #      (`> $d/f`) was denied before #1912 and still is: only an operand may use it.
 #      An rm, mv or truncate is also denied when the command has an `&>` with an
-#      oddly spelled target, or a quoted one, as in `grep '&>' f; rm /tmp/a`.
+#      oddly spelled target, or a quoted one, as in `grep '&>' f; rm /tmp/a`, or a
+#      second redirect after it: `rm /tmp/a &>/dev/null 2>&1`, where `&>/dev/null`
+#      alone does the same and passes.
 #      `mv -tDIR` and `mv --target-directory=DIR` are denied for any DIR; write
 #      `mv -t DIR`. An unquoted `$TMPDIR/f` or `$d/f` is denied when the command
 #      mentions IFS anywhere, even in `while IFS= read`; write `"$TMPDIR"/f`.
-#      A plain path always works.
+#      A plain path on its own always works.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
 #      the carve-out near the end of this file for why it is redirect-only and
