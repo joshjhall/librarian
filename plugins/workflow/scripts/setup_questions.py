@@ -105,6 +105,16 @@ def base_ref(facts: Facts, current: Mapping[str, Value]) -> Question | None:
             "No recommendation: the default branch could not be read.",
         )
     ref = f"origin/{branch}"
+    had = current.get("branch.base_ref")
+    if had not in (None, ref):
+        return question(
+            "branch.base_ref",
+            "Which ref should new worktrees fork from, and work be delivered to?",
+            [(ref, "The default branch")],
+            None,
+            f"No recommendation: yours is {had}, and the default branch is {branch}."
+            " Both can be right.",
+        )
     return question(
         "branch.base_ref",
         "Which ref should new worktrees fork from, and work be delivered to?",
@@ -124,7 +134,7 @@ def delivery(facts: Facts, _: Mapping[str, Value]) -> Question:
         return question("commit.default_branch", ask, DELIVERY, None, reason)
     reason = "CI and review then run before anything lands on the default branch."
     if any(rule.get("type") == "pull_request" for rule in facts.rule_list()):
-        reason += " A ruleset on the branch already requires a PR."
+        reason += f" A ruleset on {facts.base_branch.value} already requires a PR."
     return question("commit.default_branch", ask, DELIVERY, "pr-only", reason)
 
 
@@ -207,8 +217,12 @@ def merge_paths(facts: Facts, current: Mapping[str, Value]) -> Question:
 def expected_rules(facts: Facts, current: Mapping[str, Value]) -> Question | None:
     if facts.forge != "github":
         return None
+    had = current.get("review.expected_rules")
+    kept = had if isinstance(had, list) else []
     wanted = ["required-checks"] if facts.ci_files else []
     reasons = []
+    if kept:
+        reasons.append(f"Your current rules are kept: {', '.join(kept)}.")
     if wanted:
         reasons.append("The repo has CI, so GitHub should refuse a PR that fails it.")
     who = current.get("identity.golem")
@@ -219,19 +233,20 @@ def expected_rules(facts: Facts, current: Mapping[str, Value]) -> Question | Non
         reasons.append("Golems have their own account, so you can approve their PRs.")
     elif who == "operator":
         reasons.append(
-            "The two review rules are left out: golems open PRs as you, and GitHub"
+            "The two review rules are not added: golems open PRs as you, and GitHub"
             " does not let an author approve their own PR."
         )
     else:
         reasons.append(
             "The two review rules depend on identity.golem. Answer it first."
         )
+    wanted = [*kept, *(rule for rule in wanted if rule not in kept)]
     if not wanted:
         reasons.insert(0, "No recommendation: no CI file was found.")
     reasons.append("A missing rule is a warning before a merge, never a refusal.")
     return question(
         "review.expected_rules",
-        "Which GitHub rules should the default branch have?",
+        "Which GitHub rules should the branch that PRs merge into have?",
         RULES,
         wanted or None,
         " ".join(reasons),
@@ -271,7 +286,7 @@ def notes(facts: Facts, current: Mapping[str, Value]) -> list[str]:
         if not plain.startswith(("/", "..")):
             text += f" Add this line to .gitignore: /{plain}/"
         found.append(text)
-    if facts.default_branch.value is None:
+    if facts.default_branch.value is None and facts.base_branch.value is None:
         found.append(
             "The default branch is unknown. If it is not main, set branch.base_ref."
         )
@@ -356,7 +371,7 @@ def ruleset(branch: str, missing: list[str], checks: list[str]) -> dict[str, obj
 
 def gitlab_commands(facts: Facts, current: Mapping[str, Value]) -> str:
     """The same for GitLab, where a protected branch is what keeps work on MRs."""
-    branch = str(facts.default_branch.value)
+    branch = str(facts.base_branch.value)
     if current.get("commit.default_branch") != "pr-only":
         return "# Nothing to print: commit.default_branch is not pr-only.\n"
     if facts.protected.value is True:

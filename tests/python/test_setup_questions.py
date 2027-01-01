@@ -18,6 +18,7 @@ def facts(**changes):
     base = {
         "forge": "github",
         "default_branch": fact("main"),
+        "base_branch": fact("main"),
         "merge_methods": fact(["squash", "merge", "rebase"]),
         "rules": fact([]),
         "ci_files": [".github/workflows/ci.yml"],
@@ -107,6 +108,26 @@ def test_delivery(forge, rules, expected, ruled):
     assert ("already requires a PR" in item["reason"]) is ruled
 
 
+@pytest.mark.parametrize("who", ["operator", "separate", None])
+@pytest.mark.parametrize("files", [[], [".github/workflows/ci.yml"]])
+def test_expected_rules_keep_what_the_user_has(who, files):
+    current = {"review.expected_rules": ["code-owner-review"]}
+    current |= {"identity.golem": who} if who else {}
+    item = asked(facts(ci_files=files), current)["review.expected_rules"]
+    assert item["recommended"][0] == "code-owner-review"
+    assert item["recommended"].count("code-owner-review") == 1
+    assert ("required-checks" in item["recommended"]) is bool(files)
+    assert "kept: code-owner-review" in item["reason"]
+
+
+def test_a_base_ref_of_the_users_own_is_not_argued_with():
+    item = asked(facts(), {"branch.base_ref": "origin/develop"})["branch.base_ref"]
+    assert item["recommended"] is None
+    assert "origin/develop" in item["reason"]
+    item = asked(facts(), {"branch.base_ref": "origin/main"})["branch.base_ref"]
+    assert item["recommended"] == "origin/main"
+
+
 def test_expected_rules_are_a_github_matter():
     assert "review.expected_rules" not in asked(facts(forge="gitlab"))
 
@@ -142,7 +163,7 @@ def test_merge_paths_name_each_file_that_gates_a_merge():
     ],
 )
 def test_gitlab_commands(policy, protected, expected):
-    given = facts(default_branch=fact("a b"), protected=fact(protected))
+    given = facts(base_branch=fact("a b"), protected=fact(protected))
     text = sq.gitlab_commands(given, {"commit.default_branch": policy})
     assert expected in text
     assert ("POST" in text) is (policy == "pr-only" and not protected)
@@ -152,6 +173,7 @@ def test_notes():
     given = facts(
         worktree_ignored=fact(False),
         default_branch=fact(None, "x"),
+        base_branch=fact(None, "x"),
         legacy_yaml=[".claude/ci-wait.yml"],
     )
     found = sq.notes(given, {"worktree.dir": "wt"})
@@ -159,6 +181,7 @@ def test_notes():
     assert "branch.base_ref" in found[1]
     assert ".claude/ci-wait.yml" in found[2]
     assert sq.notes(facts(), {}) == []
+    assert sq.notes(facts(default_branch=fact(None, "x")), {}) == []
 
 
 @pytest.mark.parametrize(

@@ -98,6 +98,61 @@ def test_the_clone_names_the_branch_when_the_forge_is_silent():
     assert facts.protected.value is None
 
 
+@pytest.mark.parametrize(
+    ("ref", "expected"),
+    [
+        ("", "main"),
+        ("origin/develop", "develop"),
+        ("origin/a/b", "a/b"),
+        ("refs/remotes/origin/develop", "develop"),
+        ("develop", None),
+        ("upstream/develop", None),
+        ("origin/", None),
+    ],
+)
+def test_base_of(ref, expected):
+    fact = sd.base_of(ref, sd.Fact("main"))
+    assert fact.value == expected
+    assert (ref in fact.unknown) if expected is None else not fact.unknown
+
+
+def test_github_reads_the_rules_of_the_base_branch():
+    linear = [{"type": "required_linear_history"}]
+    answers = github(
+        **{
+            "repos/{owner}/{repo}/rules/branches/develop": linear,
+            "repos/{owner}/{repo}/branches/develop": {"protected": False},
+        }
+    )
+    facts = sd.Facts(forge="github")
+    sd.read_github(fake(answers), facts, "origin/develop")
+    assert facts.default_branch.value == "main"
+    assert facts.base_branch.value == "develop"
+    assert facts.rules.value == linear
+    assert facts.protected.value is False
+    assert facts.merge_methods.value == ["squash", "rebase"]
+
+
+def test_a_base_ref_that_is_no_branch_of_origin_leaves_the_rules_unknown():
+    for forge, reader in (("github", sd.read_github), ("gitlab", sd.read_gitlab)):
+        facts = sd.Facts(forge=forge)
+        answers = github() | {"projects/:id": {"default_branch": "main"}}
+        reader(fake(answers), facts, "develop")
+        assert facts.protected.value is None
+        assert "not a branch of origin" in facts.protected.unknown
+
+
+def test_gitlab_looks_for_the_base_branch():
+    answers = {
+        "projects/:id": {"default_branch": "main"},
+        "projects/:id/protected_branches": [{"name": "main"}],
+    }
+    for ref, expected in (("", True), ("origin/develop", False)):
+        facts = sd.Facts(forge="gitlab")
+        sd.read_gitlab(fake(answers), facts, ref)
+        assert facts.protected.value is expected
+
+
 def test_nothing_known_says_why():
     facts, _ = read({})
     assert facts.default_branch.value is None
@@ -175,7 +230,7 @@ def test_forge_of(remotes, platform, expected):
 def test_an_unknown_forge_leaves_its_cause_on_every_forge_fact(tmp_path):
     facts = sd.detect(tmp_path, lambda _: sd.Done(124, "", "no answer"), ".worktrees")
     assert facts.forge == "unknown"
-    for item in (facts.default_branch, facts.protected, facts.merge_methods):
+    for item in (facts.base_branch, facts.protected, facts.merge_methods):
         assert item.unknown == "git cannot list the remotes: no answer"
 
 

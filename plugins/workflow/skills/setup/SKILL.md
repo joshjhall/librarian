@@ -30,8 +30,9 @@ filled in.
 SETUP detect
 ```
 
-It prints JSON. Tell the user briefly what was found: the forge, the default branch, its
-rules, the allowed merge methods, and every entry of `notes`. A fact with `unknown`
+It prints JSON. Tell the user briefly what was found: the forge, the default branch, the
+base branch that PRs merge into with its rules, the allowed merge methods, and every
+entry of `notes`. A fact with `unknown`
 could not be read, so give its cause and don't guess the value. If `files` has any
 `values`, show them too: they are all the current settings, including those that no
 question is about.
@@ -63,9 +64,12 @@ whether a PR may merge, and add each with a leading `/`.
 
 If `multiple` is true, several values may be chosen, and the user may add their own.
 
-**Once `identity.golem` is answered, run `detect` again** with a `--set` for every answer
-so far. The reasons and recommendations for `review.human_merge_paths` and
-`review.expected_rules` depend on it.
+**Run `detect` again** with a `--set` for every answer so far, before you ask about the
+keys that depend on it:
+
+- after a new `branch.base_ref`, before `merge.method` and the later keys: the rules and
+  merge methods are those of that branch;
+- after `identity.golem`, before `review.human_merge_paths` and `review.expected_rules`.
 
 Turn the answers into flags:
 
@@ -130,7 +134,7 @@ SETUP forge-commands
 ```
 
 It compares GitHub's rulesets with `review.expected_rules` and `commit.default_branch`,
-and prints commands for what is missing. On GitLab it only checks that the default branch
+and prints commands for what is missing. On GitLab it only checks that the base branch
 is protected. Show them with their comments and say that
 running them is the user's choice. **Don't run them**, except the read-only one that
 lists check names. If the user picks a name from that list, run `forge-commands` again

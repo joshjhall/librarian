@@ -46,17 +46,19 @@ def write(run, *flags):
     [
         ("golem.level=3", ("golem.level", "3")),
         ("merge.method=squash", ("merge.method", "squash")),
-        ('review.expected_rules=["required-checks"]', None),
-        ('review.human_merge_paths=["/a b/"]', None),
+        (
+            'review.expected_rules=["required-checks"]',
+            ("review.expected_rules", ["required-checks"]),
+        ),
+        (
+            'review.human_merge_paths=["/a b/", "*.sh"]',
+            ("review.human_merge_paths", ["/a b/", "*.sh"]),
+        ),
         ("golem.model=a=b", ("golem.model", "a=b")),
     ],
 )
 def test_parse_set_accepts(pair, expected):
-    name, value = ls.parse_set(pair, REGISTRY)
-    if expected:
-        assert (name, value) == expected
-    else:
-        assert isinstance(value, list)
+    assert ls.parse_set(pair, REGISTRY) == expected
 
 
 @pytest.mark.parametrize(
@@ -125,9 +127,17 @@ def test_a_pattern_is_refused_exactly_when_merge_policy_refuses_it(
     assert done.returncode == (0 if usable else 4), done.stderr
 
 
-def test_a_key_is_given_once():
+@pytest.mark.parametrize(
+    ("sets", "unsets"),
+    [
+        (["golem.level=3"], ["golem.level"]),
+        (["golem.level=3", "golem.level=2"], []),
+        ([], ["golem.level", "golem.level"]),
+    ],
+)
+def test_a_key_is_given_once(sets, unsets):
     with pytest.raises(ls.UsageError, match="twice"):
-        ls.answers(["golem.level=3"], ["golem.level"], REGISTRY)
+        ls.answers(sets, unsets, REGISTRY)
 
 
 def test_each_key_goes_to_its_own_file(host):
@@ -286,7 +296,7 @@ def test_detect_looks_at_the_worktree_folder_in_effect(
 ):
     seen = []
 
-    def detect(_root, _run, directory):
+    def detect(_root, _run, directory, _base):
         seen.append(directory)
         return ls.setup_detect.Facts()
 
@@ -355,8 +365,8 @@ def test_the_diff_shows_a_hidden_character(host):
     ],
 )
 def test_forge_commands(host, monkeypatch, forge, rules, expected):
-    def read(_, facts):
-        facts.default_branch = ls.setup_detect.Fact("main")
+    def read(_, facts, _base):
+        facts.base_branch = ls.setup_detect.Fact("main")
         facts.rules = ls.setup_detect.Fact(rules, "no answer")
 
     monkeypatch.setattr(
@@ -373,8 +383,8 @@ def test_forge_commands(host, monkeypatch, forge, rules, expected):
 
 @pytest.mark.parametrize("protected", [False, None])
 def test_forge_commands_on_gitlab(host, monkeypatch, protected):
-    def read(_, facts):
-        facts.default_branch = ls.setup_detect.Fact("main")
+    def read(_, facts, _base):
+        facts.base_branch = ls.setup_detect.Fact("main")
         facts.protected = ls.setup_detect.Fact(protected, "no answer")
 
     monkeypatch.setattr(
@@ -391,9 +401,12 @@ def test_forge_commands_on_gitlab(host, monkeypatch, protected):
 
 def test_forge_commands_do_not_call_an_empty_wish_fulfilled(host, monkeypatch):
     fact = ls.setup_detect.Fact
-    monkeypatch.setattr(ls.setup_detect, "read_github", lambda *_: None)
+
+    def read(_, facts, _base):
+        facts.rules = fact([])
+
+    monkeypatch.setattr(ls.setup_detect, "read_github", read)
     monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: fact("github"))
-    monkeypatch.setattr(ls.setup_detect.Facts, "rules", fact([]))
     assert "Nothing was compared" in host("forge-commands")
     monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: fact(None, "no git"))
     with pytest.raises(ls.Unknown, match="no git"):
@@ -401,8 +414,8 @@ def test_forge_commands_do_not_call_an_empty_wish_fulfilled(host, monkeypatch):
 
 
 def test_forge_commands_use_the_configured_check_names(host, monkeypatch):
-    def read(_, facts):
-        facts.default_branch = ls.setup_detect.Fact("main")
+    def read(_, facts, _base):
+        facts.base_branch = ls.setup_detect.Fact("main")
         facts.rules = ls.setup_detect.Fact(rules)
 
     rules = []
@@ -422,3 +435,68 @@ def test_forge_commands_use_the_configured_check_names(host, monkeypatch):
     assert [item["context"] for item in given] == ["b", "c", "a", "gate"]
     rules = body["rules"]
     assert "Nothing to change" in host("forge-commands")
+
+
+@pytest.mark.parametrize(
+    ("flags", "env", "branch"),
+    [
+        ([], {}, "main"),
+        (["--set", "branch.base_ref=origin/develop"], {}, "develop"),
+        (
+            ["--set", "branch.base_ref=origin/develop"],
+            {"GOLEM_BASE_REF": "origin/next"},
+            "next",
+        ),
+    ],
+)
+@pytest.mark.parametrize("command", ["detect", "forge-commands"])
+def test_the_rules_are_those_of_the_branch_that_prs_merge_into(
+    host, monkeypatch, flags, env, branch, command
+):
+    sd = ls.setup_detect
+    asked = []
+
+    def run(argv):
+        asked.append(argv[-1])
+        if argv[-1] == "repos/{owner}/{repo}":
+            return sd.Done(0, '{"default_branch": "main"}')
+        return sd.Done(0, "[]" if "/rules/" in argv[-1] else "{}")
+
+    monkeypatch.setattr(sd, "runner", lambda _: run)
+    monkeypatch.setattr(sd, "forge_of", lambda _: sd.Fact("github"))
+    write(host, "--set", "commit.default_branch=pr-only", *flags)
+    out = host(command, **env)
+    rules = [path for path in asked if "/rules/" in path]
+    assert rules == [f"repos/{{owner}}/{{repo}}/rules/branches/{branch}"]
+    if command == "forge-commands":
+        assert f"refs/heads/{branch}" in out
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://h.example/hook/s3cret", "https://h.example/(hidden)"),
+        ("https://u:s3cret@h.example:8/", "https://h.example:8/(hidden)"),
+        ("http://h.example?k=s3cret", "http://h.example/(hidden)"),
+        ("http://h.example:8080/", "http://h.example:8080/"),
+        ("http://[s3cret", "(hidden)"),
+    ],
+)
+def test_only_the_host_of_a_sink_is_shown(url, shown):
+    assert ls.without_secrets(url) == shown
+
+
+def test_neither_detect_nor_plan_prints_a_sinks_token(host, offline):
+    sinks = ["https://h.example/a", "https://h.example/a/s3cret"]
+    host.system.parent.mkdir()
+    host.system.write_text(
+        "schema_version = 1\n[golem]\nlevel = 2\n"
+        f"[events]\nsinks = {json.dumps(sinks)}\n"
+    )
+    hidden = "https://h.example/(hidden)"
+    values = detected(host)[0]["files"]["system"]["values"]
+    assert values["events.sinks"] == [hidden, hidden]
+    out = host("plan", "--set", "golem.level=3")
+    assert f'sinks = ["{hidden}", "{hidden}"]' in out
+    write(host, "--set", "golem.level=3")
+    assert json.dumps(sinks) in host.system.read_text()

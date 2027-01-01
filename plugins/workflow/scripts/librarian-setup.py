@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import urlsplit
 
 # Run with `python3 -I`, which leaves this file's directory off sys.path.
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,9 +49,9 @@ lc = _loader()
 Value = str | list[str]
 EPILOG = """\
 detect prints JSON: `facts`, `files`, `questions` and `notes`. `files` holds every value
-that each file sets now. A question with `recommended`
-null has no recommendation; `reason` says why. Pass the answers so far with --set, and
-later questions take them into account.
+that each file sets now, with only the host of an event sink's URL. A question with
+`recommended` null has no recommendation; `reason` says why. Pass the answers so far
+with --set, and later questions take them into account.
 
 plan shows the diff of both files and prints changes= and digest=. apply takes the same
 --set and --unset and that digest, and writes. Nothing else writes, and nothing here
@@ -278,6 +279,28 @@ def digest(edits: list[Edit]) -> str:
     return hashlib.sha256(whole.encode("utf-8")).hexdigest()[:16]
 
 
+def without_secrets(url: str) -> str:
+    """A webhook's URL often holds its token, so only the scheme and host are shown."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "(hidden)"
+    shown = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
+    return url if url.rstrip("/") == shown else f"{shown}/(hidden)"
+
+
+def sinks_of(values: Mapping[str, Value]) -> list[str]:
+    """The event sinks, longest first: one may be the start of another."""
+    return sorted(values.get("events.sinks", []), key=len, reverse=True)
+
+
+def shown_values(values: Mapping[str, Value]) -> dict[str, Value]:
+    if "events.sinks" not in values:
+        return dict(values)
+    sinks = [without_secrets(url) for url in values["events.sinks"]]
+    return {**values, "events.sinks": sinks}
+
+
 def show(edit: Edit) -> str:
     """The diff, with hidden characters made visible."""
 
@@ -285,6 +308,8 @@ def show(edit: Edit) -> str:
         return text.removesuffix("\n").split("\n") if text else []
 
     def visible(line: str) -> str:
+        for url in sinks_of(edit.file.values):
+            line = line.replace(url, without_secrets(url))
         return "\t".join(lc.printable(part) for part in line.split("\t"))
 
     name = str(edit.file.path)
@@ -349,6 +374,12 @@ def write(edit: Edit) -> None:
         raise
 
 
+def base_ref(current: Mapping[str, Value], env: Mapping[str, str]) -> str:
+    """The base ref in effect, or an empty string for origin's default branch."""
+    key = lc.load_registry()["branch.base_ref"]
+    return str(env.get(key.env) or current.get(key.name) or "")
+
+
 def detect(
     root: Path, files: list[File], given: dict[str, Value | None], env: Mapping
 ) -> str:
@@ -364,7 +395,8 @@ def detect(
     current = overlay(own, given)
     key = registry["worktree.dir"]
     folder = env.get(key.env) or current.get(key.name) or key.default
-    facts = setup_detect.detect(root, setup_detect.runner(root), str(folder))
+    run = setup_detect.runner(root)
+    facts = setup_detect.detect(root, run, str(folder), base_ref(current, env))
     asked = setup_questions.questions(facts, current)
     for item in asked:
         row = registry[str(item["key"])]
@@ -376,7 +408,7 @@ def detect(
     report = {
         "facts": facts.as_json(),
         "files": {
-            file.level: {"path": str(file.path), "values": file.values}
+            file.level: {"path": str(file.path), "values": shown_values(file.values)}
             for file in files
         },
         "questions": asked,
@@ -385,7 +417,9 @@ def detect(
     return json.dumps(report, indent=2) + "\n"
 
 
-def forge_commands(root: Path, current: dict[str, Value], checks: list[str]) -> str:
+def forge_commands(
+    root: Path, current: dict[str, Value], checks: list[str], env: Mapping[str, str]
+) -> str:
     run = setup_detect.runner(root)
     answer = setup_detect.forge_of(run)
     if answer.value is None:
@@ -395,7 +429,7 @@ def forge_commands(root: Path, current: dict[str, Value], checks: list[str]) -> 
     if forge == "none":
         return "# Nothing to print: the repo has no remote.\n"
     if forge == "gitlab":
-        setup_detect.read_gitlab(run, facts)
+        setup_detect.read_gitlab(run, facts, base_ref(current, env))
         if facts.protected.value is None:
             raise Unknown(facts.protected.unknown)
         return setup_questions.gitlab_commands(facts, current)
@@ -404,7 +438,7 @@ def forge_commands(root: Path, current: dict[str, Value], checks: list[str]) -> 
             "# Nothing was compared: the repo's file has no review.expected_rules, and"
             " its commit.default_branch is not pr-only.\n"
         )
-    setup_detect.read_github(run, facts)
+    setup_detect.read_github(run, facts, base_ref(current, env))
     if facts.rules.value is None:
         raise Unknown(facts.rules.unknown)
     missing = setup_questions.missing_rules(facts, current)
@@ -415,7 +449,7 @@ def forge_commands(root: Path, current: dict[str, Value], checks: list[str]) -> 
         value = current.get(key, [])
         names += value if isinstance(value, list) else [value]
     names = list(dict.fromkeys(names))
-    branch = str(facts.default_branch.value)
+    branch = str(facts.base_branch.value)
     return setup_questions.github_commands(branch, missing, names)
 
 
@@ -458,7 +492,7 @@ def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> str:
     if args.command == "detect":
         return detect(root, files, given, env)
     if args.command == "forge-commands":
-        return forge_commands(root, files[1].values, args.check)
+        return forge_commands(root, files[1].values, args.check, env)
 
     edits = [edit_file(file, given, registry) for file in files]
     check_readable(root, edits, env, registry)

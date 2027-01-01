@@ -54,9 +54,10 @@ class Fact:
 class Facts:
     forge: str = "none"  # github | gitlab | none | unknown
     default_branch: Fact = Fact(None, "not read")
+    base_branch: Fact = Fact(None, "not read")  # where PRs merge; has the rules below
     protected: Fact = Fact(None, "not read")
     merge_methods: Fact = Fact(None, "not read")
-    rules: Fact = Fact(None, "not read")  # the raw GitHub rules of the branch
+    rules: Fact = Fact(None, "not read")  # the raw GitHub rules
     worktree_ignored: Fact = Fact(None, "not read")
     plugin_access: Fact = Fact(None, "not read")
     codeowners: list[str] = field(default_factory=list)
@@ -71,6 +72,7 @@ class Facts:
         return {
             "forge": self.forge,
             "default_branch": self.default_branch.as_json(),
+            "base_branch": self.base_branch.as_json(),
             "protected": self.protected.as_json(),
             "ruleset_rules": rules.as_json(),
             "merge_methods": self.merge_methods.as_json(),
@@ -167,6 +169,16 @@ def local_default_branch(run: Runner, because: str) -> Fact:
     return Fact(name) if done.rc == 0 and name else Fact(None, because)
 
 
+def base_of(ref: str, default: Fact) -> Fact:
+    """The branch that work is delivered to: REF as base-ref.sh reads it, or DEFAULT."""
+    if not ref:
+        return default
+    for prefix in ("origin/", "refs/remotes/origin/"):
+        if ref.startswith(prefix) and ref != prefix:
+            return Fact(ref.removeprefix(prefix))
+    return Fact(None, f"branch.base_ref is {ref}, which is not a branch of origin")
+
+
 def parameters(rule: dict) -> dict:
     value = rule.get("parameters")
     return value if isinstance(value, dict) else {}
@@ -213,14 +225,14 @@ def gitlab_methods(project: Fact) -> Fact:
     return Fact(allowed)
 
 
-def read_github(run: Runner, facts: Facts) -> None:
+def read_github(run: Runner, facts: Facts, base_ref: str = "") -> None:
     repo = ask(run, "gh", "repos/{owner}/{repo}", dict)
     facts.default_branch = text_field(repo, "default_branch")
     if facts.default_branch.value is None:
         facts.default_branch = local_default_branch(run, facts.default_branch.unknown)
-    branch = facts.default_branch
+    branch = facts.base_branch = base_of(base_ref, facts.default_branch)
     if branch.value is None:
-        unread = Fact(None, f"the default branch is unknown: {branch.unknown}")
+        unread = Fact(None, f"the base branch is unknown: {branch.unknown}")
         facts.rules = facts.protected = facts.merge_methods = unread
         return
     name = quote(str(branch.value), safe="")
@@ -239,22 +251,24 @@ def read_github(run: Runner, facts: Facts) -> None:
     facts.merge_methods = github_methods(repo, facts.rules)
 
 
-def read_gitlab(run: Runner, facts: Facts) -> None:
+def read_gitlab(run: Runner, facts: Facts, base_ref: str = "") -> None:
     facts.rules = Fact(None, "GitLab has no rulesets")
     project = ask(run, "glab", "projects/:id", dict)
     facts.default_branch = text_field(project, "default_branch")
     if facts.default_branch.value is None:
         facts.default_branch = local_default_branch(run, facts.default_branch.unknown)
     facts.merge_methods = gitlab_methods(project)
-    if facts.default_branch.value is None:
-        facts.protected = Fact(None, "the default branch is unknown")
+    facts.base_branch = base_of(base_ref, facts.default_branch)
+    if facts.base_branch.value is None:
+        why_not = f"the base branch is unknown: {facts.base_branch.unknown}"
+        facts.protected = Fact(None, why_not)
         return
     # The whole list, because asking for one name misses a wildcard such as `ma*`.
     answer = ask(run, "glab", "projects/:id/protected_branches", list, "--paginate")
     facts.protected = answer
     if isinstance(answer.value, list):
         names = [str(rule.get("name")) for rule in answer.value]
-        branch = str(facts.default_branch.value)
+        branch = str(facts.base_branch.value)
         facts.protected = Fact(any(covers(name, branch) for name in names))
 
 
@@ -323,17 +337,18 @@ def named_scripts(root: Path, files: list[str]) -> list[str]:
     return sorted(found)
 
 
-def detect(root: Path, run: Runner, worktree_dir: str) -> Facts:
+def detect(root: Path, run: Runner, worktree_dir: str, base_ref: str = "") -> Facts:
     forge = forge_of(run)
     facts = Facts(forge=str(forge.value or "unknown"))
     if facts.forge == "github":
-        read_github(run, facts)
+        read_github(run, facts, base_ref)
     elif facts.forge == "gitlab":
-        read_gitlab(run, facts)
+        read_gitlab(run, facts, base_ref)
     else:
         unread = Fact(None, forge.unknown or "the repo has no remote")
         facts.protected = facts.merge_methods = facts.rules = unread
         facts.default_branch = local_default_branch(run, unread.unknown)
+        facts.base_branch = base_of(base_ref, facts.default_branch)
     facts.worktree_ignored = ignored(run, worktree_dir)
     facts.plugin_access = plugin_access(run)
     facts.codeowners = [name for name in CODEOWNERS if (root / name).is_file()]
