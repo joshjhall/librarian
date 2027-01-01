@@ -138,7 +138,9 @@ test_action_cannot_change_the_verdict() {
     assert_equals 3 "$RC" "an action that calls exit 0 does not hide a real failure"
     run_suite "$BASH" "trap 'exit 5' EXIT" 'exit 3'
     assert_equals 3 "$RC" "an action that fails does not replace the exit code"
-    run_suite "$BASH" "trap 'false; echo went-on' EXIT" 'exit 3'
+    run_suite "$BASH" "trap 'echo began; false; echo went-on' EXIT" 'exit 3'
+    assert_equals 3 "$RC" "a cleanup that stops early keeps the exit code"
+    assert_contains "$OUT" "began" "a cleanup with a failing step starts"
     assert_not_contains "$OUT" "went-on" "a failed cleanup step still stops the action"
 
     run_suite "$BASH" "trap '[ -n \"\" ] && echo no' EXIT" 'true'
