@@ -106,6 +106,8 @@ FOO='/tmp rm live'
 EOF
 }
 
+# Each row is denied only by var_reassigned. `unset &>/dev/null TMPDIR`, `unset >|f TMPDIR`
+# and `d=$d>(ls)/x` are left out: the redirect scan denies them anyway.
 test_target_scratch_variable_reassigned() {
     jq_required || return 0
     spelling_rows deny <<'EOF'
@@ -147,8 +149,6 @@ d=$(mktemp -d); export ""d=$d" /workspace"; rm -rf $d
 unset TMPDIR>/dev/null; rm -rf $TMPDIR/f
 unset>/dev/null TMPDIR; rm -rf $TMPDIR/f
 unset 2>&1 TMPDIR; rm -rf $TMPDIR/f
-unset &>/dev/null TMPDIR; rm -rf $TMPDIR/f
-unset >|/tmp/o TMPDIR; rm -rf $TMPDIR/f
 d=$(mktemp -d); read d>/dev/null; rm -rf $d
 d=$(mktemp -d); read <&3 d; rm -rf $d
 d=$(mktemp -d); printf>/dev/null -v d x; rm -rf $d
@@ -165,7 +165,6 @@ d=$(mktemp -d); wait -p d; rm -rf $d
 d=$(mktemp -d); wait -pd; rm -rf $d/x
 d=$(mktemp -d); wait -fnpd; rm -rf $d/x
 d=$(mktemp -d); d=$d<(ls)/../../repo; rm -rf $d
-d=$(mktemp -d); d="$d">(ls)/../../repo; rm -rf $d
 d=$(mktemp -d); coproc d { cat; }; rm -rf $d
 EOF
     # Input for the guard, never run here. Quoted, because the bash-3.2 lint reads a bare
@@ -242,4 +241,6 @@ d=$(mktemp -d); export d; rm -rf $d
 d=$(mktemp -d); d=/workspace; ls $d
 d=$(mktemp -d); d=/workspace; rm -rf /tmp/a
 EOF
+    spelling_is allow $'d=$(mktemp -d); read x\nls d\nrm -rf $d'
+    spelling_is allow $'d=$(mktemp -d); echo\t"d=$d"; rm -rf "$d"'
 }
