@@ -153,6 +153,18 @@ test_closing_no_commits() {
         assert_contains "$OUT" "state=waiting detail=closing-check:no-commits-for-this-sha" "and says so"
         assert_not_contains "$(mg_calls)" "--method PUT" "not merged meanwhile"
     done
+    # The next poll gets the list, and checks it.
+    cl_case
+    wfx "$CL_COMMITS" "[]" .1
+    run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_exit 0 "$RC" "the list arrives without a keyword -> merged: $ERR"
+    assert_contains "$OUT" "detail=closing-check:no-commits-for-this-sha" "after one poll without it"
+    cl_case
+    wfx "$CL_COMMITS" "[$(cl_commit "$MG_SHA" 'Closes #12')]"
+    wfx "$CL_COMMITS" "[]" .1
+    run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_contains "$OUT" "detail=closing-check:no-commits-for-this-sha" "one poll without the list"
+    cl_held "the list arrives with a keyword" 1 "commit:${MG_SHA:0:12}"
 }
 
 # The third read of the MR is the one right before its merge call.

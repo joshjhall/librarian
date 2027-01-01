@@ -330,6 +330,18 @@ def test_closing_unreadable(closing, kw):
     assert (rc, line, data) == (3, "", None) and err
 
 
+@pytest.mark.parametrize("rows", [[], [commit(SHA)]])
+def test_closing_malformed_sha(tmp_path, capsys, rows):
+    rc, line, _ = run(
+        capsys,
+        *("closing", "--sha", "abc", *PAGES, "--out", str(tmp_path / "out")),
+        *("--mr", write(tmp_path, "mr", mr_doc())),
+        *("--commits", write(tmp_path, "c", rows)),
+        *("--issues", write(tmp_path, "i", [])),
+    )
+    assert (rc, line) == (2, "")
+
+
 def test_closing_cannot_write(tmp_path, capsys):
     rc, line, err = run(
         capsys,

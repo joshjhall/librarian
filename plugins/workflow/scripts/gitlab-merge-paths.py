@@ -311,13 +311,14 @@ def cmd_paths(args: list[str]) -> str:
 def cmd_closing(args: list[str]) -> str:
     own = {"--sha", "--mr", "--commits", "--issues", "--page-size", "--max-pages"}
     flags, _ = parse(args, own | {"--out"}, 0)
+    pinned = need_sha(flags)
     commits = [
         (sha_field(row, "id", at), gp.require(row, "message", str, at))
         for row, at in read_rows(flags, "--commits")
     ]
     issues = [issue_ref(row, at) for row, at in read_rows(flags, "--issues")]
     texts = mr_texts(gp.load_json(flags["--mr"]), flags["--mr"])
-    if not commits or commits[0][0] != need_sha(flags):
+    if not commits or commits[0][0] != pinned:
         return "commits=-"
     texts = [(f"commit {sha[:12]}", message) for sha, message in commits] + texts
     # A NUL would end the text early, and hide what follows it.
