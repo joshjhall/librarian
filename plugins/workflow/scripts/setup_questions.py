@@ -211,6 +211,12 @@ def merge_paths(facts: Facts, current: Mapping[str, Value]) -> Question:
                 " The CI files also name scripts of this repo. Add those that decide"
                 " whether a PR may merge, such as one that picks the tests to run."
             )
+        elif facts.ci_scripts.value is None:
+            reason += (
+                " Which scripts the CI files name is unknown:"
+                f" {facts.ci_scripts.unknown}. Add those that decide whether a PR may"
+                " merge."
+            )
         if current.get("identity.golem") == "operator":
             reason += (
                 " Golems use your account, so this list is all that stops them:"

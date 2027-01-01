@@ -155,6 +155,21 @@ def test_merge_paths_name_each_file_that_gates_a_merge():
 
 
 @pytest.mark.parametrize(
+    ("scripts", "said"),
+    [
+        (fact(["a.sh"]), "also name scripts"),
+        (fact([]), None),
+        (fact(None, "cannot read x.yml"), "is unknown: cannot read x.yml. Add"),
+    ],
+)
+def test_merge_paths_tell_unknown_scripts_from_none(scripts, said):
+    item = asked(facts(ci_scripts=scripts))["review.human_merge_paths"]
+    assert item["recommended"] == ["/CODEOWNERS", "/.github/workflows/"]
+    assert ("script" in item["reason"]) is bool(said)
+    assert (said or "") in item["reason"]
+
+
+@pytest.mark.parametrize(
     ("policy", "protected", "expected"),
     [
         ("pr-only", False, "-f 'name=a b' -f push_access_level=0"),
