@@ -79,6 +79,32 @@ test_broken_part_is_reported() {
     run_copy '"agent_id":"a1",'
     assert_part_reported bash-guard-scratch.sh "a part cut short"
 }
+# An empty file, or one cut between two functions, sources without an error.
+test_incomplete_part_is_reported() {
+    local path part count=0
+    for path in "${GUARD%.sh}"-*.sh; do
+        part="${path##*/}" count=$((count + 1))
+        copy_guard "empty-$part"
+        : >"$COPY_DIR/$part"
+        run_copy '"agent_id":"a1",'
+        assert_part_reported "$part" "an empty $part"
+        copy_guard "cut-$part"
+        command sed '$d' "$path" >"$COPY_DIR/$part"
+        run_copy '"agent_id":"a1",'
+        assert_part_reported "$part" "$part without its last line"
+    done
+    assert_true "[ $count -gt 0 ]" "the guard has parts to damage"
+}
+# A narrowed push picks suites by the file names in their text, and the worktree suite
+# reaches the parts only through bash-guard.sh. Today it is picked anyway, because its
+# directory name starts with this one's; do not rely on that.
+test_worktree_suite_names_every_part() {
+    local path suite
+    suite="$(command cat "$REPO_ROOT/tests/validate-bash-guard-worktree.sh")"
+    for path in "${GUARD%.sh}"-*.sh; do
+        assert_contains "$suite" "${path##*/}" "validate-bash-guard-worktree.sh names ${path##*/}"
+    done
+}
 test_unreadable_part_is_reported() {
     copy_guard unreadable
     command chmod 000 "$COPY_DIR/bash-guard-copy.sh"

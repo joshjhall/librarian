@@ -312,7 +312,7 @@
 # its target check in bash-guard-copy.sh or a new part, and a new wrapper (`env`,
 # `sudo`) goes in the walk.
 #
-# A part that is missing or does not load turns the guard OFF for that call, like the
+# A part that is missing, incomplete or does not load turns the guard OFF for that call, like the
 # parse failures above, for the same reason. It names the file on stderr and in a
 # `systemMessage`, which Claude Code shows to the user. That field carries no permission
 # decision, so a command that needs approval still asks for it.
@@ -475,8 +475,10 @@ fi
 _parts_dir="${BASH_SOURCE[0]%/*}"
 [ "$_parts_dir" != "${BASH_SOURCE[0]}" ] || _parts_dir="."
 for _part in bash-guard-scratch.sh bash-guard-redirect.sh bash-guard-copy.sh bash-guard-worktree.sh; do
+    _part_loaded="" # set by the last line of each part: an empty or cut-off file also sources cleanly
     # shellcheck source=/dev/null  # four files; each is linted on its own
-    if [ -f "$_parts_dir/$_part" ] && [ -r "$_parts_dir/$_part" ] && . "$_parts_dir/$_part"; then
+    if [ -f "$_parts_dir/$_part" ] && [ -r "$_parts_dir/$_part" ] &&
+        . "$_parts_dir/$_part" && [ -n "$_part_loaded" ]; then
         continue
     fi
     printf '%s: cannot load %s; NOT enforcing (fail-open)\n' "$DIAG_TAG" "$_parts_dir/$_part" >&2

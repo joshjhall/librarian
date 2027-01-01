@@ -44,6 +44,10 @@
 # THIS FILE IS A THIN ENTRY POINT (issue #1939). The cases live in per-area fragments
 # under tests/bash-guard-worktree/, and the fixture and runner live in
 # tests/lib/bash-guard-worktree-sandbox.sh. Add a case to the fragment that owns its area.
+#
+# The guard loads four files, so a change to any of them must run this suite. A narrowed
+# push finds it by these names: bash-guard-scratch.sh, bash-guard-redirect.sh,
+# bash-guard-copy.sh and bash-guard-worktree.sh.
 
 set -euo pipefail
 

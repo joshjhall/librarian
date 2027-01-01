@@ -208,3 +208,7 @@ _redir_word() {
         *) _word="${_word%%[<>]*}" ;;
     esac
 }
+
+# Keep this last: it tells bash-guard.sh that the whole file was read.
+# shellcheck disable=SC2034  # read by bash-guard.sh
+_part_loaded=1

@@ -263,3 +263,7 @@ copy_tail_ok() {
         *[!\ ]*) copy_ok tee "x $tail" ;;
     esac
 }
+
+# Keep this last: it tells bash-guard.sh that the whole file was read.
+# shellcheck disable=SC2034  # read by bash-guard.sh
+_part_loaded=1

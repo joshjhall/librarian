@@ -310,3 +310,7 @@ target_ok() {
     # No path operand seen -> cannot prove scratch-confinement -> not safe.
     [ "$saw_path" -eq 0 ]
 }
+
+# Keep this last: it tells bash-guard.sh that the whole file was read.
+# shellcheck disable=SC2034  # read by bash-guard.sh
+_part_loaded=1
