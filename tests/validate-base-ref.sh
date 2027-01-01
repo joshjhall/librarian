@@ -79,11 +79,25 @@ test_unset_is_the_default_branch() {
     ask
     named main default "the default is main"
     assert_equals "" "$(command cat "$ANSWERS/log")" "nothing set: the forge is not asked"
-    # What an old clone remembers is not the answer.
-    upstream trunk
-    command git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    upstream release/2.x
     ask
-    named trunk default "the default is trunk"
+    named release/2.x default "the default holds a slash"
+    upstream "a'b"
+    ask
+    refused 5 "an unsafe default branch" "single quote"
+}
+
+# A clone from before main was renamed still has origin/main, and origin/HEAD names it.
+test_old_clone() {
+    upstream main
+    command rm -rf "$REPO"
+    command git clone -q "$SANDBOX/forge" "$REPO"
+    command git -C "$SANDBOX/forge" branch -m main trunk
+    command git -C "$REPO" fetch -q origin
+    assert_equals refs/remotes/origin/main "$(command git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD)" "the clone remembers main"
+    assert_true "command git -C '$REPO' rev-parse --verify --quiet refs/remotes/origin/main >/dev/null" "and still has it"
+    ask
+    named trunk default "main was renamed"
 }
 
 # New worktrees fork from origin/main when nothing is set.
@@ -91,8 +105,7 @@ test_main_beside_another_default() {
     assert_file_contains "$SCRIPTS/config.sh" 'GOLEM_BASE_REF:=origin/main' "config.sh's default, which the refusal is about"
     upstream trunk
     command git -C "$SANDBOX/forge" branch main
-    repo "$SANDBOX/forge"
-    command git -C "$REPO" fetch -q origin
+    repo "$SANDBOX/forge" # never fetched, so only origin knows that it has a main
     ask
     refused 5 "a main that is not the default" "set branch.base_ref"
     GOLEM_BASE_REF=origin/trunk ask
@@ -124,6 +137,7 @@ test_the_skills_ask() {
     assert_equals 1 "$(command grep -cFx -- "$run --pr {pr}" "$skills/ship-issue/base-branch.md" || true)" "base-branch.md runs it for an open PR"
     assert_file_contains "$skills/next-issue/state-format.md" "$run" "state-format.md runs base-ref.sh"
     assert_file_contains "$skills/ship-issue/execute-protocol.md" "gh pr create --base '{base}'" "the PR targets the base that was reviewed"
+    assert_file_contains "$skills/orchestrate/mode-protocol.md" "gh pr create --base '{base}'" "also after a takeover"
     assert_file_contains "$skills/ship-issue/execute-protocol.md" "glab mr create --target-branch '{base}'" "and so does the MR"
 }
 
@@ -250,6 +264,7 @@ test_recipes_without_main() {
 }
 
 run_test test_unset_is_the_default_branch "unset: origin's default branch"
+run_test test_old_clone "unset, in a clone that is older than the default branch"
 run_test test_main_beside_another_default "unset, with a main that is not the default"
 run_test test_no_default_branch "unset, and origin names no default branch"
 run_test test_the_skills_ask "the skills run base-ref.sh"

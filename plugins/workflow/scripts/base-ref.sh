@@ -83,14 +83,16 @@ else
     if [ -z "${GOLEM_BASE_REF:-}" ]; then
         source=default
         where="origin's default branch"
-        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null)" ||
+        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD refs/heads/main 2>/dev/null)" ||
             die 3 "cannot ask origin for its default branch. Set branch.base_ref to origin/BRANCH to do without"
         # "ref: refs/heads/BRANCH<TAB>HEAD", and no such line when HEAD is detached.
         GOLEM_BASE_REF="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "HEAD" && sub(/^ref: refs\/heads\//, "origin/", $1) { print $1 }')"
         [ -n "$GOLEM_BASE_REF" ] || die 3 "origin names no default branch: set branch.base_ref to origin/BRANCH"
         # worktree-new.sh forks from origin/main when nothing is set (config.sh), so a PR
-        # against another branch would also carry what only main has.
-        if [ "$GOLEM_BASE_REF" != origin/main ] && command git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+        # against another branch would also carry what only main has. Origin's answer says
+        # whether it has one: the local origin/main can be left over, or never fetched.
+        has_main="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "refs/heads/main" { print "yes" }')"
+        if [ "$GOLEM_BASE_REF" != origin/main ] && [ -n "$has_main" ]; then
             die 5 "origin's default branch is '${GOLEM_BASE_REF#origin/}' but it also has a main, which new worktrees fork from: set branch.base_ref to the one that work lands on, as origin/BRANCH"
         fi
     fi
