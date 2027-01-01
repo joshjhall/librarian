@@ -170,6 +170,8 @@ run_fragment_test test_a_changelog_edit_is_shown_to_a_human "release PR: a chang
 run_fragment_test test_an_amended_changelog_is_shown_to_a_human "release PR: an amended release commit's changelog is shown to a human"
 run_fragment_test test_an_unknown_release_commit_needs_a_human "release PR: none or several release commits need a human"
 run_fragment_test test_an_unread_commit_list_stops_the_merge "release PR: a commit list that cannot be read stops the merge"
+run_fragment_test test_commits_that_would_land_need_a_human "release PR: extra commits need a human, unless they are squashed"
+run_fragment_test test_a_rebased_release_is_accepted "release PR: a rebased release commit is accepted"
 run_fragment_test test_a_closed_pr_is_replaced "release PR: a closed PR is replaced"
 run_fragment_test test_an_old_merge_is_not_the_new_release "release PR: an old merge of the same version is not the new release"
 run_fragment_test test_a_new_release_on_origin_is_seen "release PR: a new release branch that is only on origin is seen"

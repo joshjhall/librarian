@@ -236,16 +236,19 @@ _pr_visible() { LC_ALL=C command tr '\000-\010\013-\037\177' '[?*]'; }
 
 # _pr_read_commits BASE — set PR_RELEASE to the release commit: the one commit that the PR
 # adds to BASE with a Changelog-Base trailer. It is "" when none or several have one.
+# PR_OTHERS gets a line for each commit without one.
 _pr_read_commits() {
     local log hash since subject found=0
     log="$(git log --no-show-signature \
         --format='%H|%(trailers:key=Changelog-Base,valueonly,unfold,separator=%x2C)|%s' "$1..$PR_HEAD")" ||
         _pr_die 1 "cannot list the commits of $PR_URL"
-    PR_RELEASE=""
+    PR_RELEASE="" PR_OTHERS=""
     while IFS='|' read -r hash since subject; do
         if [[ "$since" =~ ^[0-9a-f]{40,64}$ ]]; then
             PR_RELEASE="$hash"
             found=$((found + 1))
+        else
+            PR_OTHERS="$PR_OTHERS  $hash $subject"$'\n'
         fi
     done <<<"$log"
     [ "$found" -eq 1 ] || PR_RELEASE=""
@@ -275,7 +278,7 @@ _pr_same_changelog() {
 
 # _pr_merge VERSION — merge the open PR at PR_HEAD.
 _pr_merge() {
-    local version="$1" base="origin/$RELEASE_BASE_BRANCH" answer flag rc=0
+    local version="$1" base="origin/$RELEASE_BASE_BRANCH" answer method flag rc=0
     local resume="Once it is merged: bin/release.sh --finish $version"
     # CI took a while: the policy may have changed.
     git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/$base" || _pr_die 1 "cannot fetch $base"
@@ -290,6 +293,14 @@ _pr_merge() {
     esac
     answer="$(_pr_script delivery-policy.sh merge-method --base "$base" --pr "$PR_NUM")" ||
         _pr_die 1 "cannot merge $PR_URL with the repo's merge method"
+    method="${answer#*method=}"
+    method="${method%%$'\n'*}"
+    # Only a squash leaves the commits behind. Any other method puts each of them on the
+    # default branch, and what one adds and a later one removes is not in the final tree.
+    if [ "$method" != squash ] && [ -n "$PR_OTHERS" ]; then
+        command printf 'Commits besides the release commit:\n%s' "$PR_OTHERS" | _pr_visible >&2
+        _pr_die 3 "a human must merge this release PR, which brings more commits than the release (merge.method = \"$method\"): $PR_URL" "$resume"
+    fi
     flag="${answer#*flag=}"
     flag="${flag%%$'\n'*}"
     command echo "Merging $PR_URL ($flag)..."

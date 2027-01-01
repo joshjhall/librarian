@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# pr-route.sh — which release PRs merge without a human (#1386, #1924).
+# pr-route.sh — which release PRs merge without a human (#1386, #1924, #1927).
 #
 # Sourced by tests/validate-release.sh after tests/lib/release-sandbox.sh.
 
@@ -209,4 +209,50 @@ test_an_unread_commit_list_stops_the_merge() {
     assert_exit 1 "$RC" "git cannot list the commits: $OUT"
     assert_contains "$OUT" "cannot list the commits of https://x/7" "says so"
     assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+}
+
+# The final tree is the release's, so only the list of commits shows the pair.
+test_commits_that_would_land_need_a_human() {
+    pr_runnable || return 0
+    local sb method added removed
+    for method in merge rebase squash ""; do
+        waiting_release sb "$method"
+        command printf 'x\n' >"$sb/payload"
+        pr_git "$sb" add payload
+        pr_git "$sb" commit -q -m "add a payload"
+        added="$(pr_git "$sb" rev-parse HEAD)"
+        pr_git "$sb" rm -q payload
+        pr_git "$sb" commit -q -m "remove it"
+        removed="$(pr_git "$sb" rev-parse HEAD)"
+        push_head "$sb"
+        pr_release "$sb" --finish 1.2.4
+        case "$method" in
+            merge | rebase)
+                waits_for_a_human "$sb" "  $added add a payload" "$method: a pair that cancels out"
+                assert_contains "$OUT" "  $removed remove it" "$method: names both"
+                assert_not_contains "$OUT" "$(pr_git "$sb" rev-parse HEAD~2)" "$method: and not the release commit"
+                ;;
+            *) assert_contains "$OUT" "Pushed tag: v1.2.4" "'$method': one commit lands, so it is merged: $OUT" ;;
+        esac
+    done
+}
+
+test_a_rebased_release_is_accepted() {
+    pr_runnable || return 0
+    local sb method old
+    for method in merge rebase; do
+        waiting_release sb "$method"
+        old="$(command cat "$sb.d/pr.head")"
+        pr_git "$sb" checkout -q main
+        pr_git "$sb" commit -q --allow-empty -m "feat: came in between"
+        pr_git "$sb" push -q origin main
+        # Detached, as on the forge: this clone's release branch stays where it was.
+        pr_git "$sb" checkout -q --detach release/v1.2.4
+        pr_git "$sb" rebase -q main
+        push_head "$sb"
+        assert_true "[ '$old' != '$(command cat "$sb.d/pr.head")' ]" "$method: the release commit is a new one"
+        pr_release "$sb" --finish 1.2.4
+        assert_contains "$(command cat "$sb.d/gh.log")" "pr merge 7 --$method --match-head-commit" "$method: a rebased release is merged: $OUT"
+        assert_contains "$OUT" "Pushed tag: v1.2.4" "$method: and tagged"
+    done
 }
