@@ -75,7 +75,8 @@
 #
 # The same file's `merge.closing_keywords = "forbid"` is obeyed there too (#1931): an MR is
 # not merged while a commit, its title, its description or GitLab's own list says that it
-# closes an issue. stderr has the words. Commits or issues that cannot be read are exit 3.
+# closes an issue. stderr has the words. Commits or issues that cannot be read are exit 3,
+# and so is a list with more pages than LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES.
 # A title or description edited after that check is checked again; an issue linked by hand
 # after it is missed.
 #

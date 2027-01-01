@@ -179,6 +179,21 @@ test_closing_edited_before_the_merge() {
     assert_contains "$OUT" "state=waiting detail=mr-text-changed" "after one more check"
 }
 
+# The target stops forbidding after an edit was seen: what was read under the old policy
+# must not hold the MR.
+test_closing_policy_lifted() {
+    cl_case $'[merge]\nclosing_keywords = "allow"\n'
+    wfx "$MH_RAW" $'schema_version = 1\n'"$CL_FORBID" .1
+    wfx "$(mg_ep 7)" "$(cl_mr 'feat: x' 'Closes #12')"
+    wfx "$(mg_ep 7)" "$(cl_mr 'feat: x' 'Refs #12')" .1
+    wfx "$(mg_ep 7)" "$(cl_mr 'feat: x' 'Refs #12')" .2
+    # Ends the run if the second poll does not merge.
+    wfx "$(mg_ep 7)" "$(mg_mr closed "$MG_SHA")" .6
+    run_waiter merge-when-green.sh --file "$WF_FX/batch" --level 3 --interval 0
+    assert_contains "$OUT" "state=waiting detail=mr-text-changed" "the first poll sees the edit"
+    assert_exit 0 "$RC" "the next one merges, as the target now allows it: $ERR"
+}
+
 test_closing_every_page() {
     local ep="${CL_COMMITS%per_page=*}per_page=2&page=" tree="${MG_TREE_EP%per_page=*}per_page=2&page="
     local row
@@ -188,11 +203,12 @@ test_closing_every_page() {
     wfx "${tree}2" "[]"
     wfx "$(mg_ep 7)/pipelines?per_page=2&page=1" "[$(mg_pl 72 "$MG_SHA" success refs/merge-requests/7/head)]"
     wfx "glab api projects/grp%2Fapp/pipelines?sha=$MG_SHA&per_page=2&page=1" "[$(mg_pl 71 "$MG_SHA" success)]"
-    wfx "$(mg_ep 7)/closes_issues?per_page=2&page=1" "[]"
+    wfx "$(mg_ep 7)/closes_issues?per_page=2&page=1" '[{"iid":1},{"iid":2}]'
+    wfx "$(mg_ep 7)/closes_issues?per_page=2&page=2" '[{"iid":3}]'
     wfx "${ep}1" "[$(cl_commit "$MG_SHA" 'feat: x'),$row]"
     wfx "${ep}2" "[$(cl_commit "$MG_LAND" 'Closes #12')]"
     LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 run_mg
-    cl_held "a keyword on the second page" 1 "commit:${MG_LAND:0:12}"
+    cl_held "a commit and an issue on the second page" 4 "commit:${MG_LAND:0:12},forge:#1,forge:#2,forge:#3"
     wfx "${ep}2" "[$row,$row]"
     LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=2 run_mg
     assert_exit 3 "$RC" "commits still full at the page cap -> 3"
@@ -278,4 +294,9 @@ test_closing_matcher_fails() {
         assert_exit 3 "$RC" "$cmd: not an answer -> 3: $ERR"
         assert_not_contains "$(mg_calls)" "--method PUT" "$cmd: not merged"
     done
+    command printf '#!/usr/bin/env bash\n[ "$1" != match ] || { echo closing=found; exit 1; }\nexec "%s" "$@"\n' \
+        "$WF_SCRIPTS/closing-keywords.sh" >"$m/closing-keywords.sh"
+    run_mg
+    assert_exit 3 "$RC" "found, but nothing is named -> 3: $ERR"
+    assert_not_contains "$(mg_calls)" "--method PUT" "and not merged"
 }

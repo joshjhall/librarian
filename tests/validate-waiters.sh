@@ -185,6 +185,7 @@ run_fragment_test test_closing_unusable_policy "closing: an unusable value stops
 run_fragment_test test_closing_with_human_merge "closing: both settings in one librarian.toml"
 run_fragment_test test_closing_no_commits "closing: an empty list of commits is not a pass"
 run_fragment_test test_closing_edited_before_the_merge "closing: an edited title or description is checked again"
+run_fragment_test test_closing_policy_lifted "closing: a policy lifted between polls"
 run_fragment_test test_closing_every_page "closing: every page of commits counts"
 run_fragment_test test_closing_shown_places "closing: all are counted, at most 20 named"
 run_fragment_test test_closing_batch_goes_on "closing: the rest of the batch goes on"

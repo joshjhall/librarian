@@ -151,7 +151,7 @@ reserved_mr() {
 # closing_mr — policy_mr's part for closing_keywords = "forbid". Reads its variables, and
 # returns as it does.
 closing_mr() {
-    local commits issues doc="$WL_WORK/mr.$i.json" ans found line n=0 shown="" rc=0
+    local commits issues doc="$WL_WORK/mr.$i.json" ans found line ref n=0 shown="" rc=0
     commits="$(gb_chain "policy.$i.commits" "$ep/repository/commits?ref_name=$tip..$sha")" || exit 3
     issues="$(gb_chain "policy.$i.issues" "$mr/closes_issues")" || exit 3
     ans="$(gm_py closing --sha "$sha" --mr "$doc" --commits "$commits" --issues "$issues" \
@@ -167,7 +167,9 @@ closing_mr() {
         0:none | 1:found) ;;
         *) wl_die_tool "closing-keywords.sh match failed (exit $rc): $found" ;;
     esac
-    if [ "$issues" != - ]; then found="$found"$'\n'"hit=forge: ${issues//,/$'\n'hit=forge: }"; fi
+    if [ "$issues" != - ]; then
+        for ref in ${issues//,/ }; do found="$found"$'\n'"hit=forge: $ref"; done
+    fi
     while IFS= read -r line; do
         case "$line" in hit=*) line="${line#hit=}" ;; *) continue ;; esac
         command printf '%s: %s!%s would close an issue: %s\n' "$WL_NAME" "${GB_PROJ[$i]}" "${GB_MR[$i]}" "$line" >&2
@@ -184,6 +186,8 @@ EOT
         gb_set "$i" skipped-blocked "detail=closes-issue matched=$n in=$shown"
         return 0
     fi
+    # Something was found, and the loop above saw none of it.
+    [ "$rc:$issues" = 0:- ] || wl_die_tool "lost what closes an issue: $found"
     # For text_changed.
     gm_get text text "$doc" >"$d.text" || exit 3
     return 1
