@@ -108,6 +108,20 @@ def test_a_queue_that_no_rule_names_narrows_the_merge_methods(method):
     assert "b=main" in next(call for call in run.calls if "graphql" in call)
 
 
+def test_the_queue_is_asked_for_by_the_plain_branch_name():
+    encoded = "repos/{owner}/{repo}/rules/branches/release%2F1.x"
+    facts, run = sd.Facts(forge="github"), fake(github(**{encoded: []}))
+    sd.read_github(run, facts, "origin/release/1.x")
+    assert facts.rules.value == []
+    assert "b=release/1.x" in next(call for call in run.calls if "graphql" in call)
+
+
+def test_a_queue_that_a_failed_call_prints_still_counts():
+    printed = sd.Done(1, json.dumps(queue_of("REBASE")), "gh: one field refused")
+    facts, _ = read(github(**{sd.QUEUE_QUERY: printed}))
+    assert facts.merge_methods.value == ["rebase"]
+
+
 def test_a_queue_that_hides_its_method_leaves_the_methods_unknown():
     refused = sd.Done(1, json.dumps(HIDDEN_QUEUE), "gh: Resource not accessible")
     facts, _ = read(github(**{sd.QUEUE_QUERY: refused}))

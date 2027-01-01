@@ -205,9 +205,11 @@ test_a_queue_that_no_rule_names() {
     method
     refused 1 "a classic queue with another method" "merge.method = \"merge\"" "merge queue on main uses: rebase"
     assert_contains "$(command cat "$ANSWERS/log")" "-f b=main " "the queue of that branch"
+    : >"$ANSWERS/queue.fails"
+    method
+    refused 1 "gh fails, yet prints the queue's method" "merge queue on main uses: rebase"
     # What an app token got for bevyengine/bevy on 2027-01-01; gh exits 1.
     command printf '%s' '{"data":{"repository":{"mergeQueue":{"configuration":null}}},"errors":[{"type":"FORBIDDEN","path":["repository","mergeQueue","configuration"],"message":"Resource not accessible by integration"}]}' >"$ANSWERS/queue"
-    : >"$ANSWERS/queue.fails"
     method
     refused 3 "a queue whose method is hidden" "main has a GitHub merge queue" "may not read how it merges"
     command printf '{"data":{"repository":{"mergeQueue":null}}}' >"$ANSWERS/queue"
