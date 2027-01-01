@@ -519,8 +519,14 @@ is_scratch() {
 # var_reassigned <name> -> return 0 when the command also sets <name> to something
 # other than `$(mktemp …)`, or unsets it (#1933). It reads text, in any order, so it
 # can refuse a harmless command. Pure bash: it runs only for a word that starts with
-# the variable, and starts no process.
+# the variable, and starts no process. The answer is kept per name, because a scan for
+# every word took 72 s on a 55 KB command.
+reassigned_memo=" "
 var_reassigned() {
+    case "$reassigned_memo" in
+        *" $1=yes "*) return 0 ;;
+        *" $1=no "*) return 1 ;;
+    esac
     local name="$1" text=";$command_str;" rhs end start re before after
     local quotes=$'["\'\\\\]'
     text=${text//$'\\\n'/}
@@ -559,8 +565,12 @@ var_reassigned() {
         "${start}wait[[:space:]<>]([^;&|]*[[:space:]])?-[[:alpha:]]*p$name$end" \
         "$start(for|select)[[:space:]]+$name$end" \
         "${start}printf[[:space:]<>]([^;&|]*[[:space:]])?-v[[:space:]]*$name$end"; do
-        [[ $text =~ $re ]] && return 0
+        if [[ $text =~ $re ]]; then
+            reassigned_memo+="$name=yes "
+            return 0
+        fi
     done
+    reassigned_memo+="$name=no "
     return 1
 }
 

@@ -193,6 +193,21 @@ EOF
     spelling_is deny $'d=$(mktemp -d)\npython3 - "$d" <<\'E\'\nd=sys.argv[1]\nE\nrm -rf "$d"'
 }
 
+# One scan per name, however many words use it: a scan for every word took 72 s on a
+# 55 KB command, and a hook that times out does not deny. Each name keeps its own answer.
+test_target_scratch_variable_scanned_once() {
+    jq_required || return 0
+    local cmd='d=$(mktemp -d); rm $TMPDIR/a $d/a $TMPDIR/b $d/b; rm $TMPDIR/c $d/c' trace scans
+    trace="$(jq -cn --arg c "$cmd" '{tool_name:"Bash",cwd:"/tmp",agent_id:"x",
+        agent_type:"review-audit:checker",tool_input:{command:$c}}' | bash -x "$GUARD" 2>&1)"
+    scans="$(printf '%s\n' "$trace" | command grep -c 'local name=[A-Za-z]* .*text=')"
+    assert_equals "2" "$scans" "one scan for TMPDIR and one for d"
+    spelling_rows deny <<'EOF'
+d=$(mktemp -d); TMPDIR=/workspace; rm $d/a; rm $TMPDIR/a
+d=$(mktemp -d); rm $TMPDIR/a; d=/workspace; rm $d/a
+EOF
+}
+
 test_target_scratch_variable_untouched() {
     jq_required || return 0
     spelling_rows allow <<'EOF'

@@ -188,6 +188,7 @@ run_fragment_test test_target_digit_comparison_cost "1923: an unquoted > 1 compa
 run_fragment_test test_target_command_behind_path_assignment "1923: a command behind NAME=/path is checked"
 run_fragment_test test_target_scratch_variable_reassigned "1933: a reassigned scratch variable is not trusted"
 run_fragment_test test_target_scratch_variable_cost "1933: harmless reassignments the header lists are denied"
+run_fragment_test test_target_scratch_variable_scanned_once "1933: the command is scanned once per variable"
 run_fragment_test test_target_scratch_variable_untouched "1933: a scratch variable left alone stays trusted"
 run_fragment_test test_parse_empty_allows "parse-fail: empty stdin allows"
 run_fragment_test test_parse_empty_is_loud "parse-fail: empty stdin is loud"
