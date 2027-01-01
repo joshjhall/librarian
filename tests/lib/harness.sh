@@ -64,8 +64,8 @@ fi
 # `trap` function could not do this: bash would fire a RETURN trap, which many suites
 # use, as that function returned.
 #
-# Not covered: an abort after the suite sets its trap and before run_test next starts
-# or ends. That is mostly setup before the first test.
+# Not covered: an abort after the suite sets or replaces its trap and before run_test
+# next starts or ends. That is mostly setup before the first test.
 # A suite with no EXIT trap needs none of this, as bash 3.2 exits non-zero there.
 _SUITE_REPORTED=""
 _SUITE_EXIT_ACTION=""
@@ -81,7 +81,8 @@ _adopt_exit_trap() {
     # A subshell can list its parent's trap, and must not run it. Ask a child for its
     # parent's PID: bash 3.2 has no BASHPID.
     [ "$(exec /bin/sh -c 'echo "$PPID"')" = "$$" ] || return 0 # lint-allow-path: a test may have stubbed PATH
-    eval "_words=($_trap)"                                     # bash printed it quoted for reuse: trap -- <action> EXIT
+    # bash printed it quoted for reuse: trap -- <action> EXIT
+    eval "_words=($_trap)"
     _SUITE_EXIT_ACTION="${_words[2]}"
     builtin trap _suite_on_exit EXIT
 }
@@ -94,13 +95,19 @@ _suite_on_exit() {
         printf '\n%s\n' "${_C_RED}ABORTED${_C_RESET} ${SUITE_NAME:-suite}: exited before its report${_SUITE_RUNNING_TEST:+, in $_SUITE_RUNNING_TEST}" >&2
     fi
     # The action must not change the verdict. The final `:` stops one that ends in a false
-    # `&&` list from failing `eval`. After a failure a subshell contains an `exit 0`, and
-    # the `||` hands the action `$?` without `set -e` ending the trap here.
+    # `&&` list from failing `eval`. After a failure a subshell contains an `exit`, and
+    # `&& :` gives the action `$?` while `set -e` stays on inside it. That subshell cannot
+    # use its own EXIT trap: bash 3.2 does not run one from inside an EXIT trap.
     local _action="$_SUITE_EXIT_ACTION"$'\n:'
     if [ "$_st" -eq 0 ]; then
         eval "$_action"
     else
-        (exit "$_st") || (eval "$_action") || :
+        set +e
+        (
+            set -e
+            (exit "$_st") && :
+            eval "$_action"
+        )
         exit "$_st"
     fi
 }
