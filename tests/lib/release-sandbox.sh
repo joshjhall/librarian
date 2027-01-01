@@ -332,10 +332,12 @@ case "$1 $2" in
     "api "*)
         [ -f "$PR_SB/forge_answers" ] || exit 1
         case "$*" in
-            *rules/branches/main*) # as the forge has it, or through --jq
-                rules="$(cat "$PR_SB/rules" 2>/dev/null || echo '[]')"
-                if [ -n "$q" ]; then printf '%s\n' "$rules" | jq -r "$q"; else printf '%s\n' "$rules"; fi
+            *rules/branches*) echo '[]' ;;
+            "api graphql "*" b=main "*mergeQueue*)
+                queue="$(cat "$PR_SB/queue" 2>/dev/null || echo '{"data":{"repository":{"mergeQueue":null}}}')"
+                printf '%s\n' "$queue" | jq -r "$q"
                 ;;
+            *graphql*) exit 1 ;;
             *) echo '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' ;;
         esac
         ;;

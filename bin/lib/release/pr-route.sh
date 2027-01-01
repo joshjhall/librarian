@@ -231,8 +231,9 @@ _pr_only_a_release() {
 }
 
 # _pr_visible — copy stdin with control and invisible characters as `?`: what a human is
-# asked to judge must not be able to move the cursor, hide or change order. The sed part is
-# UTF-8, byte by byte: U+0080-9F and AD, 061C, 200B-F, 2028-2E, 2060-6F, FEFF, E0000-7F.
+# asked to judge must not be able to move the cursor, hide or change order on a UTF-8
+# terminal. (One that obeys single bytes 80-9F obeys those inside letters too.) The sed
+# part is UTF-8, byte by byte: U+0080-9F and AD, 061C, 200B-F, 2028-2E, 2060-6F, FEFF, E0000-7F.
 _pr_visible() {
     local wide
     wide="$(command printf 's/%b/?/g;' '\0302[\0200-\0237\0255]' '\0330\0234' '\0342\0200[\0213-\0217\0250-\0256]' \
@@ -269,16 +270,14 @@ _pr_show_others() {
 
 # _pr_queue_squashes — succeed if the default branch has no GitHub merge queue, or one that
 # squashes: a queue merges by its own method, whatever gh is told. Anything unread fails.
+# The branch's rules do not list a queue that classic branch protection sets up; this does.
 _pr_queue_squashes() {
-    local answer line
-    # Another character would need encoding, or the answer is about another branch.
-    case "$RELEASE_BASE_BRANCH" in *[!A-Za-z0-9._/-]*) return 1 ;; esac
-    answer="$(bounded_run "$RELEASE_CALL_BOUND" gh api --paginate "repos/{owner}/{repo}/rules/branches/${RELEASE_BASE_BRANCH//\//%2F}" \
-        --jq 'if type == "array" then "=" + ([.[] | select(.type == "merge_queue") | .parameters.merge_method // "unknown"] | join(",")) else error("shape") end')" ||
+    local queue
+    queue="$(bounded_run "$RELEASE_CALL_BOUND" gh api graphql -F o='{owner}' -F n='{repo}' -f b="$RELEASE_BASE_BRANCH" \
+        -f query='query($o:String!,$n:String!,$b:String!){repository(owner:$o,name:$n){mergeQueue(branch:$b){configuration{mergeMethod}}}}' \
+        --jq '.data.repository | if has("mergeQueue") then .mergeQueue else error("shape") end | if . == null then "none" else .configuration.mergeMethod // "unknown" end')" ||
         return 1
-    while IFS= read -r line; do # one for each page
-        case "$line" in = | =SQUASH) ;; *) return 1 ;; esac
-    done <<<"$answer"
+    case "$queue" in none | SQUASH) ;; *) return 1 ;; esac
 }
 
 # _pr_same_changelog VERSION — succeed if the PR's changelog is the one that was prepared;
@@ -327,12 +326,8 @@ _pr_merge() {
     method="${method%%$'\n'*}"
     # Only a squash leaves the commits behind. Any other method puts each of them on the
     # default branch, and what one adds and a later one removes is not in the final tree.
-    # A configured squash was checked against the merge queue; the default one was not.
-    if [ -n "$PR_OTHERS" ]; then
-        case "$method:$answer" in
-            squash:*source=config*) ;;
-            squash:*) _pr_queue_squashes || method="squash, but the merge queue may use another" ;;
-        esac
+    if [ "$method" = squash ] && [ -n "$PR_OTHERS" ]; then
+        _pr_queue_squashes || method="squash, but the merge queue may use another"
     fi
     if [ "$method" != squash ] && [ -n "$PR_OTHERS" ]; then
         _pr_show_others

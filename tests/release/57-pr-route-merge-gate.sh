@@ -148,12 +148,12 @@ test_a_changelog_edit_is_shown_to_a_human() {
     # Neither an attribute nor a diff driver may hide the text.
     command printf 'CHANGELOG.md -diff\n' >"$sb/.git/info/attributes"
     pr_git "$sb" config diff.external true
-    command printf 'planted \033[1Aentry\nc1 \302\2332Jx rtl \342\200\256x iso \342\201\246x tag \363\240\200\201x dash \342\200\224 \303\251\n' >>"$sb/CHANGELOG.md"
+    command printf 'planted \033[1Aentry\nc1 \302\2332Jx rtl \342\200\256x iso \342\201\246x tag \363\240\200\201x soft \302\255x alm \330\234x zero \342\200\213x bom \357\273\277x dash \342\200\224 \303\251\n' >>"$sb/CHANGELOG.md"
     pr_git "$sb" commit -q -am "a changelog entry"
     push_head "$sb"
     pr_release "$sb" --finish 1.2.4
     waits_for_a_human "$sb" "+planted ?[1Aentry" "an edit in a second commit"
-    assert_contains "$OUT" "$(command printf '+c1 ?2Jx rtl ?x iso ?x tag ?x dash \342\200\224 \303\251')" "C1, bidi and invisible characters show, and text stays"
+    assert_contains "$OUT" "$(command printf '+c1 ?2Jx rtl ?x iso ?x tag ?x soft ?x alm ?x zero ?x bom ?x dash \342\200\224 \303\251')" "C1, bidi and invisible characters show, and text stays"
     assert_contains "$OUT" "changed since $(pr_git "$sb" rev-parse HEAD~1)" "it names the release commit"
     assert_contains "$OUT" "  $(pr_git "$sb" rev-parse HEAD) a changelog entry" "and the commit besides it"
 
@@ -259,24 +259,31 @@ test_commits_that_would_land_need_a_human() {
     done
 }
 
-# Without merge.method nobody has compared the squash with the branch's merge queue.
+# The branch's rules are empty here: a queue from classic branch protection is not in them.
 test_a_merge_queue_may_not_squash() {
     pr_runnable || return 0
-    local sb rules ADDED REMOVED
-    for rules in '[{"type":"merge_queue","parameters":{"merge_method":"REBASE"}}]' '[{"type":"merge_queue"}]' '{"message":"no"}' ""; do
-        waiting_release sb
-        [ -z "$rules" ] || : >"$sb.d/forge_answers"
-        command printf '%s\n' "$rules" >"$sb.d/rules"
+    local sb method queue ADDED REMOVED
+    for method in "" squash; do
+        for queue in '{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"REBASE"}}}}}' \
+            '{"data":{"repository":{"mergeQueue":{"configuration":null}}}}' '{"data":{"repository":{}}}' '{"message":"no"}' "not json"; do
+            waiting_release sb "$method"
+            : >"$sb.d/forge_answers"
+            command printf '%s\n' "$queue" >"$sb.d/queue"
+            extra_pair "$sb"
+            pr_release "$sb" --finish 1.2.4
+            waits_for_a_human "$sb" "  $REMOVED remove it" "'$method': the forge says '$queue'"
+        done
+        waiting_release sb "$method"
+        : >"$sb.d/forge_answers"
+        command printf '{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"SQUASH"}}}}}\n' >"$sb.d/queue"
         extra_pair "$sb"
         pr_release "$sb" --finish 1.2.4
-        waits_for_a_human "$sb" "  $REMOVED remove it" "the forge's rules are '$rules'"
+        assert_contains "$OUT" "Pushed tag: v1.2.4" "'$method': a queue that squashes needs no human: $OUT"
     done
     waiting_release sb
-    : >"$sb.d/forge_answers"
-    command printf '[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]\n' >"$sb.d/rules"
     extra_pair "$sb"
     pr_release "$sb" --finish 1.2.4
-    assert_contains "$OUT" "Pushed tag: v1.2.4" "a queue that squashes needs no human: $OUT"
+    waits_for_a_human "$sb" "  $REMOVED remove it" "the forge cannot be asked"
 }
 
 test_a_rebased_release_is_accepted() {
