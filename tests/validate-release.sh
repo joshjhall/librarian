@@ -54,6 +54,8 @@ source_fragments "$SCRIPT_DIR/release" \
     46-release-verify-cosign.sh \
     50-changelog.sh \
     55-pr-route.sh \
+    56-pr-route-finish.sh \
+    57-pr-route-merge-gate.sh \
     60-git-cliff-install.sh \
     70-stamp-versions.sh \
     80-archive-modes.sh \
@@ -150,6 +152,7 @@ run_fragment_test test_release_changelog_failure_tolerated_without_auto "release
 run_fragment_test test_pr_only_never_pushes_the_default_branch "release PR: pr-only never pushes the default branch, and tags the merge"
 run_fragment_test test_direct_route_is_unchanged "release PR: without pr-only, today's direct route"
 run_fragment_test test_pr_route_refusals_change_nothing "release PR: a refusal changes and pushes nothing"
+run_fragment_test test_an_unreadable_policy_refuses_a_tag_or_a_pr "release PR: an unreadable policy refuses --auto-tag, and --pr, without a push"
 run_fragment_test test_human_merge_then_finish "release PR: a human merge, then --finish, twice"
 run_fragment_test test_forge_refuses_the_merge "release PR: the forge refuses the merge"
 run_fragment_test test_red_ci_stops_the_release "release PR: red or endless CI"
@@ -163,6 +166,13 @@ run_fragment_test test_finish_refuses_a_wrong_tag "release PR: --finish refuses 
 run_fragment_test test_finish_verifies_from_the_tags_date "release PR: --finish verifies from the tag's date"
 run_fragment_test test_finish_asks_first "release PR: --finish asks first"
 run_fragment_test test_more_than_a_release_needs_a_human "release PR: a PR with more than the release files waits for a human"
+run_fragment_test test_a_changelog_edit_is_shown_to_a_human "release PR: a changelog edit is shown to a human"
+run_fragment_test test_an_amended_changelog_is_shown_to_a_human "release PR: an amended release commit's changelog is shown to a human"
+run_fragment_test test_an_unknown_release_commit_needs_a_human "release PR: none or several release commits need a human"
+run_fragment_test test_an_unread_commit_list_stops_the_merge "release PR: a commit list or changelog that cannot be read stops the merge"
+run_fragment_test test_commits_that_would_land_need_a_human "release PR: extra commits need a human, unless they are squashed"
+run_fragment_test test_a_merge_queue_may_not_squash "release PR: extra commits need a human if a merge queue may not squash them"
+run_fragment_test test_a_rebased_release_is_accepted "release PR: a rebased release commit is accepted"
 run_fragment_test test_a_closed_pr_is_replaced "release PR: a closed PR is replaced"
 run_fragment_test test_an_old_merge_is_not_the_new_release "release PR: an old merge of the same version is not the new release"
 run_fragment_test test_a_new_release_on_origin_is_seen "release PR: a new release branch that is only on origin is seen"
