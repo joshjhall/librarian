@@ -228,6 +228,7 @@ rm -rf /tmp/x; ls | wc -l
 (rm -rf /tmp/x)
 d=$(mktemp -d); truncate -s 0 $d/file
 d=$(mktemp -d); truncate -s 0 ${d}/file
+d=$(mktemp -d); truncate -r $d/ref /tmp/x
 d=$(mktemp -d); rm -rf "$d"
 d=$(mktemp -d); rm -rf "$d"/*
 d=$(mktemp -d); rm -rf "${d}"
