@@ -151,6 +151,17 @@ unset >|/tmp/o TMPDIR; rm -rf $TMPDIR/f
 d=$(mktemp -d); read d>/dev/null; rm -rf $d
 d=$(mktemp -d); read <&3 d; rm -rf $d
 d=$(mktemp -d); printf>/dev/null -v d x; rm -rf $d
+d=$(mktemp -d); case x in x)d=/workspace;; esac; rm -rf $d
+d=$(mktemp -d); case x in x)read d;; esac; rm -rf $d
+case x in x)unset TMPDIR;; esac; rm -rf $TMPDIR/f
+d=$(mktemp -d); d=$d`echo /../../workspace`; rm -rf $d
+d=$(mktemp -d); d="$d"`echo /../../workspace`; rm -rf $d
+d=$(mktemp -d); export "d=$d"`echo /../../workspace`; rm -rf $d
+TMPDIR=$TMPDIR`echo /../workspace`; rm -rf $TMPDIR
+d=$(mktemp -d); read -ad <<< /workspace; rm -rf $d
+d=$(mktemp -d); read -rad < f; rm -rf $d
+d=$(mktemp -d); wait -p d; rm -rf $d
+d=$(mktemp -d); coproc d { cat; }; rm -rf $d
 EOF
     # Input for the guard, never run here. Quoted, because the bash-3.2 lint reads a bare
     # bash-4 command name at the start of a statement as a use of it.
@@ -172,6 +183,7 @@ local d; d=$(mktemp -d); rm -rf $d
 d=$(mktemp -d); rm -rf $d; unset d
 d=$(mktemp -d); echo "d=$d done"; rm -rf $d
 d=$(mktemp -d); echo "in d=$d"; rm -rf $d
+d=$(mktemp -d); x=`echo d=$d`; rm -rf $d
 EOF
     spelling_is deny $'d=$(mktemp -d)\npython3 - "$d" <<\'E\'\nd=sys.argv[1]\nE\nrm -rf "$d"'
 }
@@ -191,6 +203,10 @@ d=$(mktemp -d); echo "d=${d}" | cat; rm -rf "$d"
 d=$(mktemp -d); echo d=$d done; rm -rf "$d"
 d=$(mktemp -d); echo "in d=$d done"; rm -rf "$d"
 d=$(mktemp -d); d="$d"; rm -rf "$d"
+d=$(mktemp -d); d=${d}; rm -rf "$d"
+TMPDIR=$TMPDIR; rm -rf $TMPDIR/f
+d=$(mktemp -d); sleep 1 & wait $!; rm -rf "$d"
+d=$(mktemp -d); read -ra x < $d/f; read -rd '' x; rm -rf "$d"
 TMPDIR="$(mktemp -d)"; rm -rf $TMPDIR/f
 d=$(mktemp -d); echo "d: $d" 2>&1; rm -rf "$d"
 d=$(mktemp -d); dd=/workspace; rm -rf $d

@@ -70,7 +70,8 @@
 #      `rm $d/f; unset d`, or a line `d=…` in a Python heredoc: use another name there.
 #      Its own `NAME=$(mktemp …)` and `NAME=$NAME` are fine, but only as a whole word:
 #      `echo "d=$d done"` and `echo "in d=$d"` are denied, since `d="$d /live"` and
-#      `d=$d" /live"` look the same. Write `echo "d: $d"`.
+#      `d=$d" /live"` look the same. So is a `d=$d` that ends at a closing backtick.
+#      Write `echo "d: $d"`.
 #      And for both, a write or an rm that ends right at a closing backtick, and a
 #      redirect to a descriptor in a variable after a blank (`>& $fd`).
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
@@ -187,8 +188,9 @@
 #     #1933 this form is denied, because the command also assigns `d=src`.
 #   - a scratch variable set in a way var_reassigned does not read: `eval`, a sourced
 #     file, a nameref, arithmetic (`((d = 5))`), `exec {d}>f`, or a path added to the
-#     mktemp assignment itself (`d=$(mktemp -d)/../../repo`), or a name after a quoted
-#     separator (`read -d ';' d`).
+#     mktemp assignment itself (`d=$(mktemp -d)/../../repo`), a name after a separator
+#     that is quoted or in a substitution (`read -d ';' d`), or a name that bash builds
+#     (`unset {TMPDIR,x}`, `unset $'TMPDIR'`).
 #   - a command behind a quoted assignment with a blank in it: `FOO="a b" rm -rf x`.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
@@ -527,7 +529,8 @@ var_reassigned() {
     # dropped while the quotes are still there, and only when the value ends with the
     # word: `d="$d /live"` and `d=$d" /live"` add a second path.
     before='[ ;&|({`]'
-    after='[ ;&|)`]'
+    # No backtick: after `$d` it opens a substitution that adds to the value.
+    after='[ ;&|)]'
     for rhs in "\$$name" "\${$name}"; do
         text=${text//$before"$name=$rhs"$after/;}
         text=${text//$before"\"$name=$rhs\""$after/;}
@@ -544,10 +547,12 @@ var_reassigned() {
             text=${text//"$name=$rhs$end"/;}
         done
     done
-    start='(^|[[:space:];&|({`])'
+    # All that can stand right before a command word; `)` ends a `case` pattern.
+    start='(^|[[:space:];&|(){`])'
     end='($|[[:space:];&|)<>[])'
     for re in "$start$name(\\+?=|\\[|:=)" \
-        "$start(unset|read|local|declare|typeset|mapfile|readarray|getopts)[[:space:]<>]([^;&|]*[[:space:]])?$name$end" \
+        "$start(unset|read|local|declare|typeset|mapfile|readarray|getopts|wait|coproc)[[:space:]<>]([^;&|]*[[:space:]])?$name$end" \
+        "${start}read[[:space:]<>]([^;&|]*[[:space:]])?-[[:alpha:]]*a$name$end" \
         "$start(for|select)[[:space:]]+$name$end" \
         "${start}printf[[:space:]<>]([^;&|]*[[:space:]])?-v[[:space:]]*$name$end"; do
         [[ $text =~ $re ]] && return 0
