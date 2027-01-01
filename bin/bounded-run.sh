@@ -255,8 +255,10 @@ bounded_run() {
     if [ -e "$ready" ]; then
         # Setup is over, so the TERM trap is armed. CONT lets a STOPPED watcher
         # act on that TERM; without it the wait below blocks until it resumes.
-        command kill -TERM "$watcher" 2>/dev/null
-        command kill -CONT "$watcher" 2>/dev/null
+        # Either can find the watcher already gone. That is no failure, and must not
+        # end a caller that runs under `set -e`.
+        command kill -TERM "$watcher" 2>/dev/null || :
+        command kill -CONT "$watcher" 2>/dev/null || :
     elif [ -n "$capped" ]; then
         # Alive but still not set up at the cap. KILL runs no trap, so it is
         # safe in the fork window, and it ends a stopped watcher. The cost is
@@ -266,7 +268,7 @@ bounded_run() {
         #
         # The reap shares the KILL's redirect: note (6).
         {
-            command kill -KILL "$watcher"
+            command kill -KILL "$watcher" || :
             wait "$watcher" || :
         } 2>/dev/null
     fi

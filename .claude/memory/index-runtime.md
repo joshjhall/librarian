@@ -17,6 +17,7 @@ to every task, not just this topic.
 ## Shell & scripting traps
 
 - [set -e aborts untestable in run_test](set-e-abort-untestable-in-run-test.md) — `if "$fn"` suspends set -e; SLICE the fn + run at top level (#498)
+- [Measure bash 3.2 on a Mac](measure-bash-3-2-on-a-mac.md) — a Linux-built 3.2.57 is not Apple's; #1950 fixed a bug no Mac has
 - [Octal month kills date arithmetic](octal-month-date-arithmetic.md) — `date +%m` in `$(( ))` = octal; aborts in Aug/Sep ONLY (#624)
 - [Sourced helper dialect is its strictest consumer](sourced-helper-dialect-is-its-strictest-consumer.md) — justfile sources bounded-run.sh under dash; no `10#`/$SECONDS (#1508)
 - [grep -c exits 1 on zero count](grep-c-zero-count-exit-1.md) — prints 0 but EXITS 1; `|| echo 0` double-appends; use `grep -o | wc -l`
