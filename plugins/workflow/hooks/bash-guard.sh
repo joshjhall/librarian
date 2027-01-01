@@ -37,18 +37,30 @@
 #      (#1912) The scratch path must also be spelled with plain characters: letters,
 #      digits, `/`, `_`, `-`, `.` and `*`, after an optional `$TMPDIR` or mktemp
 #      variable. Anything else can hide a `..` or a second word. The accepted cost is
-#      that some harmless spellings are denied too: `rm /tmp/{a,b}`,
-#      `> /tmp/$name.log`, `> /tmp/out.$$`, `rm /tmp/a $(cat list)`, and a write that
-#      ends right at a closing backtick. A redirect into the mktemp variable
-#      (`> $d/f`) was denied before #1912 and still is: only an operand may use it.
-#      An rm, mv or truncate is also denied when the command has an `&>` with an
-#      oddly spelled target, or a quoted one, as in `grep '&>' f; rm /tmp/a`, or a
-#      second redirect after it: `rm /tmp/a &>/dev/null 2>&1`, where `&>/dev/null`
-#      alone does the same and passes.
-#      `mv -tDIR` and `mv --target-directory=DIR` are denied for any DIR; write
-#      `mv -t DIR`. An unquoted `$TMPDIR/f` or `$d/f` is denied when the command
-#      mentions IFS anywhere, even in `while IFS= read`; write `"$TMPDIR"/f`.
-#      A plain path on its own always works.
+#      that some harmless commands are denied too. A plain path on its own, as in
+#      `rm /tmp/a`, always works. In a scratch path:
+#        - any other character: `rm /tmp/{a,b}`, `> /tmp/$name.log`, `> /tmp/out.$$`,
+#          `rm /tmp/a+b`, `rm /tmp/a~`, `> /tmp/$(date).log`;
+#        - a `*` in a name that starts with a dot: `rm /tmp/.cache*`;
+#        - an unquoted `$TMPDIR/f` or `$d/f` when the command mentions IFS anywhere,
+#          even in `while IFS= read`; write `"$TMPDIR"/f`;
+#        - a redirect into the mktemp variable (`> $d/f`). It was denied before #1912
+#          and still is: only an operand may use it.
+#      In the rest of an rm, mv, truncate or git clean:
+#        - a flag, or a truncate size or reference, with a character other than
+#          letters, digits and `/_.,%+:=-`: `truncate -s "0"`, `truncate -s $n`,
+#          `mv --suffix=~`, `git clean --exclude=*.log`;
+#        - `mv -tDIR` and `mv --target-directory=DIR` for any DIR; write `mv -t DIR`.
+#          Any short mv flag with a `t` and more after it reads the same: `mv -S.txt`;
+#        - a command substitution or a `(` after it: `rm /tmp/a $(cat list)`;
+#        - a control character other than a newline or a tab anywhere in the command,
+#          such as the carriage return of a CRLF line;
+#        - an `&>` anywhere in the command that has an oddly spelled target, is quoted
+#          (`grep '&>' f; rm /tmp/a`), or is followed by an argument, a comment or
+#          another redirect: `rm /tmp/a &>/dev/null 2>&1`, where `&>/dev/null` alone
+#          does the same and passes.
+#      And for both, a write or an rm that ends right at a closing backtick, and a
+#      redirect to a descriptor in a variable after a blank (`>& $fd`).
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
 #      the carve-out near the end of this file for why it is redirect-only and

@@ -92,6 +92,7 @@ truncate -s 0 b=c /tmp/a
 rm /tmp/a=b
 rm -r live=x /tmp/a
 rm live:-x=y /tmp/a
+rm -f$v /tmp/a
 rm /tmp/truncate-s live=x
 mv /tmp/truncate--size live=x /tmp/b
 truncate -r -s live=x /tmp/a
@@ -122,6 +123,37 @@ ls &>/tmp/x.log </dev/null; rm /tmp/a
 EOF
     spelling_is deny $'rm /tmp/a &\\\n>/dev/null live'
     spelling_is deny '/bin/mv -tlive /tmp/a' # lint-allow-path: guard input DATA, not an invocation
+}
+
+# Harmless commands that the check also refuses. The guard's header lists each kind;
+# a kind that starts to pass must leave that list.
+test_spelling_accepted_costs() {
+    jq_required || return 0
+    local cmd
+    while IFS= read -r cmd; do
+        spelling_is deny "$cmd"
+    done <<'EOF'
+rm /tmp/a+b
+rm /tmp/a~
+echo x > /tmp/$(date).log
+rm /tmp/.cache*
+truncate -s "0" /tmp/x
+truncate -s '<10K' /tmp/x
+truncate -s $n /tmp/x
+truncate --size="0" /tmp/x
+truncate --reference="$TMPDIR"/r /tmp/x
+mv --suffix=~ /tmp/x /tmp/y
+mv -S.txt /tmp/x /tmp/y
+git clean -fd --exclude=*.log /tmp/x
+rm /tmp/a &>/dev/null # c
+rm /tmp/a; ls &>/dev/null # c
+ls &>/dev/null -la; rm /tmp/a
+grep '&>' f; rm /tmp/a
+x=`rm /tmp/a`
+x=`ls > /tmp/a`
+ls >& $fd
+EOF
+    spelling_is deny $'rm /tmp/a\r\nls'
 }
 
 # A writer agent may redirect anywhere, so for it only the operand check sees these.
@@ -253,6 +285,7 @@ while IFS= read -r l; do echo "$l"; done; rm -rf "$TMPDIR"/a
 while IFS= read -r l; do echo "$l"; done; echo x > "$TMPDIR"/a
 EOF
     spelling_is allow $'ls > /tmp/x\nrm -rf\t/tmp/x\npwd'
+    spelling_is allow '/usr/bin/truncate -s +10K /tmp/x' # lint-allow-path: guard input DATA, not an invocation
 }
 
 # The mark on a cut segment must not reach the head match or Rule B.
