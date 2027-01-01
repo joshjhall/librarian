@@ -230,15 +230,17 @@ _pr_only_a_release() {
     return 1
 }
 
-# _pr_visible — copy stdin with control, bidi, zero-width, variation and tag characters as
-# `?`: on a UTF-8 terminal, what a human is asked to judge cannot use them to move the
-# cursor, change order or carry hidden data. Letters that look blank, such as U+3164, stay.
-# (A terminal that obeys single bytes 80-9F obeys those inside letters too.) The sed part is
-# UTF-8: U+0080-9F and AD, 061C, 200B-F, 2028-2E, 2060-6F, FE00-F, FEFF, E0000-E0FFF.
+# _pr_visible — copy stdin with every character that is not known to be visible as `?`, so
+# that what a human is asked to judge cannot move the cursor, change order or carry hidden
+# data on a UTF-8 terminal. (One that obeys single bytes 80-9F obeys those inside letters
+# too.) Known are ASCII, and U+00A1-00FF and 2010-2FFF without their blank and format
+# characters: what a changelog uses. Other scripts show as `?`; the PR has the text itself.
 _pr_visible() {
     local wide
-    wide="$(command printf 's/%b/?/g;' '\0302[\0200-\0237\0255]' '\0330\0234' '\0342\0200[\0213-\0217\0250-\0256]' \
-        '\0342\0201[\0240-\0257]' '\0357\0270[\0200-\0217]' '\0357\0273\0277' '\0363\0240[\0200-\0277][\0200-\0277]')"
+    # Blank or format, in the two ranges; then all other 2-, 3- and 4-byte characters.
+    wide="$(command printf 's/%b/?/g;' '\0302[\0200-\0240\0255]' '\0342\0200[\0200-\0217\0250-\0257]' \
+        '\0342\0201[\0237-\0257]' '\0342\0240\0200' '[\0304-\0337][\0200-\0277]' \
+        '[\0340\0341\0343-\0357][\0200-\0277][\0200-\0277]' '[\0360-\0364][\0200-\0277][\0200-\0277][\0200-\0277]')"
     LC_ALL=C command tr '\000-\010\013-\037\177' '[?*]' | LC_ALL=C command sed "$wide"
 }
 
