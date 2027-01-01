@@ -43,9 +43,10 @@ export GIT_ALLOW_PROTOCOL=file
 
 # Refuse an empty `cd` (#1926). `cd ""` succeeds and stays where it is, so
 # `(cd "$sb" && release)` with an empty $sb runs in the real checkout; that is how
-# #1386 made two stray release commits. A `cd` with no path, or with options only, is
-# an unquoted empty path, and would go to $HOME. Each stops the shell it runs in,
-# whatever follows.
+# #1386 made two stray release commits. From bash 5.3 on it fails, but still goes
+# nowhere, so `cd "$sb"; release` does the same. A `cd` with no path, or with options
+# only, is an unquoted empty path, and would go to $HOME. Each stops the shell it runs
+# in, whatever follows.
 #
 # Callers often discard a subshell's status, so a refusal there also leaves
 # $CD_REFUSED, which run_test and generate_report turn into a failure. `$$` is the

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Test sandboxes refuse an empty path (#1926).
 #
-# `cd ""` and `git -C ""` both succeed and stay in the current directory, so a
-# test whose sandbox variable came back empty runs its command in the real
-# checkout. Two guards prevent that:
+# `git -C ""` and, before bash 5.3, `cd ""` succeed and stay in the current
+# directory, so a test whose sandbox variable came back empty runs its command in
+# the real checkout. Two guards prevent that:
 #   - tests/lib/hermetic-env.sh replaces `cd` in every suite that loads the harness;
 #   - everything that function cannot reach spells the path `"${x:?}"`.
 #
@@ -322,7 +322,8 @@ EOT
     assert_contains "$OUT" "Skipped: 1" "a skip before it is still counted"
     assert_equals "" "$(command find "$SANDBOX" -name 'librarian-cd-refused.*')" "no marker is left behind"
     # Without the function the same command does run, or the cases above prove nothing.
-    suite '(builtin cd "$sb" && : >ran)' # lint-allow-unguarded-sandbox: the unguarded control
+    # `;` and not `&&`, because an empty `cd` fails from bash 5.3 on.
+    suite '(builtin cd "$sb" 2>/dev/null; : >ran)' # lint-allow-unguarded-sandbox: the unguarded control
     assert_true "[ -e '$SANDBOX/cwd/ran' ]" "control: the builtin runs the command in the current directory"
     assert_equals "0" "$RC" "control: and the suite passes"
 }

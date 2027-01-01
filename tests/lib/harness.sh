@@ -24,8 +24,9 @@ set -euo pipefail
 
 # Make a local run as hermetic as CI: drop BASH_ENV and env-injected git config
 # before any test spawns a child (#1274). See the file for the why.
+# builtin: that file defines `cd`, so shellcheck 0.11 reports a plain one here (SC2218).
 # shellcheck source=tests/lib/hermetic-env.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-env.sh"
+. "$(builtin cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-env.sh"
 
 # --- Counters / state -------------------------------------------------------
 

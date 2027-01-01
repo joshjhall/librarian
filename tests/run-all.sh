@@ -13,7 +13,8 @@
 
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# builtin: hermetic-env.sh defines `cd` further down (SC2218 in shellcheck 0.11).
+SCRIPT_DIR="$(builtin cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Scrub git's hook-exported environment ONCE for the whole suite. A git hook
 # (lefthook pre-push runs this entry point) exports GIT_DIR / GIT_WORK_TREE /
