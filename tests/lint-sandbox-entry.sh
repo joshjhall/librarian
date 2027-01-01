@@ -296,7 +296,8 @@ test_guard_stops_the_command() {
         assert_true "[ ! -e '$SANDBOX/cwd/ran' ]" "the command did not run: $body"
         assert_true "[ $RC -ne 0 ]" "the suite failed: $body"
         assert_contains "$OUT" "refused cd to an empty path at $SANDBOX/suite.sh:" "the site is named: $body"
-        assert_not_contains "$OUT" "the case ... PASS" "the test itself is the one that fails: $body"
+        # The count, since the refusal prints between the name of the test and its PASS.
+        assert_not_contains "$OUT" "Passed:  1" "the test itself is the one that fails: $body"
     done <<'EOT'
 (cd "$sb" && : >ran)
 (cd "$sb"; : >ran) || true
