@@ -158,6 +158,7 @@ test_commits_missing_from_the_changelog_are_named() {
 
     # GitHub's "Update branch" puts the new commits below the PR's head.
     make_pr_sandbox sb pr-only
+    : >"$sb.d/forge_answers"
     : >"$sb.d/merge_refused"
     pr_auto "$sb" patch
     pr_git "$sb" checkout -q main
@@ -302,6 +303,7 @@ test_the_changelog_trailer_is_not_an_option() {
     pr_runnable || return 0
     local sb
     make_pr_sandbox sb pr-only
+    : >"$sb.d/forge_answers"
     : >"$sb.d/merge_refused"
     pr_auto "$sb" patch
     pr_git "$sb" commit -q --allow-empty -m "chore(release): release version 1.2.4" -m "Changelog-Base: --output=$sb.d/written"

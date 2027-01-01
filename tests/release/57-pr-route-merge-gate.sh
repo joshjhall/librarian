@@ -148,12 +148,14 @@ test_a_changelog_edit_is_shown_to_a_human() {
     # Neither an attribute nor a diff driver may hide the text.
     command printf 'CHANGELOG.md -diff\n' >"$sb/.git/info/attributes"
     pr_git "$sb" config diff.external true
-    command printf 'planted \033[1Aentry\n' >>"$sb/CHANGELOG.md"
+    command printf 'planted \033[1Aentry\nc1 \302\2332Jx rtl \342\200\256x iso \342\201\246x tag \363\240\200\201x dash \342\200\224 \303\251\n' >>"$sb/CHANGELOG.md"
     pr_git "$sb" commit -q -am "a changelog entry"
     push_head "$sb"
     pr_release "$sb" --finish 1.2.4
     waits_for_a_human "$sb" "+planted ?[1Aentry" "an edit in a second commit"
+    assert_contains "$OUT" "$(command printf '+c1 ?2Jx rtl ?x iso ?x tag ?x dash \342\200\224 \303\251')" "C1, bidi and invisible characters show, and text stays"
     assert_contains "$OUT" "changed since $(pr_git "$sb" rev-parse HEAD~1)" "it names the release commit"
+    assert_contains "$OUT" "  $(pr_git "$sb" rev-parse HEAD) a changelog entry" "and the commit besides it"
 
     waiting_release sb
     pr_git "$sb" rm -q CHANGELOG.md
@@ -165,6 +167,13 @@ test_a_changelog_edit_is_shown_to_a_human() {
     waiting_release sb
     pr_release "$sb" --finish 1.2.4
     assert_contains "$OUT" "Pushed tag: v1.2.4" "an unchanged changelog needs no human: $OUT"
+
+    # As in another clone.
+    waiting_release sb
+    pr_git "$sb" checkout -q main
+    pr_git "$sb" branch -q -D release/v1.2.4
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "nor does one in a clone without the release branch: $OUT"
 }
 
 test_an_amended_changelog_is_shown_to_a_human() {
@@ -196,45 +205,78 @@ test_an_unknown_release_commit_needs_a_human() {
     push_head "$sb"
     pr_release "$sb" --finish 1.2.4
     waits_for_a_human "$sb" "none or several" "two release commits"
+    assert_contains "$OUT" "  $(pr_git "$sb" rev-parse HEAD) chore(release)" "it names the one"
+    assert_contains "$OUT" "  $(pr_git "$sb" rev-parse HEAD~1) chore(release)" "and the other"
 }
 
 test_an_unread_commit_list_stops_the_merge() {
     pr_runnable || return 0
-    local sb real
-    waiting_release sb
+    local sb real call why
     real="$(command -v git)"
-    command printf '#!/usr/bin/env bash\ncase "$*" in *"Changelog-Base,valueonly,unfold"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$real" >"$sb.d/bin/git"
-    command chmod +x "$sb.d/bin/git"
-    pr_release "$sb" --finish 1.2.4
-    assert_exit 1 "$RC" "git cannot list the commits: $OUT"
-    assert_contains "$OUT" "cannot list the commits of https://x/7" "says so"
-    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+    while IFS='|' read -r call why; do
+        waiting_release sb
+        command printf '#!/usr/bin/env bash\ncase "$*" in *"%s"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$call" "$real" >"$sb.d/bin/git"
+        command chmod +x "$sb.d/bin/git"
+        pr_release "$sb" --finish 1.2.4 </dev/null
+        assert_exit 1 "$RC" "git fails at $call: $OUT"
+        assert_contains "$OUT" "$why of https://x/7" "says so"
+        assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+    done <<'ROWS'
+Changelog-Base,valueonly,unfold|cannot list the commits
+-- CHANGELOG.md|cannot compare the changelog
+ROWS
 }
 
+# extra_pair SANDBOX — two commits on the release PR that cancel out; sets ADDED and REMOVED.
 # The final tree is the release's, so only the list of commits shows the pair.
+extra_pair() {
+    command printf 'x\n' >"$1/payload"
+    pr_git "$1" add payload
+    pr_git "$1" commit -q -m "$(command printf 'add a \033[1Apayload')"
+    ADDED="$(pr_git "$1" rev-parse HEAD)"
+    pr_git "$1" rm -q payload
+    pr_git "$1" commit -q -m "remove it"
+    REMOVED="$(pr_git "$1" rev-parse HEAD)"
+    push_head "$1"
+}
+
 test_commits_that_would_land_need_a_human() {
     pr_runnable || return 0
-    local sb method added removed
+    local sb method ADDED REMOVED
     for method in merge rebase squash ""; do
         waiting_release sb "$method"
-        command printf 'x\n' >"$sb/payload"
-        pr_git "$sb" add payload
-        pr_git "$sb" commit -q -m "add a payload"
-        added="$(pr_git "$sb" rev-parse HEAD)"
-        pr_git "$sb" rm -q payload
-        pr_git "$sb" commit -q -m "remove it"
-        removed="$(pr_git "$sb" rev-parse HEAD)"
-        push_head "$sb"
+        : >"$sb.d/forge_answers"
+        extra_pair "$sb"
         pr_release "$sb" --finish 1.2.4
         case "$method" in
             merge | rebase)
-                waits_for_a_human "$sb" "  $added add a payload" "$method: a pair that cancels out"
-                assert_contains "$OUT" "  $removed remove it" "$method: names both"
+                waits_for_a_human "$sb" "  $ADDED add a ?[1Apayload" "$method: a pair that cancels out"
+                assert_contains "$OUT" "  $REMOVED remove it" "$method: names both"
                 assert_not_contains "$OUT" "$(pr_git "$sb" rev-parse HEAD~2)" "$method: and not the release commit"
                 ;;
             *) assert_contains "$OUT" "Pushed tag: v1.2.4" "'$method': one commit lands, so it is merged: $OUT" ;;
         esac
     done
+}
+
+# Without merge.method nobody has compared the squash with the branch's merge queue.
+test_a_merge_queue_may_not_squash() {
+    pr_runnable || return 0
+    local sb rules ADDED REMOVED
+    for rules in '[{"type":"merge_queue","parameters":{"merge_method":"REBASE"}}]' '[{"type":"merge_queue"}]' '{"message":"no"}' ""; do
+        waiting_release sb
+        [ -z "$rules" ] || : >"$sb.d/forge_answers"
+        command printf '%s\n' "$rules" >"$sb.d/rules"
+        extra_pair "$sb"
+        pr_release "$sb" --finish 1.2.4
+        waits_for_a_human "$sb" "  $REMOVED remove it" "the forge's rules are '$rules'"
+    done
+    waiting_release sb
+    : >"$sb.d/forge_answers"
+    command printf '[{"type":"merge_queue","parameters":{"merge_method":"SQUASH"}}]\n' >"$sb.d/rules"
+    extra_pair "$sb"
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "a queue that squashes needs no human: $OUT"
 }
 
 test_a_rebased_release_is_accepted() {

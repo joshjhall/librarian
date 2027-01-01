@@ -332,7 +332,10 @@ case "$1 $2" in
     "api "*)
         [ -f "$PR_SB/forge_answers" ] || exit 1
         case "$*" in
-            *rules/branches*) echo '[]' ;;
+            *rules/branches/main*) # as the forge has it, or through --jq
+                rules="$(cat "$PR_SB/rules" 2>/dev/null || echo '[]')"
+                if [ -n "$q" ]; then printf '%s\n' "$rules" | jq -r "$q"; else printf '%s\n' "$rules"; fi
+                ;;
             *) echo '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' ;;
         esac
         ;;

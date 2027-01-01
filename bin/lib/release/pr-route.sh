@@ -230,20 +230,28 @@ _pr_only_a_release() {
     return 1
 }
 
-# _pr_visible — copy stdin with control characters as `?`: what a human is asked to judge
-# must not be able to move the cursor over itself.
-_pr_visible() { LC_ALL=C command tr '\000-\010\013-\037\177' '[?*]'; }
+# _pr_visible — copy stdin with control and invisible characters as `?`: what a human is
+# asked to judge must not be able to move the cursor, hide or change order. The sed part is
+# UTF-8, byte by byte: U+0080-9F and AD, 061C, 200B-F, 2028-2E, 2060-6F, FEFF, E0000-7F.
+_pr_visible() {
+    local wide
+    wide="$(command printf 's/%b/?/g;' '\0302[\0200-\0237\0255]' '\0330\0234' '\0342\0200[\0213-\0217\0250-\0256]' \
+        '\0342\0201[\0240-\0257]' '\0357\0273\0277' '\0363\0240[\0200\0201][\0200-\0277]')"
+    LC_ALL=C command tr '\000-\010\013-\037\177' '[?*]' | LC_ALL=C command sed "$wide"
+}
 
 # _pr_read_commits BASE — set PR_RELEASE to the release commit: the one commit that the PR
 # adds to BASE with a Changelog-Base trailer. It is "" when none or several have one.
-# PR_OTHERS gets a line for each commit without one.
+# PR_OTHERS gets a line for each commit but the release commit.
 _pr_read_commits() {
-    local log hash since subject found=0
+    local log hash since subject found=0 all=""
     log="$(git log --no-show-signature \
         --format='%H|%(trailers:key=Changelog-Base,valueonly,unfold,separator=%x2C)|%s' "$1..$PR_HEAD")" ||
         _pr_die 1 "cannot list the commits of $PR_URL"
     PR_RELEASE="" PR_OTHERS=""
     while IFS='|' read -r hash since subject; do
+        [ -n "$hash" ] || continue
+        all="$all  $hash $subject"$'\n'
         if [[ "$since" =~ ^[0-9a-f]{40,64}$ ]]; then
             PR_RELEASE="$hash"
             found=$((found + 1))
@@ -251,7 +259,26 @@ _pr_read_commits() {
             PR_OTHERS="$PR_OTHERS  $hash $subject"$'\n'
         fi
     done <<<"$log"
-    [ "$found" -eq 1 ] || PR_RELEASE=""
+    [ "$found" -eq 1 ] || PR_RELEASE="" PR_OTHERS="$all"
+}
+
+# _pr_show_others — name the commits besides the release commit, if there are any.
+_pr_show_others() {
+    [ -z "$PR_OTHERS" ] || command printf 'Commits besides the release commit:\n%s' "$PR_OTHERS" | _pr_visible >&2
+}
+
+# _pr_queue_squashes — succeed if the default branch has no GitHub merge queue, or one that
+# squashes: a queue merges by its own method, whatever gh is told. Anything unread fails.
+_pr_queue_squashes() {
+    local answer line
+    # Another character would need encoding, or the answer is about another branch.
+    case "$RELEASE_BASE_BRANCH" in *[!A-Za-z0-9._/-]*) return 1 ;; esac
+    answer="$(bounded_run "$RELEASE_CALL_BOUND" gh api --paginate "repos/{owner}/{repo}/rules/branches/${RELEASE_BASE_BRANCH//\//%2F}" \
+        --jq 'if type == "array" then "=" + ([.[] | select(.type == "merge_queue") | .parameters.merge_method // "unknown"] | join(",")) else error("shape") end')" ||
+        return 1
+    while IFS= read -r line; do # one for each page
+        case "$line" in = | =SQUASH) ;; *) return 1 ;; esac
+    done <<<"$answer"
 }
 
 # _pr_same_changelog VERSION — succeed if the PR's changelog is the one that was prepared;
@@ -284,7 +311,10 @@ _pr_merge() {
     git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/$base" || _pr_die 1 "cannot fetch $base"
     _pr_only_a_release "$base" "$version" || _pr_die 3 "a human must merge this release PR, which changes more than a release does: $PR_URL" "$resume"
     _pr_read_commits "$base"
-    _pr_same_changelog "$version" || _pr_die 3 "a human must merge this release PR, whose changelog is not known to be the one prepared: $PR_URL" "$resume"
+    _pr_same_changelog "$version" || {
+        _pr_show_others
+        _pr_die 3 "a human must merge this release PR, whose changelog is not known to be the one prepared: $PR_URL" "$resume"
+    }
     answer="$(_pr_script merge-policy.sh check --head "$PR_HEAD" --base "$base")" || rc=$?
     case "$rc:$answer" in
         0:human_merge=false*) ;;
@@ -297,9 +327,16 @@ _pr_merge() {
     method="${method%%$'\n'*}"
     # Only a squash leaves the commits behind. Any other method puts each of them on the
     # default branch, and what one adds and a later one removes is not in the final tree.
+    # A configured squash was checked against the merge queue; the default one was not.
+    if [ -n "$PR_OTHERS" ]; then
+        case "$method:$answer" in
+            squash:*source=config*) ;;
+            squash:*) _pr_queue_squashes || method="squash, but the merge queue may use another" ;;
+        esac
+    fi
     if [ "$method" != squash ] && [ -n "$PR_OTHERS" ]; then
-        command printf 'Commits besides the release commit:\n%s' "$PR_OTHERS" | _pr_visible >&2
-        _pr_die 3 "a human must merge this release PR, which brings more commits than the release (merge.method = \"$method\"): $PR_URL" "$resume"
+        _pr_show_others
+        _pr_die 3 "a human must merge this release PR, which brings more commits than the release (merge method: $method): $PR_URL" "$resume"
     fi
     flag="${answer#*flag=}"
     flag="${flag%%$'\n'*}"
