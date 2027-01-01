@@ -306,7 +306,9 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   > of the job.
 
   Where the repo forbids closing keywords (#1911), say instead that the issue stays open,
-  and to close it and remove the label once the work is accepted.
+  and to close it and remove the label once the work is accepted. Otherwise, where
+  `{base}` is not the forge's default branch, say that the issue closes, and the label
+  comes off, only when the work reaches that branch.
 
 - **`--teardown N` re-entry:** verify the PR/branch actually **merged** before
   removing anything — key off the **merged PR / branch**, never the state file

@@ -354,8 +354,9 @@ iteration counter by hand.
     the sweep on a golem run; a human finishing by hand runs
     `gh issue edit {N} --remove-label "status/pr-pending"`
     (GitLab: `glab issue update {N} --unlabel "status/pr-pending"`).
-    Under `trailer=Refs` (#1911) the issue stays open: say instead to keep the label
-    until a person closes it (`closing-keywords.md`).
+    Under `trailer=Refs` (#1911), or when `{base}` is not the forge's default branch,
+    the merge leaves the issue open: say instead to keep the label until it is closed
+    (`closing-keywords.md` § *After a merge that leaves the issue open*).
 
 The harness stops on its own once the per-check cap or the shared budget is
 reached, so there is no separate "after 3 attempts" step — surface any

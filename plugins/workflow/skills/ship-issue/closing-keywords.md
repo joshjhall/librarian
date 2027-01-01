@@ -80,9 +80,9 @@ name can hold shell characters, so write the text to a file and never put it in
 `--body` or `--message`: `gh issue comment {N} --body-file {file}` (GitLab:
 `glab issue note {N} < {file}`).
 
-- `trailer=Refs`: "Merged in PR #{pr}. This repo closes issues by hand: close this one
+- `trailer=Refs`, whatever the base: "Merged in PR #{pr}. This repo closes issues by hand: close this one
   when you accept the work, and remove `status/pr-pending`."
-- Another base: "Merged into {base} in PR #{pr}. This issue closes when that reaches the
+- Any other trailer, on another base: "Merged into {base} in PR #{pr}. This issue closes when that reaches the
   default branch: remove `status/pr-pending` then."
 
 After a direct push, write "in commit {sha}" in place of "in PR #{pr}".
