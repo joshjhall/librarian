@@ -687,6 +687,8 @@ test_protocols_route_to_a_human() {
     assert_file_contains "$skills/ship-issue/merge-step.md" 'A failure with no `armed=` line' "and so does a single ship"
     assert_file_contains "$skills/orchestrate/train-protocol.md" 'exits non-zero, whatever `armed=` says' "the train disarms after any refused arm"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy.sh check --head {head} --base .origin/{base}.' "merge #N asks first"
+    assert_file_contains "$skills/orchestrate/SKILL.md" 'scripts/merge-policy-drift.sh check --base .origin/{base}.' "merge #N warns about drift"
+    assert_file_contains "$skills/orchestrate/SKILL.md" 'never blocks: repeat its stderr lines and carry on' "and the warning never blocks it"
     assert_file_contains "$skills/orchestrate/SKILL.md" 'gh pr merge N {flag} --match-head-commit {head}' "and merges only the head it asked about"
 }
 
