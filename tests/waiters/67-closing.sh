@@ -283,6 +283,14 @@ issues|{"message":"401 Unauthorized"}
 issues|[{}]
 mr|without its texts
 ROWS
+    # Readable until the last read, right before the merge call.
+    cl_case
+    wfx "$(mg_ep 7)" "$(mg_mr opened "$MG_SHA")"
+    wfx "$(mg_ep 7)" "$(cl_mr 'feat: x' 'Refs #12')" .1
+    wfx "$(mg_ep 7)" "$(cl_mr 'feat: x' 'Refs #12')" .2
+    run_mg
+    assert_exit 3 "$RC" "closing: texts gone at the last read -> 3: $ERR"
+    assert_not_contains "$(mg_calls)" "--method PUT" "closing: texts gone at the last read: not merged"
 }
 
 # closing-keywords.sh fails after the API reads went well: never "nothing closes".
