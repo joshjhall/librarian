@@ -41,7 +41,7 @@ trap 'command rm -rf "$SANDBOX"' EXIT
 
 BAD_TOML='key   =    1'
 GOOD_TOML='key = 1'
-EXCLUDED_FILES="containers/Cargo.toml containers/crates/luggage/Cargo.toml .worktrees/issue-1/ruff.toml .claude/worktrees/w/ruff.toml"
+EXCLUDED_FILES="containers/Cargo.toml containers/crates/luggage/Cargo.toml .worktrees/issue-1/ruff.toml .claude/worktrees/w/ruff.toml node_modules/x/ruff.toml .git/x.toml"
 
 # new_tree <name> [with-config] -> prints a tree whose own TOML is well formed
 # and whose excluded directories each hold a badly formatted file.
