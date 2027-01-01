@@ -198,8 +198,13 @@ def opens_pr(command: str) -> bool:
 def _creates_mr(args: list[str]) -> bool:
     """Whether `glab api` arguments create a merge request (#1954).
 
-    A list of MRs has the same path, but sends no `source_branch`.
+    A list of MRs has the same path, but sends no `source_branch`, or sends it as a
+    filter with an explicit GET.
     """
+    for index, arg in enumerate(args):
+        method = "".join(args[index : index + 2]) if arg in ("-X", "--method") else arg
+        if method.replace("=", "").upper() in ("-XGET", "--METHODGET"):
+            return False
     return any(a.endswith("/merge_requests") for a in args) and any(
         a.startswith("source_branch=") for a in args
     )

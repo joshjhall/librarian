@@ -126,12 +126,12 @@ else
     fi
 fi
 
-# The skills have an agent put this value in a command line, in single quotes (#1954). These
-# characters are refused as well, in case an agent writes double quotes.
+# The skills have an agent put this value in a command line, in single quotes (#1954). So a
+# single quote is refused, and the rest in case an agent writes double quotes.
 gate="$(yaml_scalar merge_gate_check /dev/stdin <<<"$toml"$'\n'"$yaml" || true)"
 case "$gate" in
-    *[\"\$\`\\]* | *[[:cntrl:]]*)
-        die 4 "merge_gate_check must not contain a double quote, \$, \`, \\ or a control character — cannot tell how the repo tiers its CI"
+    *[\'\"\$\`\\]* | *[[:cntrl:]]*)
+        die 4 "merge_gate_check must not contain a quote, \$, \`, \\ or a control character — cannot tell how the repo tiers its CI"
         ;;
 esac
 # yaml_scalar reads only a column-0 key. An agent could take the value of an indented or

@@ -122,7 +122,7 @@ slow CI run never blocks indefinitely):
   the value) is **red on every narrowed run
   by design**: only a full run may satisfy the required check. On every
   review-cycle wait, add `--ignore-check '{merge_gate_check}'` so that red is
-  not read as a failure. Keep the single quotes, and write a `'` in the name as `'\''` (#1954).
+  not read as a failure. Keep the single quotes (#1954).
   Never take the name from the head or the checkout: a PR could name its own failing
   check (#1618). If only they have the settings,
   ignore nothing, and a red gate is a dead-end for a human. Every other check
