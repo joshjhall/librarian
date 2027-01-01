@@ -213,7 +213,12 @@ test_closing_every_page() {
     LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=2 run_mg
     assert_exit 3 "$RC" "commits still full at the page cap -> 3"
     assert_contains "$ERR" "page cap hit" "and says why"
-    assert_not_contains "$(mg_calls)" "--method PUT" "neither run merged"
+    wfx "${ep}2" "[$row]"
+    wfx "$(mg_ep 7)/closes_issues?per_page=2&page=2" '[{"iid":3},{"iid":4}]'
+    LIBRARIAN_CI_WAIT_GITLAB_PAGE_SIZE=2 LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES=2 run_mg
+    assert_exit 3 "$RC" "issues still full at the page cap -> 3"
+    assert_contains "$ERR" "page cap hit" "and says why, too"
+    assert_not_contains "$(mg_calls)" "--method PUT" "no run merged"
 }
 
 test_closing_shown_places() {
@@ -298,5 +303,6 @@ test_closing_matcher_fails() {
         "$WF_SCRIPTS/closing-keywords.sh" >"$m/closing-keywords.sh"
     run_mg
     assert_exit 3 "$RC" "found, but nothing is named -> 3: $ERR"
+    assert_contains "$ERR" "lost what closes an issue" "and says so"
     assert_not_contains "$(mg_calls)" "--method PUT" "and not merged"
 }
