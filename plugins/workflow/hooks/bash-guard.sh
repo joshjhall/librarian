@@ -93,6 +93,8 @@
 #        - a flag that is quoted or has a character other than letters, digits and
 #          `/_.,%+:=-`: `cp -S~ a /tmp/x`, `install -m"$m" a /tmp/x`. A separate value,
 #          as in `install -m "$m" a /tmp/x`, is fine;
+#        - a comment after a quote or a blank with a backslash before it:
+#          `cp a\"b /tmp/x # note`;
 #        - a redirect with no blank before it, `cp a /tmp/x>/dev/null`, and a line that
 #          goes on after `2>&1 \`;
 #        - text where one of the names starts a line or follows a separator: a
@@ -1202,6 +1204,25 @@ copy_target_ok() {
     operand_ok "$_cw" && scratch_chars_ok "$_cw"
 }
 
+# copy_quote_open <text> -> return 0 when the text ends inside quotes. It reads them in
+# order, so a `'` inside double quotes does not count.
+copy_quote_open() {
+    local rest="$1" tail quote
+    while :; do
+        case "$rest" in
+            *[\"\']*) ;;
+            *) return 1 ;;
+        esac
+        tail="${rest#*[\"\']}"
+        quote="${rest%"$tail"}"
+        quote="${quote#"${quote%?}"}"
+        case "$tail" in
+            *"$quote"*) rest="${tail#*"$quote"}" ;;
+            *) return 0 ;;
+        esac
+    done
+}
+
 # copy_ok <name> <segment> -> return 0 when everything that `cp`, `install`, `ln`, `tee`
 # or `dd` writes is scratch. Only the target counts, so a source may be any path. It can
 # only ever add a denial. `set -f` keeps the words as typed.
@@ -1231,11 +1252,9 @@ copy_words_ok() {
     case "$seg" in
         *" #"*)
             flag="${seg%%" #"*}"
-            quote="${flag//[!\"]/}"
-            quotes="${flag//[!\']/}"
-            case "$((${#quote} % 2))$((${#quotes} % 2))$flag" in
-                00*\\) ;;
-                00*) seg="$flag" copy_comment=1 ;;
+            case "$flag" in
+                *\\ | *\\[\"\']*) ;; # an escaped blank or quote: do not guess
+                *) ! copy_quote_open "$flag" && seg="$flag" copy_comment=1 ;;
             esac
             ;;
     esac
@@ -1252,7 +1271,7 @@ copy_words_ok() {
         quotes="${seg//[!$quote]/}"
         [ $((${#quotes} % 2)) -eq 0 ] && continue
         case "${seg%% *}" in
-            -*["${valued:-/}"]*) ;;
+            -*=* | -*["${valued:-/}"]*) ;;
             -*[\"\']) return 0 ;;
         esac
         return 1
@@ -1309,7 +1328,7 @@ copy_words_ok() {
                 want="target"
                 continue
                 ;;
-            0--suffix | 0--mode | 0--owner | 0--group)
+            0--suffix | 0--mode | 0--owner | 0--group | 0--strip-program)
                 want="value"
                 continue
                 ;;
@@ -1382,7 +1401,13 @@ copy_tail_ok() {
     case "$copy_prev$_cut$1" in
         *[\<\>]"$_cut"*" "*) tail="${1#* }" ;; # the first word is the redirect's own
         *[\<\>]"$_cut"*) return 0 ;;
-        *"$_cut>"*) tail="$1" ;;
+        *"$_cut>"*)
+            # `&>f`, not a new command that starts with a redirect.
+            case "$norm" in
+                *"$copy_prev&$1"*) tail="$1" ;;
+                *) copy_head="" && return 0 ;;
+            esac
+            ;;
         *)
             copy_head=""
             return 0
@@ -1518,7 +1543,7 @@ while IFS= read -r seg; do
     if [ -n "$copy_join" ]; then
         copy_join="${copy_join%\\}$seg"
         case "$copy_join" in
-            *' \') ;;
+            *\\) ;;
             *)
                 copy_ok "$copy_head" "$copy_join" || {
                     matched="$copy_head"
@@ -1645,8 +1670,10 @@ while IFS= read -r seg; do
             [ -n "$agent_id" ] && [ "$may_write" -ne 0 ] || continue
             copy_head="${head##*/}"
             copy_comment=0
-            case "$seg" in
-                *' \')
+            # $norm has a `;` for the newline, or ends there; `\|` in a grep pattern does
+            # not go on.
+            case "$seg$_cut$norm" in
+                *\\"$_cut"*"$seg;"* | *\\"$_cut"*"$seg")
                     copy_join="$seg"
                     continue
                     ;;

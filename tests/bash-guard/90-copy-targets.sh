@@ -37,9 +37,16 @@ install a live -g /tmp/x
 cp a live --suffix /tmp/x
 cp a -
 ls | tee -
+ls | tee -a live
+ls | tee --append live
 cp -S';' /tmp/a live
 ln -S'|' -bf /tmp/a live
 cp -t';' /tmp/a
+cp --suffix=';' /tmp/a live
+install --suffix="|" /tmp/a live
+install /tmp/a live --strip-program /tmp/x
+cp a "'" ' /tmp/y #' live
+cp "a\" #" live
 cp -S " #" /tmp/a live
 cp \ # live
 cp a live # (original)
@@ -110,6 +117,12 @@ EOF
     spelling_is deny $'cp /tmp/a \\\n live'
     spelling_is deny $'cp \\\n -r \\\n /tmp/a \\\n live && ls'
     spelling_is deny $'cp /tmp/a live \\\n'
+    spelling_is deny $'cp /tmp/a\\\n live'
+    spelling_is deny $'cp -f\\\n /tmp/a live'
+    spelling_is deny $'dd if=/tmp/a\\\n of=live'
+    spelling_is allow $'cp live\\\n /tmp/x'
+    spelling_is allow $'cp live /tmp/x\n>/tmp/log echo hi'
+    spelling_is allow 'cp live /tmp/x;>/tmp/log echo hi'
     spelling_is deny $'cp /tmp/a \\\n -t live \\\n /tmp/b'
     spelling_is allow $'cp live \\\n /tmp/x'
     spelling_is allow $'cp \\\n -r \\\n live \\\n /tmp/x && ls live'
@@ -145,6 +158,7 @@ cp live "/tmp/x"
 cp live '/tmp/x'
 cp "my file" /tmp/x
 cp " #" /tmp/x
+cp "a 'b' #" /tmp/x
 cp "$src" /tmp/x
 cp live $TMPDIR/x
 cp live "$TMPDIR/x"
@@ -168,6 +182,7 @@ cp live /tmp/x && (ls live)
 cp live /tmp/x # then live
 cp live /tmp/x # it's
 cp live /tmp/x # keep (original)
+cp "$a" 'b' /tmp/x # keep (original)
 ls | tee /tmp/x # `jq` and $(all)
 cp live /tmp/x # see 2>&1 there
 cp live /tmp/x 2>&1 # keep (original)
@@ -248,6 +263,7 @@ ls | tee >(wc)
 cp -S~ a /tmp/x
 install -m"$m" a /tmp/x
 cp a /tmp/x>/dev/null
+cp a\"b /tmp/x # note
 cp "it's" /tmp/x
 tee /tmp/x <<< "a b"
 cp a /dev/stdout
