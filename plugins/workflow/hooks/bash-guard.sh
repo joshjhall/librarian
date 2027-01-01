@@ -72,11 +72,41 @@
 #      `echo "d=$d done"` and `echo "in d=$d"` are denied, since `d="$d /live"` and
 #      `d=$d" /live"` look the same. So is a `d=$d` that ends at a closing backtick.
 #      Write `echo "d: $d"`.
-#      And for both, a write or an rm that ends right at a closing backtick, and a
+#      And for all of these, a write or an rm that ends right at a closing backtick, and a
 #      redirect to a descriptor in a variable after a blank (`>& $fd`).
+#      (#1945) `cp`, `install`, `ln`, `tee` and `dd` are checked too, but only for what
+#      they write: the last operand, the value of `-t`, every operand of `tee` and
+#      `install -d`, `of=` of `dd`. A source may be any path. Agents that may write
+#      files (rule 4) are exempt. The target follows the rules for a scratch path
+#      above, except that `"$d/x"`, `d="$(mktemp -d)"` and `f=$(mktemp)` also work, and
+#      a comment after the command is not read. Refused though
+#      harmless:
+#        - a target in another variable, or relative to a scratch directory:
+#          `cp a "$out"`, `cd /tmp/x && cp a .`, `ln -s /tmp/a`, and a second mktemp
+#          variable, since only the first is known;
+#        - a `$(`, a backtick, a `(` or a quoted `;`, `&` or `|` in any argument:
+#          `cp "$(pwd)/a" /tmp/x`, `cp "a;b" /tmp/x`, `tee >(wc)`;
+#        - an odd number of `"` or of `'`: `cp "it's" /tmp/x`; and a here-string or a redirect file with a
+#          blank, `tee /tmp/x <<< "a b"`, `tee /tmp/x < "my file"`;
+#        - a device, other than `/dev/null` for `cp`, `tee` and `dd`, `/dev/stdout` and
+#          `/dev/stderr` for `tee` and `dd`, and `/dev/tty` for `tee`;
+#        - `"$d/x"` or `"$TMPDIR/x"` when the command mentions IFS; write `"$d"/x`;
+#        - a flag that is quoted or has a character other than letters, digits and
+#          `/_.,%+:=-`: `cp -S~ a /tmp/x`, `install -m"$m" a /tmp/x`. A separate value,
+#          as in `install -m "$m" a /tmp/x`, is fine;
+#        - a comment after a quote or a blank with a backslash before it:
+#          `cp a\"b /tmp/x # note`, or after a quoted ` #`: `cp "a #1" /tmp/x # note`;
+#        - a target that ends in an escaped backslash, when another line follows;
+#        - a redirect with no blank before it, `cp a /tmp/x>/dev/null`, and a line that
+#          goes on after `2>&1 \`;
+#        - text where one of the names starts a line or follows a separator: a
+#          heredoc line `install the hook`, `grep "x|cp a b" f`. `ln -s` or `cp` with
+#          nothing after it, as in `grep 'x|ln -s' f`, is fine, but not with a flag
+#          that takes a value, as in `grep 'x|cp -t' f`.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
-#      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
-#      the carve-out near the end of this file for why it is redirect-only and
+#      the Edit/Write allowlist is exempt from the REDIRECTION match, and from the
+#      `cp`/`install`/`ln`/`tee`/`dd` match (#1945), only. See
+#      the carve-out near the end of this file for why it is that narrow and
 #      allowlist-keyed; the deny-set verbs still apply to it in full.
 #      (#1889) issue-filer and issue-writer are NOT exempt: they hold Write only
 #      for their scratch files, which issue-text-guard.sh enforces.
@@ -181,6 +211,18 @@
 #   - command INDIRECTION: `b=rm; $b -rf x`, `$(which rm) -rf x`, `eval`.
 #   - argument INDIRECTION: `xargs rm`, `find … -delete`, `find … -exec rm`.
 #   - obfuscation/encoding: `base64 -d | sh`, char-by-char reconstruction.
+#   - other commands that write a file (#1945): `sed -i`, `perl -i`, `rsync`, `touch`,
+#     `patch`, `tar`, `unzip`, `curl -o`, `sort -o`, `git restore`, `git apply`, and a
+#     script or interpreter that opens one.
+#   - a `cp`, `install` or `ln` option in a variable or a brace expansion
+#     (`o="-t live"; cp $o /tmp/a /tmp/b`) or spelled `$'-t'`, an `of=` of `dd` with a
+#     quote or a backslash inside it (`o"f="live`), an abbreviated long option with a separate
+#     value other than the target directory (`cp a live --suff /tmp/x`), and a scratch
+#     path that is a symlink to a live one.
+#   - a single `cp` or `install` operand that braces turn into two (`cp live{,.bak}`), a
+#     `dd` with a ` #` inside `${…}`, a continued copy with a line that is itself one of
+#     the five names, `/bin/tee` and `/bin/install`, and a `-t` inside a quoted word with
+#     blanks (`cp "x -t /tmp y" live`).
 #   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a
@@ -1097,6 +1139,292 @@ target_ok() {
     [ "$saw_path" -eq 0 ]
 }
 
+# The agents that may write files: see "Rule A writer-agent carve-out" below for why
+# the list is what it is. 0 means yes, as everywhere in this file.
+is_writer_agent=1
+case "$agent_type" in
+    agent-author | *:agent-author | \
+        artifact-writer | *:artifact-writer | \
+        ci-fixer | *:ci-fixer | \
+        debugger | *:debugger | \
+        issue-filer | *:issue-filer | \
+        issue-writer | *:issue-writer | \
+        rebase-agent | *:rebase-agent | \
+        refactorer | *:refactorer | \
+        skill-author | *:skill-author | \
+        test-writer | *:test-writer)
+        is_writer_agent=0
+        ;;
+esac
+
+# The two issue agents hold Write only for the title and body files, and both read
+# untrusted text, so they get no redirect exemption (#1889). They stay on the list
+# above because that list mirrors the agents' frontmatter.
+is_issue_agent=1
+case "$agent_type" in
+    issue-filer | *:issue-filer | issue-writer | *:issue-writer) is_issue_agent=0 ;;
+esac
+
+# A writer agent may redirect, and copy or link over a file; an issue agent may not.
+may_write=1
+[ "$is_writer_agent" -eq 0 ] && [ "$is_issue_agent" -ne 0 ] && may_write=0
+
+# --- Copies and links (#1945) -------------------------------------------------
+# copy_word <word> -> sets `_cw` to the word without the one pair of quotes around all
+# of it. A `$` in single quotes is plain text, so that word keeps its quotes and is
+# refused later.
+copy_word() {
+    _cw="$1"
+    case "$_cw" in
+        \"*\")
+            _cw="${_cw#\"}"
+            _cw="${_cw%\"}"
+            ;;
+        \'*'$'*\') ;;
+        \'*\')
+            _cw="${_cw#\'}"
+            _cw="${_cw%\'}"
+            ;;
+    esac
+}
+
+# copy_target_ok <name> <word> -> return 0 when a file written there is scratch. `cp`,
+# `tee` and `dd` write to a device; `ln` and `install` would replace it.
+#
+# The mktemp variable may also come from `d="$(mktemp -d)"`, which $mktemp_var does not
+# read: `rm` and `mv` keep that stricter reading, so no denial is lost. It is looked up
+# on first use, since this hook runs before every command. A bare `mktemp` makes a
+# file, which is as good a target.
+copy_target_ok() {
+    if [ -z "${copy_mktemp_var+set}" ]; then
+        copy_mktemp_var="${mktemp_var:-$(printf '%s' "$norm" |
+            "$TR" ';&|' '\n\n\n' |
+            "$SED" -E -n 's/.*(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)="?[`$][({]*mktemp([[:space:])`].*|$)/\2/p' |
+            "$HEAD" -n1)}"
+    fi
+    local mktemp_var="$copy_mktemp_var"
+    copy_word "$2"
+    case "$1:$_cw" in
+        cp:/dev/null | tee:/dev/null | dd:/dev/null) return 0 ;;
+        tee:/dev/stdout | tee:/dev/stderr | tee:/dev/tty | dd:/dev/stdout | dd:/dev/stderr) return 0 ;;
+    esac
+    operand_ok "$_cw" && scratch_chars_ok "$_cw"
+}
+
+# copy_quote_open <text> -> return 0 when the text ends inside quotes. It reads them in
+# order, so a `'` inside double quotes does not count.
+copy_quote_open() {
+    local rest="$1" tail quote
+    while :; do
+        case "$rest" in
+            *[\"\']*) ;;
+            *) return 1 ;;
+        esac
+        tail="${rest#*[\"\']}"
+        quote="${rest%"$tail"}"
+        quote="${quote#"${quote%?}"}"
+        case "$tail" in
+            *"$quote"*) rest="${tail#*"$quote"}" ;;
+            *) return 0 ;;
+        esac
+    done
+}
+
+# copy_ok <name> <segment> -> return 0 when everything that `cp`, `install`, `ln`, `tee`
+# or `dd` writes is scratch. Only the target counts, so a source may be any path. It can
+# only ever add a denial. `set -f` keeps the words as typed.
+copy_ok() {
+    local rc=0
+    set -f
+    copy_words_ok "$@" || rc=1
+    set +f
+    return "$rc"
+}
+
+copy_words_ok() {
+    local name="$1" seg="$2" tok quote quotes flag cluster
+    local valued="St" want="" ended=0 all=0 skip=0 count=0 last="" operands="" target=0
+    case "$name" in
+        install) valued="Stmog" ;; # the short flags that take a value
+        tee) valued="" all=1 ;;
+    esac
+    # `cp' a b`, from `grep 'x|cp' a b`, is text: a command name has no open quote.
+    for quote in \" \'; do
+        quotes="${seg%% *}"
+        quotes="${quotes//[!$quote]/}"
+        [ $((${#quotes} % 2)) -eq 0 ] || return 0
+    done
+    # Drop a comment: a `#` that starts a word outside quotes. Everything that the
+    # split cut off after it is comment too.
+    case "$seg" in
+        *" #"*)
+            flag="${seg%%" #"*}"
+            case "$flag" in
+                *\\ | *\\[\"\']*) ;; # an escaped blank or quote: do not guess
+                *) ! copy_quote_open "$flag" && seg="$flag" copy_comment=1 ;;
+            esac
+            ;;
+    esac
+    # A word was cut at `$(`, a backtick or `(`: the target may be in the missing part.
+    [ "$seg_cut" = "0" ] || [ "$copy_comment" = "1" ] || return 1
+    case "$seg" in
+        *" "*) seg="${seg#* }" ;;
+        *) seg="" ;;
+    esac
+    # An open quote means the split cut a quoted word. `ln -s' f`, from
+    # `grep 'x|ln -s' f`, is text: the quote closes right after the flag. In
+    # `cp -S';' a live` it opens there, so a flag that takes a value is no text.
+    for quote in \" \'; do
+        quotes="${seg//[!$quote]/}"
+        [ $((${#quotes} % 2)) -eq 0 ] && continue
+        case "${seg%% *}" in
+            -*=* | -*["${valued:-/}"]*) ;;
+            -*[\"\']) return 0 ;;
+        esac
+        return 1
+    done
+    # The same text in `grep 'ln -s\|cp' f`. A line that goes on was joined before.
+    case "$seg" in
+        *" "*) ;;
+        -*\\) return 0 ;;
+    esac
+    for tok in $seg; do
+        if [ "$skip" = "1" ]; then
+            skip=0
+            continue
+        fi
+        case "$tok" in
+            [\<\>]* | [0-9][\<\>]*)
+                # A redirect, which has its own scan. Its file may be the next word.
+                case "$tok" in
+                    *[\<\>]) skip=1 ;;
+                esac
+                continue
+                ;;
+        esac
+        case "$want" in
+            target)
+                want="" target=1
+                copy_target_ok "$name" "$tok" || return 1
+                continue
+                ;;
+            value)
+                want=""
+                continue
+                ;;
+        esac
+        if [ "$name" = "dd" ]; then
+            copy_word "$tok"
+            case "$_cw" in
+                of=*) copy_target_ok dd "${_cw#of=}" || return 1 ;;
+            esac
+            continue
+        fi
+        case "$ended$tok" in
+            1* | 0-) ;; # after `--`, or stdin: an operand
+            0--)
+                ended=1
+                continue
+                ;;
+            0--t*=*)
+                target=1
+                copy_target_ok "$name" "${tok#*=}" || return 1
+                continue
+                ;;
+            0--t*)
+                want="target"
+                continue
+                ;;
+            0--suffix | 0--mode | 0--owner | 0--group | 0--strip-program)
+                want="value"
+                continue
+                ;;
+            0-*)
+                case "$name$tok" in
+                    install--d*) all=1 ;;
+                esac
+                case "$tok" in
+                    --*) cluster="" ;;
+                    *)
+                        # Split `-rtDIR` into plain flags and the one that takes a value.
+                        cluster="${tok#-}"
+                        flag="$cluster"
+                        [ -n "$valued" ] && flag="${cluster%%[$valued]*}"
+                        case "$name$flag" in
+                            install*d*) all=1 ;;
+                        esac
+                        cluster="${cluster#"$flag"}"
+                        ;;
+                esac
+                case "$cluster" in
+                    t) want="target" ;;
+                    t*)
+                        target=1
+                        copy_target_ok "$name" "${cluster#t}" || return 1
+                        continue
+                        ;;
+                    ?) want="value" ;;
+                esac
+                case "$tok" in
+                    *[!A-Za-z0-9/_.,%+:=-]*) return 1 ;;
+                esac
+                continue
+                ;;
+            0[\"\'\\]-* | 0[\"\'][\"\']-*) return 1 ;; # a quoted flag
+        esac
+        count=$((count + 1)) last="$tok"
+        operands="$operands $tok"
+    done
+    [ -z "$want" ] || return 1
+    [ "$name" != "dd" ] || return 0
+    if [ "$all" = "1" ]; then
+        for tok in $operands; do
+            copy_target_ok "$name" "$tok" || return 1
+        done
+        return 0
+    fi
+    [ "$target" = "0" ] || return 0
+    case "$name:$count" in
+        # Nothing is written: `cp --help`, or text such as `grep 'a|cp '`.
+        *:0 | cp:1 | install:1) return 0 ;;
+        ln:1) return 1 ;; # `ln FILE` writes into the current directory
+    esac
+    copy_target_ok "$name" "$last"
+}
+
+# copy_tail_ok <segment> -> the split also cuts at the `&` of `2>&1` and `&>f`, so the
+# next segment can hold more words of the same command: `cp /tmp/a /tmp/b 2>&1 live`.
+# Any of them could be the target, so each must be scratch, as for `tee`. Clears
+# `copy_head` when the command has ended.
+copy_tail_ok() {
+    local tail
+    if [ "$copy_comment" = "1" ]; then
+        copy_head=""
+        return 0
+    fi
+    case "$copy_prev$_cut$1" in
+        *[\<\>]"$_cut "*) set -- "${1# }" ;; # `2>& 1`
+    esac
+    case "$copy_prev$_cut$1" in
+        *[\<\>]"$_cut"*" "*) tail="${1#* }" ;; # the first word is the redirect's own
+        *[\<\>]"$_cut"*) return 0 ;;
+        *"$_cut>"*)
+            # `&>f`, not a new command that starts with a redirect.
+            case "$norm" in
+                *"$copy_prev&$1"*) tail="$1" ;;
+                *) copy_head="" && return 0 ;;
+            esac
+            ;;
+        *)
+            copy_head=""
+            return 0
+            ;;
+    esac
+    case "$tail" in
+        *[!\ ]*) copy_ok tee "x $tail" ;;
+    esac
+}
+
 # --- Rule B (#662) ------------------------------------------------------------
 # _rule_b_check judges one destructive git verb of the main session. The walk below
 # sets `matched` and `matched_dir`, then calls it at EACH such verb (#1922). It emits
@@ -1204,12 +1532,40 @@ segments="$(printf '%s' "$norm" |
 cd_dir=""
 matched_dir=""
 matched=""
+# For copy_ok (#1945): `copy_head` names the copy command that the segment before this
+# one belongs to, `copy_prev` is that segment, and `copy_join` holds a copy command
+# whose line ends in a backslash, until all of its lines are there. `copy_comment` is 1
+# once a comment has ended the command.
+copy_comment=0
+copy_head=""
+copy_prev=""
+copy_join=""
 while IFS= read -r seg; do
     seg_cut=0
     path_assigned=0
     case "$seg" in
         *"$_cut") seg_cut=1 seg="${seg%"$_cut"}" ;;
     esac
+    # The segment is still read as a command of its own below, so this only adds denials.
+    if [ -n "$copy_join" ]; then
+        copy_join="${copy_join%\\}$seg"
+        case "$copy_join" in
+            *\\) ;;
+            *)
+                copy_ok "$copy_head" "$copy_join" || {
+                    matched="$copy_head"
+                    break
+                }
+                copy_join=""
+                ;;
+        esac
+    elif [ -n "$copy_head" ]; then
+        copy_tail_ok "$seg" || {
+            matched="$copy_head"
+            break
+        }
+    fi
+    copy_prev="$seg"
     [ -n "$seg" ] || continue
     # Trim leading whitespace.
     seg="${seg#"${seg%%[![:space:]]*}"}"
@@ -1315,6 +1671,22 @@ while IFS= read -r seg; do
             [ -n "$agent_id" ] || continue
             target_ok "$seg" && continue
             matched="truncate"
+            break
+            ;;
+        cp | /bin/cp | /usr/bin/cp | install | /usr/bin/install | ln | /bin/ln | /usr/bin/ln | tee | /usr/bin/tee | dd | /bin/dd | /usr/bin/dd) # lint-allow-path: deny-set match DATA, not an invocation
+            [ -n "$agent_id" ] && [ "$may_write" -ne 0 ] || continue
+            copy_head="${head##*/}"
+            copy_comment=0
+            # $norm has a `;` for the newline, or ends there; `\|` in a grep pattern does
+            # not go on.
+            case "$seg$_cut$norm" in
+                *\\"$_cut"*"$seg;"* | *\\"$_cut"*"$seg")
+                    copy_join="$seg"
+                    continue
+                    ;;
+            esac
+            copy_ok "$copy_head" "$seg" && continue
+            matched="$copy_head"
             break
             ;;
         git | /usr/bin/git) # lint-allow-path: deny-set match DATA, not an invocation
@@ -1546,6 +1918,11 @@ while IFS= read -r seg; do
 done <<EOF
 $segments
 EOF
+# The command ended in a backslash.
+if [ -n "$copy_join" ] && [ -z "$matched" ]; then
+    seg_cut=0
+    copy_ok "$copy_head" "${copy_join%\\}" || matched="$copy_head"
+fi
 
 # The main session has only Rule B, and the walk has already applied it.
 [ -n "$agent_id" ] || exit 0
@@ -1572,8 +1949,9 @@ fi
 # Deliberately narrow, because this is the one half of #720 that RELAXES a
 # security control:
 #
-#   1. REDIRECTION ONLY. A writer agent is exempt from the redirect deny
-#      (`>`/`>>` to a tracked path) and NOTHING else. It stays fully subject to
+#   1. WRITING ONLY. A writer agent is exempt from the redirect deny
+#      (`>`/`>>` to a tracked path), from the copy and link deny (#1945), and from
+#      NOTHING else. It stays fully subject to
 #      the destructive deny-set — rm / mv / truncate / git clean / git reset
 #      --hard / git checkout --. "May edit files" is not "may delete the working
 #      tree", and #426's origin case was precisely a review agent running
@@ -1591,31 +1969,8 @@ fi
 # The `*:name` matches tolerate the plugin-namespaced spelling (`workflow:
 # ci-fixer`) as well as a bare one, since the payload's exact form is the
 # harness's choice and both are in use across agentType call sites.
-is_writer_agent=1
-case "$agent_type" in
-    agent-author | *:agent-author | \
-        artifact-writer | *:artifact-writer | \
-        ci-fixer | *:ci-fixer | \
-        debugger | *:debugger | \
-        issue-filer | *:issue-filer | \
-        issue-writer | *:issue-writer | \
-        rebase-agent | *:rebase-agent | \
-        refactorer | *:refactorer | \
-        skill-author | *:skill-author | \
-        test-writer | *:test-writer)
-        is_writer_agent=0
-        ;;
-esac
-
-# The two issue agents hold Write only for the title and body files, and both read
-# untrusted text, so they get no redirect exemption (#1889). They stay on the list
-# above because that list mirrors the agents' frontmatter.
-is_issue_agent=1
-case "$agent_type" in
-    issue-filer | *:issue-filer | issue-writer | *:issue-writer) is_issue_agent=0 ;;
-esac
-
-if [ "$is_writer_agent" -eq 0 ] && [ "$is_issue_agent" -ne 0 ] &&
+# The list itself is above the segment walk, which needs it too (#1945).
+if [ "$may_write" -eq 0 ] &&
     [ "$matched" = "output redirection to a tracked path" ]; then
     exit 0
 fi

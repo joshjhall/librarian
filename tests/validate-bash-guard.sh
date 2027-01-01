@@ -70,7 +70,8 @@ source_fragments "$SCRIPT_DIR/bash-guard" \
     60-scratch-carve-out.sh \
     65-scratch-path-spelling.sh \
     70-failure-modes.sh \
-    80-option-and-variable-targets.sh
+    80-option-and-variable-targets.sh \
+    90-copy-targets.sh
 
 # --- Dispatch ---------------------------------------------------------------
 run_fragment_test test_deny_rm "deny: rm -rf against the live tree"
@@ -190,6 +191,15 @@ run_fragment_test test_target_scratch_variable_reassigned "1933: a reassigned sc
 run_fragment_test test_target_scratch_variable_cost "1933: harmless reassignments the header lists are denied"
 run_fragment_test test_target_scratch_variable_scanned_once "1933: the command is scanned once per variable"
 run_fragment_test test_target_scratch_variable_untouched "1933: a scratch variable left alone stays trusted"
+run_fragment_test test_copy_live_target "1945: a copy or link over a live file is denied"
+run_fragment_test test_copy_live_target_in_option "1945: a live target in an option is denied"
+run_fragment_test test_copy_target_after_redirect "1945: a target after a redirect or a continued line is checked"
+run_fragment_test test_copy_does_not_hide_other_verbs "1945: an allowed copy does not hide the next command"
+run_fragment_test test_copy_to_scratch "1945: copying out of the repo into scratch stays allowed"
+run_fragment_test test_copy_names_as_text "1945: the command names as text are allowed"
+run_fragment_test test_copy_mktemp_reading_is_not_shared "1945: the looser mktemp reading is for copies only"
+run_fragment_test test_copy_accepted_costs "1945: harmless copies the header lists are denied"
+run_fragment_test test_copy_by_other_callers "1945: writer agents and the main session may copy, issue agents may not"
 run_fragment_test test_parse_empty_allows "parse-fail: empty stdin allows"
 run_fragment_test test_parse_empty_is_loud "parse-fail: empty stdin is loud"
 run_fragment_test test_parse_nonjson_allows "parse-fail: non-JSON allows"
