@@ -335,7 +335,8 @@ case "$1 $2" in
             *rules/branches*) echo '[]' ;;
             "api graphql -F o={owner} -F n={repo} -f b=main "*mergeQueue*)
                 queue="$(cat "$PR_SB/queue" 2>/dev/null || echo '{"data":{"repository":{"mergeQueue":null}}}')"
-                printf '%s\n' "$queue" | jq -r "$q"
+                # pr-route.sh passes a --jq filter; delivery-policy.sh reads the whole answer.
+                printf '%s\n' "$queue" | jq -r "${q:-.}"
                 ;;
             *graphql*) exit 1 ;;
             *) echo '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' ;;

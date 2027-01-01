@@ -19,6 +19,25 @@ BUTTONS = {
 }
 
 
+NO_QUEUE = {"data": {"repository": {"mergeQueue": None}}}
+# What an app token got for bevyengine/bevy on 2027-01-01.
+HIDDEN_QUEUE = {
+    "data": {"repository": {"mergeQueue": {"configuration": None}}},
+    "errors": [
+        {
+            "type": "FORBIDDEN",
+            "path": ["repository", "mergeQueue", "configuration"],
+            "message": "Resource not accessible by integration",
+        }
+    ],
+}
+
+
+def queue_of(method):
+    configuration = {"mergeMethod": method}
+    return {"data": {"repository": {"mergeQueue": {"configuration": configuration}}}}
+
+
 def fake(answers):
     """A runner that answers by the last word of the command, and keeps the calls."""
     calls = []
@@ -37,6 +56,7 @@ def github(**changes):
         "repos/{owner}/{repo}": BUTTONS,
         "repos/{owner}/{repo}/rules/branches/main": [],
         "repos/{owner}/{repo}/branches/main": {"protected": True},
+        sd.QUEUE_QUERY: NO_QUEUE,
     } | changes
 
 
@@ -53,7 +73,8 @@ def test_github_facts_come_from_reads_only():
     assert facts.protected.value is True
     assert facts.merge_methods.value == ["squash", "merge", "rebase"]
     flags = {word for call in run.calls for word in call if word.startswith("-")}
-    assert flags <= {"--paginate", "--short"}
+    assert flags <= {"--paginate", "--short", "-F", "-f"}
+    assert sd.QUEUE_QUERY.startswith("query=query(")
 
 
 @pytest.mark.parametrize(
@@ -75,11 +96,65 @@ def test_github_facts_come_from_reads_only():
     ],
 )
 def test_rules_narrow_the_merge_methods(rule, expected):
-    assert sd.github_methods(sd.Fact(BUTTONS), sd.Fact([rule])).value == expected
+    queue = sd.Fact("none")
+    fact = sd.github_methods(sd.Fact(BUTTONS), sd.Fact([rule]), queue)
+    assert fact.value == expected
+
+
+@pytest.mark.parametrize("method", ["squash", "merge", "rebase"])
+def test_a_queue_that_no_rule_names_narrows_the_merge_methods(method):
+    facts, run = read(github(**{sd.QUEUE_QUERY: queue_of(method.upper())}))
+    assert facts.merge_methods.value == [method]
+    assert "b=main" in next(call for call in run.calls if "graphql" in call)
+
+
+def test_a_queue_that_hides_its_method_leaves_the_methods_unknown():
+    refused = sd.Done(1, json.dumps(HIDDEN_QUEUE), "gh: Resource not accessible")
+    facts, _ = read(github(**{sd.QUEUE_QUERY: refused}))
+    assert facts.merge_methods.value is None
+    assert "main has a merge queue" in facts.merge_methods.unknown
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        sd.Done(1, "", "no answer"),
+        sd.Done(1, json.dumps(NO_QUEUE), "no answer"),
+        sd.Done(0, "<html>"),
+        NO_QUEUE | {"errors": [{"type": "FORBIDDEN"}]},
+        {"data": {"repository": None}},
+        {"data": {"repository": {}}},
+        {"data": {"repository": {"mergeQueue": "odd"}}},
+        {"message": "odd"},
+        [],
+    ],
+)
+def test_an_unread_queue_is_not_no_queue(answer):
+    facts, _ = read(github(**{sd.QUEUE_QUERY: answer}))
+    assert facts.merge_methods.value is None
+    assert "cannot tell whether main has a merge queue" in facts.merge_methods.unknown
+
+
+def test_a_queue_that_a_rule_names_is_not_asked_about_again():
+    path = "repos/{owner}/{repo}/rules/branches/main"
+    rule = {"type": "merge_queue", "parameters": {"merge_method": "REBASE"}}
+    facts, run = read(github(**{path: [rule], sd.QUEUE_QUERY: sd.Done(1, "")}))
+    assert facts.merge_methods.value == ["rebase"]
+    assert not any("graphql" in call for call in run.calls)
+
+
+def test_a_queue_rule_without_a_method_leaves_the_methods_unknown():
+    fact = sd.github_methods(
+        sd.Fact(BUTTONS), sd.Fact([{"type": "merge_queue"}]), sd.Fact("none")
+    )
+    assert fact.value is None
+    assert "merge queue" in fact.unknown
 
 
 def test_a_token_that_cannot_see_the_buttons_leaves_them_unknown():
-    fact = sd.github_methods(sd.Fact({"default_branch": "main"}), sd.Fact([]))
+    fact = sd.github_methods(
+        sd.Fact({"default_branch": "main"}), sd.Fact([]), sd.Fact("none")
+    )
     assert fact.value is None
     assert "token" in fact.unknown
 

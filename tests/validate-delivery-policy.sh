@@ -34,12 +34,14 @@ command cat >"$SANDBOX/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$ANSWERS/log"
 for last in "$@"; do :; done
+case "$*" in "api graphql "*) last=graphql ;; esac
 case "$last" in
+    graphql) f=queue ;;
     */rules/branches/*) f=rules ;;
     */merge_requests/*) f=mr ;;
     *) f=repo ;;
 esac
-[ -f "$ANSWERS/$f" ] && cat "$ANSWERS/$f"
+[ -f "$ANSWERS/$f" ] && cat "$ANSWERS/$f" && [ ! -f "$ANSWERS/$f.fails" ]
 STUB
 command cp "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
 command chmod +x "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
@@ -57,9 +59,12 @@ base() {
     g remote add origin "${2:-https://github.com/acme/widgets.git}"
 }
 # github SQUASH MERGE REBASE [RULES] — the repo's merge buttons, and the branch's rules.
+# GraphQL knows of no merge queue.
 github() {
     command printf '{"allow_squash_merge":%s,"allow_merge_commit":%s,"allow_rebase_merge":%s}\n' "$1" "$2" "$3" >"$ANSWERS/repo"
     command printf '%s\n' "${4:-[]}" >"$ANSWERS/rules"
+    command printf '{"data":{"repository":{"mergeQueue":null}}}' >"$ANSWERS/queue"
+    command rm -f "$ANSWERS/queue.fails"
 }
 gitlab() { # MERGE_METHOD SQUASH_OPTION
     command printf '{"merge_method":"%s","squash_option":"%s"}\n' "$1" "$2" >"$ANSWERS/repo"
@@ -185,6 +190,46 @@ test_github_methods() {
     allowed "linear history allows a rebase" rebase --rebase
 }
 
+# The rules leave out a queue from classic branch protection; GraphQL has it (#1943).
+test_a_queue_that_no_rule_names() {
+    local body m
+    for m in squash merge rebase; do
+        base "[merge]\nmethod = \"$m\"\n"
+        github true true true
+        command printf '{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"%s"}}}}}' \
+            "$(command printf '%s' "$m" | command tr '[:lower:]' '[:upper:]')" >"$ANSWERS/queue"
+        method
+        allowed "a classic queue that also uses $m" "$m" "--$m"
+    done
+    base '[merge]\nmethod = "merge"\n'
+    method
+    refused 1 "a classic queue with another method" "merge.method = \"merge\"" "merge queue on main uses: rebase"
+    assert_contains "$(command cat "$ANSWERS/log")" "-f b=main " "the queue of that branch"
+    # What an app token got for bevyengine/bevy on 2027-01-01; gh exits 1.
+    command printf '%s' '{"data":{"repository":{"mergeQueue":{"configuration":null}}},"errors":[{"type":"FORBIDDEN","path":["repository","mergeQueue","configuration"],"message":"Resource not accessible by integration"}]}' >"$ANSWERS/queue"
+    : >"$ANSWERS/queue.fails"
+    method
+    refused 3 "a queue whose method is hidden" "main has a GitHub merge queue" "may not read how it merges"
+    command printf '{"data":{"repository":{"mergeQueue":null}}}' >"$ANSWERS/queue"
+    method
+    refused 3 "gh fails, and prints no queue" "a merge queue on main is not usable"
+    command rm -f "$ANSWERS/queue.fails"
+    for body in '{"data":{"repository":{"mergeQueue":null}},"errors":[{"type":"FORBIDDEN"}]}' '{"data":{"repository":null}}' \
+        '{"data":{"repository":{}}}' '{"message":"x"}' '<html>proxy</html>' ''; do
+        command printf '%s' "$body" >"$ANSWERS/queue"
+        method
+        refused 3 "a queue answer of '$body'" "a merge queue on main is not usable"
+    done
+    command rm -f "$ANSWERS/queue"
+    method
+    refused 3 "gh fails on the queue" "a merge queue on main is not usable"
+    # A rule that names the queue is enough, for a token that GraphQL would refuse.
+    command printf '[{"type":"merge_queue","parameters":{"merge_method":"MERGE"}}]' >"$ANSWERS/rules"
+    method
+    allowed "a queue that a rule names" merge --merge
+    assert_not_contains "$(command cat "$ANSWERS/log")" graphql "GraphQL is not asked"
+}
+
 test_the_rules_of_that_branch() {
     base '[merge]\nmethod = "squash"\n'
     g update-ref refs/remotes/origin/release/1.x HEAD
@@ -192,6 +237,7 @@ test_the_rules_of_that_branch() {
     ask merge-method --base origin/release/1.x
     allowed "a base with a slash" squash --squash
     assert_contains "$(command cat "$ANSWERS/log")" "rules/branches/release%2F1.x" "its name is encoded"
+    assert_contains "$(command cat "$ANSWERS/log")" "-f b=release/1.x " "but not for GraphQL"
 }
 
 test_gitlab_methods() {
@@ -332,6 +378,7 @@ run_test test_routes "each policy's routes"
 run_test test_the_base_decides_not_the_checkout "the base branch decides, not the checkout"
 run_test test_unset_method_is_todays "no merge.method: today's behaviour"
 run_test test_github_methods "GitHub: allowed and refused methods"
+run_test test_a_queue_that_no_rule_names "GitHub: a queue from classic branch protection"
 run_test test_the_rules_of_that_branch "GitHub: the rules of that branch"
 run_test test_gitlab_methods "GitLab: allowed and refused methods"
 run_test test_an_unread_forge_is_no_answer "an unread forge is not 'allowed'"

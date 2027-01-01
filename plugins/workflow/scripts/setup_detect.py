@@ -1,7 +1,8 @@
 """setup_detect: what librarian-setup can find out about a repo and its host (#1385).
 
-Read-only: every forge call is a GET, and nothing here writes a file. A fact that
-cannot be read is unknown, with the cause. It is never replaced by a guess.
+Read-only: every forge call is a GET or a GraphQL query, and nothing here writes a
+file. A fact that cannot be read is unknown, with the cause. It is never replaced by a
+guess.
 """
 
 from __future__ import annotations
@@ -25,6 +26,11 @@ CODEOWNERS = (
     ".github/CODEOWNERS",
     ".gitlab/CODEOWNERS",
     "docs/CODEOWNERS",
+)
+# delivery-policy.sh asks the same.
+QUEUE_QUERY = (
+    "query=query($o:String!,$n:String!,$b:String!){repository(owner:$o,name:$n)"
+    "{mergeQueue(branch:$b){configuration{mergeMethod}}}}"
 )
 LEGACY_YAML = ("ci-tiering.yml", "ci-wait.yml", "pre-review.yml")
 
@@ -186,8 +192,50 @@ def parameters(rule: dict) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def github_methods(repo: Fact, rules: Fact) -> Fact:
-    """The methods that the repo's buttons and the branch's rules all allow."""
+def has_queue_rule(rules: Fact) -> bool:
+    found = rules.value if isinstance(rules.value, list) else []
+    return any(rule.get("type") == "merge_queue" for rule in found)
+
+
+def member(value: object, name: str) -> object:
+    return value.get(name) if isinstance(value, dict) else None
+
+
+def unruled_queue(run: Runner, branch: str) -> Fact:
+    """How BRANCH's merge queue merges, or "none" if it has no queue.
+
+    The branch's rules leave out a queue that classic protection sets up (#1943).
+    """
+    names = ["-F", "o={owner}", "-F", "n={repo}", "-f", f"b={branch}"]
+    done = run(["gh", "api", "graphql", *names, "-f", QUEUE_QUERY])
+    # gh fails when one field is refused, yet prints the rest.
+    try:
+        answer = json.loads(done.out)
+    except ValueError:
+        answer = None
+    repo = member(member(answer, "data"), "repository")
+    queue = member(repo, "mergeQueue")
+    if isinstance(queue, dict):
+        method = member(queue.get("configuration"), "mergeMethod")
+        if isinstance(method, str) and method:
+            return Fact(method.lower())
+        return Fact(
+            None,
+            f"{branch} has a merge queue, but this token cannot read how it merges",
+        )
+    # A refused queue is null too, and then the answer has errors.
+    asked = isinstance(repo, dict) and "mergeQueue" in repo and queue is None
+    if asked and done.rc == 0 and not member(answer, "errors"):
+        return Fact("none")
+    cause = why(done) if done.rc != 0 else "the answer is not usable"
+    return Fact(None, f"gh cannot tell whether {branch} has a merge queue: {cause}")
+
+
+def github_methods(repo: Fact, rules: Fact, queue: Fact) -> Fact:
+    """The methods that the repo's buttons and the branch's rules all allow.
+
+    QUEUE is unruled_queue's answer. It counts only when no rule names a queue.
+    """
     if not isinstance(repo.value, dict):
         return repo
     if not isinstance(rules.value, list):
@@ -199,6 +247,11 @@ def github_methods(repo: Fact, rules: Fact) -> Fact:
     if not all(isinstance(button, bool) for button in buttons):
         return Fact(None, "this token cannot read the repo's merge settings")
     allowed = [m for m, on in zip(METHODS, buttons, strict=True) if on]
+    if not has_queue_rule(rules):
+        if queue.value is None:
+            return queue
+        if queue.value != "none":
+            allowed = [m for m in allowed if m == queue.value]
     for rule in rules.value:
         kind, given = rule.get("type"), parameters(rule)
         if kind == "pull_request":
@@ -206,8 +259,10 @@ def github_methods(repo: Fact, rules: Fact) -> Fact:
             if isinstance(only, list):
                 allowed = [m for m in allowed if m in only]
         elif kind == "merge_queue":
-            queue = str(given.get("merge_method")).lower()
-            allowed = [m for m in allowed if m == queue]
+            method = given.get("merge_method")
+            if not isinstance(method, str):
+                return Fact(None, "the merge queue's rule does not say how it merges")
+            allowed = [m for m in allowed if m == method.lower()]
         elif kind == "required_linear_history":
             allowed = [m for m in allowed if m != "merge"]
     return Fact(allowed)
@@ -250,7 +305,10 @@ def read_github(run: Runner, facts: Facts, base_ref: str = "") -> None:
             if isinstance(on, bool)
             else Fact(None, "the answer does not say whether the branch is protected")
         )
-    facts.merge_methods = github_methods(repo, facts.rules)
+    queue = Fact(None, "a rule names the merge queue")
+    if not has_queue_rule(facts.rules):
+        queue = unruled_queue(run, str(branch.value))
+    facts.merge_methods = github_methods(repo, facts.rules, queue)
 
 
 def read_gitlab(run: Runner, facts: Facts, base_ref: str = "") -> None:

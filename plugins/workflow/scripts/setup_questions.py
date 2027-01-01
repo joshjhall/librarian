@@ -159,8 +159,9 @@ def merge_method(facts: Facts, current: Mapping[str, Value]) -> Question:
             ask,
             list(METHOD_TEXT.items()),
             None,
-            "No recommendation: which methods the forge allows could not be read. One"
-            " that it does not allow stops every merge.",
+            "No recommendation: which methods the forge allows could not be read"
+            f" ({facts.merge_methods.unknown}). One that it does not allow stops every"
+            " merge.",
         )
     options = [(name, METHOD_TEXT[name]) for name in allowed]
     if not allowed:

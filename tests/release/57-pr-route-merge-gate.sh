@@ -281,7 +281,14 @@ test_a_merge_queue_may_not_squash() {
             command printf '%s\n' "$queue" >"$sb.d/queue"
             extra_pair "$sb"
             pr_release "$sb" --finish 1.2.4
-            waits_for_a_human "$sb" "  $REMOVED remove it" "'$method': the forge says '$queue'"
+            if [ -z "$method" ]; then
+                waits_for_a_human "$sb" "  $REMOVED remove it" "the forge says '$queue'"
+                continue
+            fi
+            # A configured method is checked against the queue before the commits are (#1943).
+            assert_exit 1 "$RC" "'$method': the forge says '$queue': $OUT"
+            assert_contains "$OUT" "cannot merge https://x/7 with the repo's merge method" "'$method': '$queue': says why"
+            assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "'$method': '$queue': is not merged"
         done
         waiting_release sb "$method"
         : >"$sb.d/forge_answers"

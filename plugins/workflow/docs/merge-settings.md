@@ -100,8 +100,10 @@ fetched, so a PR cannot loosen its own policy (#1386).
 - `merge.method` is `squash`, `merge` or `rebase`. Before a merge it is checked against
   what the forge allows: on GitHub the repo's merge buttons and the branch's rulesets,
   on GitLab the project's merge method and squash option. A mismatch stops the merge and
-  names both. GitHub's classic branch protection is not read; GitHub then refuses the
-  merge itself.
+  names both. A merge queue counts however it was set up. If the token may not read how
+  that queue merges, as with an app token and a queue from classic branch protection, the
+  merge stops too (#1943). Nothing else in classic protection is read; GitHub then refuses
+  the merge itself.
 - GitLab merges by the project's own method, so there `merge` means `merge` or
   `rebase_merge`, and `rebase` means `ff`. Both are refused for an MR with squashing on.
 - Unset, `merge.method` is squash on GitHub and each MR's own setting on GitLab.
