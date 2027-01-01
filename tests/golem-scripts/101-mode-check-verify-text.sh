@@ -77,6 +77,12 @@ _pane_composer() {
 #   paint        the submit paints "\$sb/after.txt" (a test-built queued pane)
 #   stale        the typed payload sits beside a STALE Queued line from an
 #                earlier message, and the composer never empties
+#
+# It also plants a `sleep` that returns at once (#1862): the script waits 1s around
+# every Enter, and the stub pane repaints instantly, so waiting proves nothing here.
+# Both stubs append to "\$sb/events.log" (`capture`, `payload`, `enter`,
+# `sleep <args>`), which is how test_mode_verify_text_waits_around_each_enter pins
+# the waits the cases no longer sit through.
 plant_text_tmux() {
     local sb="$1" panefile="$2" needed="$3" mode="${4:-normal}"
     command mkdir -p "$sb/bin"
@@ -87,6 +93,7 @@ plant_text_tmux() {
 case "\$1" in
     ls) printf '%s: 1 windows\n' '$(sb_session "$sb" 7)' ;;
     capture-pane)
+        echo capture >>"$sb/events.log"
         # Numbered reads (#1476): "\$sb/capfail-at" fails read N (a transient
         # capture error); "\$sb/rm-at" (N, then a path) deletes the path DURING
         # read N, after that read's own caller has already loaded it.
@@ -105,6 +112,7 @@ case "\$1" in
         printf '%s\n' "\$*" >>"$sb/send-keys.log"
         case "\$*" in
             *-l*)
+                echo payload >>"$sb/events.log"
                 case "$mode" in
                     swallow) ;;
                     unknown-stale)
@@ -122,6 +130,7 @@ case "\$1" in
                 esac
                 ;;
             *Enter*)
+                echo enter >>"$sb/events.log"
                 n=\$(( \$(command cat "$sb/submits") + 1 ))
                 printf '%s\n' "\$n" >"$sb/submits"
                 if [ "\$n" -ge "$needed" ]; then
@@ -145,7 +154,11 @@ case "\$1" in
 esac
 exit 0
 EOF
-    command chmod +x "$sb/bin/tmux"
+    command cat >"$sb/bin/sleep" <<EOF
+#!/usr/bin/env bash
+echo "sleep \$*" >>"$sb/events.log"
+EOF
+    command chmod +x "$sb/bin/tmux" "$sb/bin/sleep"
 }
 
 # THE REPORTED BUG (#974): the first Enter does not submit. The relay must notice
@@ -180,6 +193,22 @@ test_mode_verify_text_splits_payload_from_submit() {
     assert_contains "$payload_line" "OPERATOR DIRECTIVE" "the payload went out literally (-l)"
     assert_not_contains "$payload_line" "Enter" \
         "the payload send carries NO Enter — combined, the CR is read as a newline, not a submit"
+}
+
+# THE WAITS (#1862). The stub `sleep` keeps the other cases fast, so this one pins
+# what production does: 1s after the payload, so the Enter is its own read, and 1s
+# after EVERY Enter, so the re-scrape does not race the repaint. Order matters as
+# much as length: a wait moved after the capture would protect nothing.
+test_mode_verify_text_waits_around_each_enter() {
+    local sb
+    new_sandbox sb
+    _pane_composer "" >"$sb/pane.txt"
+    plant_text_tmux "$sb" "$sb/pane.txt" 2
+    run_mode_check "$sb" verify-text 7 "OPERATOR DIRECTIVE: ship it"
+    assert_exit 0 "$RUN_RC" "the directive is submitted on the second Enter"
+    assert_equals "payload|sleep 1|enter|sleep 1|capture|enter|sleep 1|capture|" \
+        "$(command sed -n '/^payload$/,$p' "$sb/events.log" | command tr '\n' '|')" \
+        "1s after the payload, and 1s between every Enter and the read that checks it"
 }
 
 # A composer that never empties must FAIL LOUD after the bound, not spin and not
