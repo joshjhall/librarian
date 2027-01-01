@@ -330,8 +330,9 @@ iteration counter by hand.
 
     If `.claude/tmp/.gitignore` does not exist, `Write` it with the one line `*`.
     Then `Write` this one line to `.claude/tmp/dead-end-notify-{N}.json`. In the
-    check name, write each `"` as `\"` and each `\` as `\\`: the hook cannot read
-    broken JSON, and would report a plain permission gate instead.
+    check name, write each `"` as `\"`, each `\` as `\\`, and each tab or other
+    control character as a space: the hook cannot read broken JSON, and would report
+    a plain permission gate instead.
 
     ```json
     {"message":"DEAD-END: CI check {check} red after ci-fixer cap — see summary"}

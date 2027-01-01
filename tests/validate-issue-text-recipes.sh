@@ -321,36 +321,48 @@ rm -f .claude/tmp/dead-end-notify-{N}.json" "$(scratch_commands "$path")" \
         "the recipe writes the payload with the Write tool"
     assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
         "the recipe ignores the scratch directory before writing to it"
-    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'write each `"` as `\"` and each `\` as `\\`')" \
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'write each `"` as `\"`, each `\` as `\\`, and each tab or other control character as a space')" \
         "the recipe escapes the characters that would break the JSON"
     command printf '%s\n' "  printf '%s' '{\"message\":\"DEAD-END: CI check {check} red\"}' \\" \
         '    | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
     assert_contains "$(notify_commands "$f")" "{check}" "the check sees the old piped spelling"
 }
 
-# notify_text_tokens <file>: the placeholders in its feed commands that are not a
-# number or a path.
-notify_text_tokens() {
-    notify_commands "$1" | command sed 's/[$]{CLAUDE_PLUGIN_ROOT}//g' |
-        command grep -oE '[{][A-Za-z_ -]+[}]|<[a-z][^>]*>|[$`]' |
-        command grep -vxF -e '{N}' -e '{cap}' -e '<skill-base-dir>' || true
+# feed_commands <file>: its feed commands. A code span that holds only the hook's path
+# is a prose mention, so it is dropped; a span with a space in it is a command.
+feed_commands() {
+    local copy="$WORKDIR/feed-copy.md"
+    command sed 's/`[^` ]*golem-notify[.]sh`//g' "$1" >"$copy"
+    notify_commands "$copy"
 }
 
-# Every other feed recipe in the plugin, including one added later (#1949).
-test_no_feed_command_carries_text() {
-    local f="$WORKDIR/feed-cmd.md" path seen=0
+# Every feed command in the plugin must be one of these. An exact list, because a
+# pattern for unsafe ones misses spellings (#1949). The review dead-end is piped, and
+# is safe because {cap} is a number.
+REVIEW_DEAD_END="printf '%s' '{\"message\":\"DEAD-END: review still blocking after {cap} cycles — see summary\"}'    | <skill-base-dir>/../../hooks/golem-notify.sh"
+test_every_feed_command_is_known() {
+    local f="$WORKDIR/feed-cmd.md" path all="" known line
+    known="$(command printf '%s\n' "$NOTIFY_RECIPE" "$DEAD_END_RECIPE" "$REVIEW_DEAD_END" | LC_ALL=C sort)"
     while IFS= read -r path; do
-        # A prose mention in a code span is not a command.
-        command sed 's/`[^`]*golem-notify[.]sh`//g' "$path" >"$f"
-        [ -z "$(notify_commands "$f")" ] || seen=$((seen + 1))
-        assert_equals "" "$(notify_text_tokens "$f")" "${path#"$PLUGINS"/} puts no text in a feed command"
+        all="$all$(feed_commands "$path")
+"
     done <<EOF
 $(command grep -rlF --include='*.md' 'hooks/golem-notify.sh' "$PLUGINS/workflow")
 EOF
-    assert_equals "yes" "$([ "$seen" -ge 3 ] && echo yes)" "the scan read the three known recipes (saw $seen)"
-    command printf '%s\n' "printf '%s' '{\"message\":\"DEAD-END: {check}\"}' \\" \
-        '  | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
-    assert_equals "{check}" "$(notify_text_tokens "$f")" "fires on a check name in a piped payload"
+    assert_equals "$known" "$(command printf '%s' "$all" | command sed '/^$/d' | LC_ALL=C sort)" \
+        "the workflow plugin holds only the three known feed commands"
+    # Each unsafe spelling must be reported as a command that is not on the list.
+    while IFS= read -r line; do
+        command printf '%b\n' "$line" >"$f"
+        assert_not_empty "$(feed_commands "$f" | command grep -vxF -e "$known" || true)" "fires on: $line"
+    done <<'EOF'
+printf '%s' '{"message":"DEAD-END: {check}"}' \\\n  | <skill-base-dir>/../../hooks/golem-notify.sh
+printf '%s' '{"message":"DEAD-END: {check}"}' |\n  <skill-base-dir>/../../hooks/golem-notify.sh
+<skill-base-dir>/../../hooks/golem-notify.sh <<'END'\n{"message":"DEAD-END: {check}"}\nEND
+run `printf '%s' '{"message":"{job.name2}"}' | <skill-base-dir>/../../hooks/golem-notify.sh` now
+EOF
+    command printf '%s\n' 'the hook (`.claude/hooks/golem-notify.sh`) classifies it' >"$f"
+    assert_equals "" "$(feed_commands "$f")" "a prose mention is not a command"
 }
 
 # The pins above do not prove the template is valid JSON, and the hook reports broken JSON
@@ -595,7 +607,7 @@ run_test test_planning_comments_come_from_a_file "the planning recipes post comm
 run_test test_escalation_feed_line_comes_from_a_file "the escalation feed line comes from a file"
 run_test test_escalation_payload_reaches_the_feed "the escalation payload reaches the feed"
 run_test test_ci_dead_end_comes_from_a_file "the CI dead-end feed line comes from a file"
-run_test test_no_feed_command_carries_text "no feed command carries text"
+run_test test_every_feed_command_is_known "every feed command is a known one"
 run_test test_ci_dead_end_payload_reaches_the_feed "the CI dead-end payload reaches the feed"
 run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
