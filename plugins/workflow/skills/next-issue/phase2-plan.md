@@ -147,6 +147,9 @@ call (see SKILL.md `## Autonomy Levels` and `autonomy.md`).
      traceability. **Never put the plan in the command, even in quotes**: a
      backtick or `$(...)` in it would run as shell (#1915).
 
+     If `.claude/tmp/.gitignore` does not exist, `Write` it with the one line `*`,
+     so a file left by a failed post is never committed.
+
      With the `Write` tool, write the plan to `.claude/tmp/plan-comment-{N}.md`
      (an absolute path, so put the current directory in front). If it refuses
      because an earlier run left the file, `Read` it, then write again. On GitLab,

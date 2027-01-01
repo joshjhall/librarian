@@ -56,16 +56,21 @@ ALLOWED='{dir}
 <label>
 <category-label>'
 
-# inline_text <file>: every command line, with `\` continuations joined, that takes
-# issue text as an argument. A short flag counts only on a gh/glab issue command,
-# because `mktemp -d` is fine.
-inline_text() {
+# join_continuations <file>: the file, with each `\` continuation on one line.
+join_continuations() {
     command awk '
         { line = line $0 }
         /\\$/ { sub(/\\$/, " ", line); next }
         { print line; line = "" }
         END { if (line != "") print line }
-    ' "$1" | command awk '
+    ' "$1"
+}
+
+# inline_text <file>: every command line, with `\` continuations joined, that takes
+# issue text as an argument. A short flag counts only on a gh/glab issue command,
+# because `mktemp -d` is fine.
+inline_text() {
+    join_continuations "$1" | command awk '
         /(^|[^[:alnum:]_-])--(title|body|description|message)([^[:alnum:]_-]|$)/ { print; next }
         /(^|[^[:alnum:]_])(title|body|description|message)=([^@]|$)/ { print; next }
         /(gh|glab) (issue|pr|mr) / && /[[:space:]]-[tbdm]([^[:alnum:]_-]|$)/ { print }
@@ -217,13 +222,21 @@ test_premise_titles_come_from_a_file() {
     done
 }
 
-# comment_commands <file>: every line that posts an issue comment, unindented.
+# comment_commands <file>: every command that posts an issue comment, unindented, with
+# continuations joined so a split command is still seen.
 comment_commands() {
-    command awk '
+    join_continuations "$1" | command awk '
         /(gh|glab) issue (comment|note)/ || /(gh|glab) api .*\/(comments|notes)/ {
             sub(/^[[:space:]]+/, ""); print
         }
-    ' "$1"
+    '
+}
+
+# notify_commands <file>: the same, for every command that runs the feed hook.
+notify_commands() {
+    join_continuations "$1" | command awk '
+        /hooks\/golem-notify\.sh/ { sub(/^[[:space:]]+/, ""); print }
+    '
 }
 
 # comment_recipes <body-file>: the only comment commands a planning recipe may hold.
@@ -244,6 +257,8 @@ test_planning_comments_come_from_a_file() {
         assert_equals "yes" "$(has_fixed "$path" "With the \`Write\` tool, write")" \
             "$f writes the comment with the Write tool"
         assert_equals "yes" "$(has_fixed "$path" "rm -f $body")" "$f removes $body"
+        assert_equals "yes" "$(has_fixed "$path" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
+            "$f ignores the scratch directory before writing to it"
         # Joined onto one line, because the sentence wraps.
         command tr -s ' \n' ' ' <"$path" >"$WORKDIR/joined.md"
         assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
@@ -253,6 +268,20 @@ test_planning_comments_come_from_a_file() {
 phase2-plan.md|.claude/tmp/plan-comment-{N}.md
 escalation-protocol.md|.claude/tmp/escalation-comment-{N}.md
 EOF
+}
+
+# The feed line carries the one-line decision, so it has the same risk (#1915).
+NOTIFY_RECIPE='<skill-base-dir>/../../hooks/golem-notify.sh < .claude/tmp/escalation-notify-{N}.json'
+test_escalation_feed_line_comes_from_a_file() {
+    local path="$PLUGINS/workflow/skills/next-issue/escalation-protocol.md" f="$WORKDIR/notify.md"
+    assert_equals "$NOTIFY_RECIPE" "$(notify_commands "$path")" \
+        "the feed hook reads its payload only from a file"
+    assert_equals "yes" "$(has_fixed "$path" 'rm -f .claude/tmp/escalation-notify-{N}.json')" \
+        "the recipe removes the payload file"
+    command printf '%s\n' "  printf '%s' '{\"message\":\"ESCALATION: <one-line decision>\"}' \\" \
+        '    | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
+    assert_contains "$(notify_commands "$f")" "<one-line decision>" \
+        "the check sees the old piped spelling"
 }
 
 # Add each inline spelling to the recipe. The comparison must see it.
@@ -277,6 +306,12 @@ gh issue comment {N} --body-file x.md --body "$(cat x.md)"
 gh api repos/{owner}/{repo}/issues/{N}/comments -f body="..."
 glab api projects/:id/issues/{N}/notes -f body="..."
 EOF
+    {
+        comment_recipes x.md
+        command printf '%s\n' 'gh api \' '  repos/{owner}/{repo}/issues/{N}/comments -F body=@other.md'
+    } >"$f"
+    assert_equals "differs" "$([ "$want" = "$(comment_commands "$f")" ] || echo differs)" \
+        "fires on a command split over two lines"
 }
 
 # Without the Write tool the agent could only build the files through the shell.
@@ -394,6 +429,7 @@ run_test test_live_files_take_no_inline_text "the four files take no inline titl
 run_test test_live_files_post_from_files "the four files create and edit issues from files"
 run_test test_premise_titles_come_from_a_file "the planning recipes check a title from a file"
 run_test test_planning_comments_come_from_a_file "the planning recipes post comments from a file"
+run_test test_escalation_feed_line_comes_from_a_file "the escalation feed line comes from a file"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
 run_test test_guard_allows_the_agent_recipes "bash-guard allows both agents' recipes"
