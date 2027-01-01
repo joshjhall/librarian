@@ -243,7 +243,7 @@ notify_commands() {
 # other than as a bare code span in prose. Fences are not parsed, so none can hide one.
 scratch_commands() {
     join_continuations "$1" | command sed -E 's/`[.]claude\/tmp\/[^` ]*`//g' | command awk '
-        /(plan-comment|escalation-comment|escalation-notify)-/ {
+        /(plan-comment|escalation-comment|escalation-notify|premise-title)[-.]/ {
             sub(/^[[:space:]]+/, ""); print
         }
     '
@@ -289,6 +289,12 @@ test_escalation_feed_line_comes_from_a_file() {
     assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
         'Then `Write` this one line to `.claude/tmp/escalation-notify-{N}.json`')" \
         "the recipe writes the payload with the Write tool"
+    assert_equals "yes" "$(has_fixed "$path" '{"message":"ESCALATION: [{GATE_ID}] ')" \
+        "the payload keeps the prefix and the gate id that its readers parse"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        "issue comment posted with step 3's from-file recipe")" "the L4 path uses the from-file recipe"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        'using the from-file recipes in steps 2 and 3 above')" "a dead-end uses the from-file recipes"
     command printf '%s\n' "  printf '%s' '{\"message\":\"ESCALATION: <one-line decision>\"}' \\" \
         '    | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
     assert_contains "$(notify_commands "$f")" "<one-line decision>" \
@@ -300,14 +306,18 @@ test_escalation_feed_line_comes_from_a_file() {
 test_scratch_files_are_not_written_by_the_shell() {
     local dir="$PLUGINS/workflow/skills/next-issue" f="$WORKDIR/scratch.md" want line
     local plan='.claude/tmp/plan-comment-{N}.md' esc='.claude/tmp/escalation-comment-{N}.md'
+    local title='<skill-base-dir>/../../scripts/premise-check.sh exists --title-file .claude/tmp/premise-title.txt'
     want="$(comment_recipes "$plan" && echo "rm -f $plan")"
     assert_equals "$want" "$(scratch_commands "$dir/phase2-plan.md")" \
         "phase2-plan.md only posts and removes its scratch file"
     assert_equals "$(
-        command printf '%s\n' "$NOTIFY_RECIPE" 'rm -f .claude/tmp/escalation-notify-{N}.json'
+        command printf '%s\n' "$title" 'rm -f .claude/tmp/premise-title.txt' \
+            "$NOTIFY_RECIPE" 'rm -f .claude/tmp/escalation-notify-{N}.json'
         comment_recipes "$esc" && echo "rm -f $esc"
     )" "$(scratch_commands "$dir/escalation-protocol.md")" \
-        "escalation-protocol.md only sends, posts and removes its scratch files"
+        "escalation-protocol.md only checks, sends, posts and removes its scratch files"
+    assert_equals "\`$title\`." "$(scratch_commands "$dir/plan-sizing.md")" \
+        "plan-sizing.md only checks its scratch file"
     while IFS= read -r line; do
         command printf '%s\n' "$line" >"$f"
         assert_equals "$line" "$(scratch_commands "$f")" "fires on: $line"
@@ -315,6 +325,7 @@ test_scratch_files_are_not_written_by_the_shell() {
 printf '%s' '{"message":"<one-line decision>"}' > .claude/tmp/escalation-notify-{N}.json
 cat > .claude/tmp/plan-comment-{N}.md <<'END'
 echo "..." | tee .claude/tmp/escalation-comment-{N}.md
+printf '%s' '<title>' > .claude/tmp/premise-title.txt
 run `printf '%s' '...' > .claude/tmp/plan-comment-{N}.md` first
 EOF
     command printf '%s\n' "printf '%s' '...' \\" '  > .claude/tmp/plan-comment-{N}.md' >"$f"
