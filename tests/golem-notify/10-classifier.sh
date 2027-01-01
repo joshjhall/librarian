@@ -64,6 +64,21 @@ test_classifier_dead_end() {
         "dead-end" "DEAD-END: prefix"
 }
 
+# A dead-end names a CI check, so its text can hold an idle phrase. Idle is not in the
+# BLOCKED set, so the marker must win or the golem's block is hidden (#1949).
+test_classifier_marker_beats_idle_phrase() {
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (classifier + JSON validation need jq)"
+        return 0
+    fi
+    assert_event '{"message":"DEAD-END: CI check waiting for input red"}' \
+        "dead-end" "DEAD-END: with the short idle phrase"
+    assert_event '{"message":"DEAD-END: CI check waiting for your input red"}' \
+        "dead-end" "DEAD-END: with the long idle phrase"
+    assert_event '{"message":"ESCALATION: retry while waiting for your input?"}' \
+        "escalation" "ESCALATION: with an idle phrase"
+}
+
 # A RESOLVED:-prefixed message (synthesized by golem-resolve.sh after the
 # orchestrator's send-keys plan-approval) classifies as `resolved` — the
 # explicit clearing kind that supersedes a stale gate on the next sweep (#422).

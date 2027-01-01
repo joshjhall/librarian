@@ -227,7 +227,9 @@ fi
 # notification surfaces (fail loud) rather than being silently dropped as idle.
 # The `dead-end`/`escalation`/`resolved` branches precede the `gate` default so
 # their markers win; `dead-end` is matched before `escalation` because it is the
-# more specific kind (a dead-end IS an escalation that also blocks L4).
+# more specific kind (a dead-end IS an escalation that also blocks L4). Both also
+# precede the `idle` arms: a dead-end carries a CI check name from the branch under
+# test, and one holding "waiting for input" would otherwise hide the block (#1949).
 #
 # `resolved:` and `reaped:` are anchored to the START of the (lower-cased)
 # message — a PREFIX match — while `dead-end:`/`escalation:` stay unanchored
@@ -264,10 +266,10 @@ fi
 # observes a live in-turn fork's modal overlay; the two channels agreeing is only
 # expected for the `ESCALATION:`-prefixed path, not for an in-turn fork.
 case "$(printf '%s' "$message" | "$TR" '[:upper:]' '[:lower:]')" in
-    *"waiting for your input"*) event="idle" ;;
-    *"waiting for input"*) event="idle" ;;
     *"dead-end:"*) event="dead-end" ;;
     *"escalation:"*) event="escalation" ;;
+    *"waiting for your input"*) event="idle" ;;
+    *"waiting for input"*) event="idle" ;;
     "resolved:"*) event="resolved" ;;
     "reaped:"*) event="reaped" ;;
     *) event="gate" ;;

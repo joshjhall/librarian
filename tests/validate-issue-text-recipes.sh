@@ -243,7 +243,7 @@ notify_commands() {
 # other than as a bare code span in prose. Fences are not parsed, so none can hide one.
 scratch_commands() {
     join_continuations "$1" | command sed -E 's/`[.]claude\/tmp\/[^` ]*`//g' | command awk '
-        /(plan-comment|escalation-comment|escalation-notify|premise-title)[-.]/ {
+        /(plan-comment|escalation-comment|escalation-notify|dead-end-notify|premise-title)[-.]/ {
             sub(/^[[:space:]]+/, ""); print
         }
     '
@@ -303,6 +303,68 @@ test_escalation_feed_line_comes_from_a_file() {
         "the check sees the old piped spelling"
 }
 
+# A check name comes from the branch under test, so the CI dead-end has the same risk (#1949).
+DEAD_END_RECIPE='<skill-base-dir>/../../hooks/golem-notify.sh < .claude/tmp/dead-end-notify-{N}.json'
+test_ci_dead_end_comes_from_a_file() {
+    local path="$PLUGINS/workflow/skills/ship-issue/ci-monitor-protocol.md" f="$WORKDIR/dead-end.md"
+    assert_equals "$DEAD_END_RECIPE" "$(notify_commands "$path")" \
+        "the feed hook reads the dead-end only from a file"
+    assert_equals "$DEAD_END_RECIPE
+rm -f .claude/tmp/dead-end-notify-{N}.json" "$(scratch_commands "$path")" \
+        "ci-monitor-protocol.md only sends and removes its scratch file"
+    assert_equals '{"message":"DEAD-END: CI check {check} red after ci-fixer cap — see summary"}' \
+        "$(command grep -F '{check}' "$path" | command sed 's/^ *//')" \
+        "the check name appears only in the payload"
+    command tr -s ' \n' ' ' <"$path" >"$WORKDIR/joined.md"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        'Then `Write` this one line to `.claude/tmp/dead-end-notify-{N}.json`')" \
+        "the recipe writes the payload with the Write tool"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
+        "the recipe ignores the scratch directory before writing to it"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'write each `"` as `\"`, each `\` as `\\`, and each tab or other control character as a space')" \
+        "the recipe escapes the characters that would break the JSON"
+    command printf '%s\n' "  printf '%s' '{\"message\":\"DEAD-END: CI check {check} red\"}' \\" \
+        '    | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
+    assert_contains "$(notify_commands "$f")" "{check}" "the check sees the old piped spelling"
+}
+
+# feed_commands <file>: its feed commands. A code span that holds only the hook's path
+# is a prose mention, so it is dropped; a span with a space in it is a command.
+feed_commands() {
+    local copy="$WORKDIR/feed-copy.md"
+    command sed 's/`[^` ]*golem-notify[.]sh`//g' "$1" >"$copy"
+    notify_commands "$copy"
+}
+
+# Every feed command in the plugin must be one of these. An exact list, because a
+# pattern for unsafe ones misses spellings (#1949). The review dead-end is piped, and
+# is safe because {cap} is a number.
+REVIEW_DEAD_END="printf '%s' '{\"message\":\"DEAD-END: review still blocking after {cap} cycles — see summary\"}'    | <skill-base-dir>/../../hooks/golem-notify.sh"
+test_every_feed_command_is_known() {
+    local f="$WORKDIR/feed-cmd.md" path all="" known line
+    known="$(command printf '%s\n' "$NOTIFY_RECIPE" "$DEAD_END_RECIPE" "$REVIEW_DEAD_END" | LC_ALL=C sort)"
+    while IFS= read -r path; do
+        all="$all$(feed_commands "$path")
+"
+    done <<EOF
+$(command grep -rlF --include='*.md' 'hooks/golem-notify.sh' "$PLUGINS/workflow")
+EOF
+    assert_equals "$known" "$(command printf '%s' "$all" | command sed '/^$/d' | LC_ALL=C sort)" \
+        "the workflow plugin holds only the three known feed commands"
+    # Each unsafe spelling must be reported as a command that is not on the list.
+    while IFS= read -r line; do
+        command printf '%b\n' "$line" >"$f"
+        assert_not_empty "$(feed_commands "$f" | command grep -vxF -e "$known" || true)" "fires on: $line"
+    done <<'EOF'
+printf '%s' '{"message":"DEAD-END: {check}"}' \\\n  | <skill-base-dir>/../../hooks/golem-notify.sh
+printf '%s' '{"message":"DEAD-END: {check}"}' |\n  <skill-base-dir>/../../hooks/golem-notify.sh
+<skill-base-dir>/../../hooks/golem-notify.sh <<'END'\n{"message":"DEAD-END: {check}"}\nEND
+run `printf '%s' '{"message":"{job.name2}"}' | <skill-base-dir>/../../hooks/golem-notify.sh` now
+EOF
+    command printf '%s\n' 'the hook (`.claude/hooks/golem-notify.sh`) classifies it' >"$f"
+    assert_equals "" "$(feed_commands "$f")" "a prose mention is not a command"
+}
+
 # The pins above do not prove the template is valid JSON, and the hook reports broken JSON
 # as a plain permission gate. So fill it in and send it through the real hook.
 # send_feed_payload <json>: the feed line the hook writes for it. `env -i` keeps a live
@@ -345,6 +407,32 @@ test_escalation_payload_reaches_the_feed() {
         "a quote in the decision loses the escalation, which is why the recipe bans it"
 }
 
+test_ci_dead_end_payload_reaches_the_feed() {
+    local path="$PLUGINS/workflow/skills/ship-issue/ci-monitor-protocol.md" template name escaped line
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (the hook only rejects broken JSON with jq)"
+        return 0
+    fi
+    template="$(command grep '^ *{"message":' "$path" | command sed 's/^ *//')"
+    name="it's \"x\" \\ \$(y)"
+    # The recipe's own rule: `\` as `\\` and `"` as `\"`.
+    escaped="$(command printf '%s' "$name" | command sed 's/[\\"]/\\&/g')"
+    line="$(send_feed_payload "${template%%"{check}"*}$escaped${template#*"{check}"}")"
+    assert_equals "dead-end" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "the hook reads the template as a dead-end"
+    assert_equals "DEAD-END: CI check $name red after ci-fixer cap — see summary" \
+        "$(command printf '%s' "$line" | command jq -r .message)" "the check name arrives unchanged"
+    line="$(send_feed_payload "${template%%"{check}"*}$name${template#*"{check}"}")"
+    assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "an unescaped name loses the dead-end, which is why the recipe escapes it"
+    # A tab is the control character a name is most likely to hold; the recipe writes a space.
+    for name in "a b:dead-end" "a$(command printf '\t')b:gate"; do
+        line="$(send_feed_payload "${template%%"{check}"*}${name%:*}${template#*"{check}"}")"
+        assert_equals "${name##*:}" "$(command printf '%s' "$line" | command jq -r .event)" \
+            "a raw tab loses the dead-end and a space keeps it"
+    done
+}
+
 # Posting from a file is no help if the shell built that file. The only commands that may
 # name one read it or remove it.
 test_scratch_files_are_not_written_by_the_shell() {
@@ -367,6 +455,7 @@ test_scratch_files_are_not_written_by_the_shell() {
         assert_equals "$line" "$(scratch_commands "$f")" "fires on: $line"
     done <<'EOF'
 printf '%s' '{"message":"<one-line decision>"}' > .claude/tmp/escalation-notify-{N}.json
+printf '%s' '{"message":"DEAD-END: {check}"}' > .claude/tmp/dead-end-notify-{N}.json
 cat > .claude/tmp/plan-comment-{N}.md <<'END'
 echo "..." | tee .claude/tmp/escalation-comment-{N}.md
 printf '%s' '<title>' > .claude/tmp/premise-title.txt
@@ -523,6 +612,9 @@ run_test test_premise_titles_come_from_a_file "the planning recipes check a titl
 run_test test_planning_comments_come_from_a_file "the planning recipes post comments from a file"
 run_test test_escalation_feed_line_comes_from_a_file "the escalation feed line comes from a file"
 run_test test_escalation_payload_reaches_the_feed "the escalation payload reaches the feed"
+run_test test_ci_dead_end_comes_from_a_file "the CI dead-end feed line comes from a file"
+run_test test_every_feed_command_is_known "every feed command is a known one"
+run_test test_ci_dead_end_payload_reaches_the_feed "the CI dead-end payload reaches the feed"
 run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
