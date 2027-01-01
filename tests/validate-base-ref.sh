@@ -40,12 +40,14 @@ STUB
 command cp "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
 command chmod +x "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
 
+toml() { command printf 'schema_version = 1\n[branch]\nbase_ref = "%s"\n' "$1"; } # BASE_REF
+
 # repo REMOTE_URL [BASE_REF] — a new repo, with branch.base_ref in librarian.toml if given.
 repo() {
     command rm -rf "$REPO" "$ANSWERS/pr"
     command git init -q "$REPO"
     command git -C "$REPO" remote add origin "$1"
-    [ "$#" -lt 2 ] || command printf 'schema_version = 1\n[branch]\nbase_ref = "%s"\n' "$2" >"$REPO/librarian.toml"
+    [ "$#" -lt 2 ] || toml "$2" >"$REPO/librarian.toml"
 }
 
 RC=0
@@ -67,11 +69,14 @@ refused() { # CODE LABEL TEXT
     assert_contains "$ERR" "$3" "$2: says '$3'"
 }
 
-# upstream BRANCH — a remote whose default branch, and only branch, is BRANCH.
+# upstream BRANCH [BASE_REF] — a remote whose default branch, and only branch, is BRANCH,
+# with branch.base_ref in its librarian.toml if given.
 upstream() {
     command rm -rf "$SANDBOX/forge"
     command git init -q "$SANDBOX/forge"
     command git -C "$SANDBOX/forge" checkout -q -b "$1"
+    [ "$#" -lt 2 ] || toml "$2" >"$SANDBOX/forge/librarian.toml"
+    command git -C "$SANDBOX/forge" add .
     command git -C "$SANDBOX/forge" commit -q --allow-empty -m base
 }
 
@@ -145,13 +150,56 @@ test_the_skills_ask() {
 }
 
 test_config() {
-    repo "$GITHUB" origin/develop
+    upstream main origin/develop
+    repo "$SANDBOX/forge" origin/develop
     ask
     named develop config "librarian.toml"
     GOLEM_BASE_REF=origin/release/2.x ask
     named release/2.x config "the environment wins, and a branch may hold a slash"
     GOLEM_BASE_REF=refs/remotes/origin/trunk ask
     named trunk config "the full ref"
+}
+
+# The checkout's librarian.toml is the work's own, so a branch could name a base that
+# already holds its commits and get an empty review (#1928).
+test_the_work_cannot_choose_its_base() {
+    upstream main origin/develop
+    repo "$SANDBOX/forge" origin/other
+    ask
+    refused 5 "a changed setting" "'origin/other' in this checkout but 'origin/develop' on origin's default branch 'main'"
+    GOLEM_BASE_REF=origin/other ask
+    named other config "unless the operator says so"
+    repo "$SANDBOX/forge"
+    ask
+    refused 5 "a removed setting" "'not set' in this checkout but 'origin/develop'"
+    repo "$SANDBOX/forge" refs/remotes/origin/develop
+    ask
+    named develop config "the same branch, spelled in full"
+
+    upstream main
+    repo "$SANDBOX/forge" origin/other
+    ask
+    refused 5 "an added setting" "'origin/other' in this checkout but 'not set'"
+    repo "$SANDBOX/forge" origin/main
+    ask
+    named main config "an added setting that changes nothing"
+}
+
+# The setting is read as origin has it now, not as this clone last saw it.
+test_the_default_branch_is_read_fresh() {
+    upstream main origin/other
+    command rm -rf "$REPO"
+    command git clone -q "$SANDBOX/forge" "$REPO"
+    ask
+    named other config "before it changes"
+    toml origin/develop >"$SANDBOX/forge/librarian.toml"
+    command git -C "$SANDBOX/forge" commit -qam changed
+    ask
+    refused 5 "origin has changed it since" "but 'origin/develop' on origin's default branch"
+    command printf 'garbage\n' >"$SANDBOX/forge/librarian.toml"
+    command git -C "$SANDBOX/forge" commit -qam broken
+    ask
+    refused 4 "origin's file is unusable" "librarian.toml at origin/main is unusable"
 }
 
 test_pr_decides() {
@@ -283,6 +331,8 @@ run_test test_main_beside_another_default "unset, with a main that is not the de
 run_test test_no_default_branch "unset, and origin names no default branch"
 run_test test_the_skills_ask "the skills run base-ref.sh"
 run_test test_config "branch.base_ref and GOLEM_BASE_REF"
+run_test test_the_work_cannot_choose_its_base "a branch cannot choose its own base"
+run_test test_the_default_branch_is_read_fresh "origin's setting is read fresh"
 run_test test_pr_decides "an open PR decides"
 run_test test_no_forge_answer "no answer from the forge is not main"
 run_test test_unusable_base "a base that is not a branch of origin, or is unsafe to write"

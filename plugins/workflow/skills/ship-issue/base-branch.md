@@ -25,6 +25,13 @@ reads `baseRefName` from the PR has the same answer as `--pr`.
   can retarget a PR, and the PR's base is what the forge will merge into.
 - In a batch or a train, each PR has its own base.
 
+## Changing the setting
+
+A branch must not choose what it is reviewed against. So before a PR exists, the setting in
+the checkout counts only when it leads to the same base as the one on `origin`'s default
+branch. Change it there first. Until then an operator can set `GOLEM_BASE_REF=origin/BRANCH`
+for the run. Never set that yourself to get past the refusal: report it.
+
 ## Opening the PR
 
 A forge opens a PR against its own default branch unless told otherwise. Always tell it,
@@ -51,8 +58,8 @@ looks like a real one. At L3–L4, stop for a human.
 | ---- | ------- |
 | `2` | usage error |
 | `3` | the forge did not name the PR's target, or `origin` its default branch. The lines above the message are the tool's own error: try again only if it can pass |
-| `4` | `librarian.toml` is unusable |
-| `5` | `branch.base_ref` is not a branch of `origin`, or the name is unsafe, or it is unset and `origin` has a `main` that is not its default branch: set it |
+| `4` | `librarian.toml` is unusable, here or on `origin`'s default branch |
+| `5` | `branch.base_ref` is not a branch of `origin`, or the name is unsafe, or it is unset and `origin` has a `main` that is not its default branch: set it. Or it differs from the one on the default branch (§ *Changing the setting*) |
 
 `tests/lint-base-branch-recipes.sh` fails on a recipe that spells `origin/main`, that uses
 `{base}` without single quotes, or that does not point here.

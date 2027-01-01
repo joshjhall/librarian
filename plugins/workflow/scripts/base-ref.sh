@@ -16,6 +16,11 @@
 #   base_ref=origin/develop
 #   source=pr | config | default
 #
+# branch.base_ref comes from the checkout, so the work under review can change it. It counts
+# only when it leads to the same base as the setting on origin's default branch does: a
+# branch must not choose what it is reviewed against. GOLEM_BASE_REF is the operator's, and
+# is not compared with anything.
+#
 # It never falls back to main when it cannot tell: a review against the wrong branch looks
 # like a review. Nothing is printed on stdout then, and stderr says why, after what gh,
 # glab or git said themselves.
@@ -28,9 +33,10 @@
 #   0  the base is known
 #   2  usage error
 #   3  the forge did not say which branch the PR targets, or origin which is its default
-#   4  the librarian.toml configuration is unusable
+#   4  the librarian.toml configuration is unusable, here or on origin's default branch
 #   5  the base is not a branch of origin, or its name is not safe to put in a command,
-#      or nothing is set and origin has both a main and another default branch
+#      or nothing is set and origin has both a main and another default branch, or the
+#      checkout's branch.base_ref leads to another base than the one on the default branch
 #
 # Runtime: bash-3.2 clean. --pr needs gh, or glab and jq. Run from inside the checkout.
 set -uo pipefail
@@ -40,6 +46,8 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" && pwd
 . "$SCRIPT_DIR/bounded-run.sh"
 # shellcheck source=./forge-platform.sh
 . "$SCRIPT_DIR/forge-platform.sh"
+# shellcheck source=./librarian-config-ref.sh
+. "$SCRIPT_DIR/librarian-config-ref.sh"
 USAGE="Usage: base-ref.sh [--pr N]"
 REMOTE_TIMEOUT_SECS=60
 
@@ -77,24 +85,47 @@ if [ -n "$pr" ]; then
     fi
     [ -n "$base" ] || die 3 "the forge's answer about #$pr names no target branch"
 else
+    # Asked before the files are loaded: then the variable no longer says who set it.
+    rows="$("${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list)" || exit 4
     # shellcheck source=./librarian-config-env.sh
     . "$SCRIPT_DIR/librarian-config-env.sh" || exit 4
     source=config
     where="branch.base_ref (GOLEM_BASE_REF)"
-    if [ -z "${GOLEM_BASE_REF:-}" ]; then
-        source=default
-        where="origin's default branch"
+    if cr_repo_value branch.base_ref "$rows" || [ -z "${GOLEM_BASE_REF:-}" ]; then
+        here="$CR_VALUE"
+        unset GOLEM_BASE_REF # or the loader would read it in place of origin's file
         answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD refs/heads/main)" ||
-            die 3 "cannot ask origin for its default branch. Set branch.base_ref to origin/BRANCH to do without"
-        # "ref: refs/heads/BRANCH<TAB>HEAD", and no such line when HEAD is detached.
-        GOLEM_BASE_REF="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "HEAD" && sub(/^ref: refs\/heads\//, "origin/", $1) { print $1 }')"
-        [ -n "$GOLEM_BASE_REF" ] || die 3 "origin names no default branch: set branch.base_ref to origin/BRANCH"
-        # worktree-new.sh forks from origin/main when nothing is set (config.sh), so a PR
-        # against another branch would also carry what only main has. Origin's answer says
-        # whether it has one: the local origin/main can be left over, or never fetched.
-        has_main="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "refs/heads/main" { print "yes" }')"
-        if [ "$GOLEM_BASE_REF" != origin/main ] && [ -n "$has_main" ]; then
-            die 5 "origin's default branch is '${GOLEM_BASE_REF#origin/}' but it also has a main, which new worktrees fork from: set branch.base_ref to the one that work lands on, as origin/BRANCH"
+            die 3 "cannot ask origin for its default branch. An operator can set GOLEM_BASE_REF to origin/BRANCH to do without"
+        # "ref: refs/heads/BRANCH<TAB>HEAD", and no such line when HEAD is detached. The
+        # commit is on a line of its own.
+        default="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "HEAD" && sub(/^ref: refs\/heads\//, "", $1) { print $1 }')"
+        commit="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "HEAD" && $1 !~ /^ref:/ { print $1 }')"
+        [ -n "$default" ] && [ -n "$commit" ] ||
+            die 3 "origin names no default branch. An operator can set GOLEM_BASE_REF to origin/BRANCH to do without"
+        # The setting as origin has it now: this clone's copy of the branch can be old.
+        command git cat-file -e "$commit^{commit}" 2>/dev/null ||
+            bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git fetch -q origin "refs/heads/$default" ||
+            die 3 "cannot fetch origin's default branch '$default' to read its librarian.toml"
+        rc=0
+        cr_read "$commit" || rc=$?
+        [ "$rc" -eq 0 ] || die "$rc" "${CR_WHY//$commit/origin/$default}, so cannot tell which base the repo sets"
+        there=""
+        ! cr_repo_value branch.base_ref "$CR_ROWS" || there="$CR_VALUE"
+        here_base="${here:-origin/$default}"
+        there_base="${there:-origin/$default}"
+        [ "${here_base#refs/remotes/}" = "${there_base#refs/remotes/}" ] ||
+            die 5 "branch.base_ref is '${here:-not set}' in this checkout but '${there:-not set}' on origin's default branch '$default', and work cannot choose its own base. Change it on '$default' first, or an operator can set GOLEM_BASE_REF for this run"
+        GOLEM_BASE_REF="$here_base"
+        if [ -z "$here" ]; then
+            source=default
+            where="origin's default branch"
+            # worktree-new.sh forks from origin/main when nothing is set (config.sh), so a PR
+            # against another branch would also carry what only main has. Origin's answer says
+            # whether it has one: the local origin/main can be left over, or never fetched.
+            has_main="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "refs/heads/main" { print "yes" }')"
+            if [ "$default" != main ] && [ -n "$has_main" ]; then
+                die 5 "origin's default branch is '$default' but it also has a main, which new worktrees fork from: on '$default', set branch.base_ref to the one that work lands on, as origin/BRANCH"
+            fi
         fi
     fi
     case "$GOLEM_BASE_REF" in
