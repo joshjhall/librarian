@@ -219,6 +219,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
 
      a. **Clear the in-flight status labels.** Under `trailer=Refs` the issue stays
      open: do `closing-keywords.md` § *After a merge under `Refs`* in place of a and b.
+     Do the same when `{base}` is not the forge's default branch (its next section has the check).
      Otherwise the merge has already landed by
      the time this step runs, so the `Closes #{N}` in the PR body is closing the
      issue right now — do **NOT** add `status/pr-pending` here. That label means
@@ -349,7 +350,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
    `gh issue edit {N} --remove-label "status/pr-pending"`
    (GitLab: `glab issue update {N} --unlabel "status/pr-pending"`).
    {under `trailer=Refs`, say instead: the issue stays open; close it and remove the
-   label once you accept the work}
+   label once you accept the work; on a base that is not the forge's default branch, the
+   issue closes, and the label comes off, only when the work reaches that branch}
    {batch only: do that for every member, then run
    `tracks.sh check-closed {N} --wait 60`, which names any still open}
    ```
@@ -426,7 +428,8 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    `golem-work.sh register bash "pre-push suite" --pid {pid}` then `finish {id}`
    (`golem/background-work.md`, #1203).
 
-1. **Remove `status/in-progress` label**. Under `trailer=Refs` the push closes nothing:
+1. **Remove `status/in-progress` label**. Under `trailer=Refs`, or when
+   `{base}` is not the forge's default branch, the push closes nothing:
    do `closing-keywords.md` § *After a merge under `Refs`* here, then delete the state file
    and skip the other steps:
 
@@ -437,7 +440,7 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    merge*; here the push is the merge)
 
 1. **Delete state file** (remove `.claude/memory/tmp/next-issue-{N}.json`;
-   the `Closes` keyword auto-closes the issue on push)
+   the `Closes` keyword auto-closes the issue on a push to the default branch)
 
 1. Tell the user the issue will auto-close when the push is processed
 

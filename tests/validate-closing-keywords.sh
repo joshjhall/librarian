@@ -424,6 +424,12 @@ test_every_site_asks() {
     done
     f="$skills/ship-issue/execute-protocol.md"
     assert_file_contains "$f" "scripts/closing-keywords.sh policy --base" "ship asks for the trailer"
+    # On another base the keyword closes nothing yet (#1928).
+    assert_file_contains "$skills/ship-issue/closing-keywords.md" "scripts/tracks.sh check-closed {N} --wait 60" "ship checks that the merge closed the issue"
+    local site
+    for site in ship-issue/execute-protocol.md golem/SKILL.md orchestrate/train-protocol.md; do
+        assert_file_contains "$skills/$site" "{base}. is not the forge's default branch" "$site covers another base"
+    done
     assert_file_contains "$f" "scripts/closing-keywords.sh check --head {sha}" "and checks before a direct push"
     assert_file_contains "$f" "run its check before each push" "and sends the PR route to the check"
     assert_file_contains "$f" "first run .closing-keywords.md.'s check with .--pr" "again once the PR is open"

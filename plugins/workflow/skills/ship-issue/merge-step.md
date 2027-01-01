@@ -142,7 +142,7 @@ PR_STATE="$(gh pr view "$PR_NUM" --json state -q .state)"
 ```
 
 - **`MERGED`** — the merge landed. A non-zero exit here was a post-merge
-  **cleanup** failure (e.g. the local `checkout main` in a worktree), NOT a
+  **cleanup** failure (e.g. the local checkout of the base in a worktree), NOT a
   merge refusal, so it is **not** a dead-end: proceed to the prune below and
   the cleanup steps.
 - **Any other state** (`OPEN`, blank) — **classify the refusal before

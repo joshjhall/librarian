@@ -248,7 +248,16 @@ test_gitlab_without_jq() {
     refused 3 "GitLab without jq" "jq is required"
 }
 
-# The recipes' git commands, in a repo that has no `main` at all.
+# recipe START — run the fenced command of pre-ship-validation.md that starts with START, as
+# written there, with the base filled in and without its redirect.
+recipe() {
+    local line
+    line="$(command grep -m1 -E "^ *$1" "$SCRIPTS/../skills/ship-issue/pre-ship-validation.md" | command sed -e 's/^ *//' -e 's/ > .*//')"
+    [ -n "$line" ] || { command printf 'no such recipe: %s\n' "$1" && return 1; }
+    (cd "$REPO" && eval "${line//\{base\}/$base}")
+}
+
+# The documented commands, in a repo that has no `main` at all.
 test_recipes_without_main() {
     local up="$SANDBOX/up" base
     command git init -q "$up"
@@ -261,9 +270,10 @@ test_recipes_without_main() {
     command git -C "$REPO" checkout -q -b fix/issue-1-x "origin/$base"
     command git -C "$REPO" add librarian.toml
     command git -C "$REPO" commit -q -m change
-    command git -C "$REPO" fetch -q origin "$base"
-    assert_equals librarian.toml "$(command git -C "$REPO" diff --name-only "origin/$base...HEAD")" "the review scope is the branch's own change"
-    assert_equals 0 "$(command git -C "$REPO" rev-list --count "HEAD..origin/$base")" "the freshness check runs"
+    command git -C "$up" commit -q --allow-empty -m moved
+    assert_true "recipe 'git fetch origin' 2>/dev/null" "the fetch runs"
+    assert_equals 1 "$(recipe 'git rev-list --count')" "the freshness check sees that the base moved"
+    assert_equals librarian.toml "$(recipe 'git diff --name-only')" "the review scope is the branch's own change"
     assert_true "! command git -C '$REPO' rev-parse --verify --quiet origin/main" "this repo has no origin/main"
 }
 

@@ -68,7 +68,7 @@ authorization** layered over the existing pieces: the order is computed by
    ```text
    args: {
      prs:  [{ number, branch, issue, golem, files: [<changed paths>] }, …],
-     base: "<base branch, e.g. main>",
+     base: "{base}",   // the PRs' own target, as above; one call per target
      mode: "train"
    }
    ```
@@ -246,7 +246,8 @@ of it. Leave them open, and report each with the reason.
    § *Merge, then prune* does. The golem's worktree holds the branch, so leave
    out `--delete-branch`. For a batch (`tracks.sh batch-scope {N}`), then do
    `next-issue/batch-scope.md` § *After the merge*. If the first script printed
-   `policy=forbid`, the issue stays open: `ship-issue/closing-keywords.md` § *After a
+   `policy=forbid`, or `{base}` is not the forge's default branch, the issue stays
+   open: `ship-issue/closing-keywords.md` § *After a
    merge under `Refs`*. If the pin is refused, the head moved: start over. If
    the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
    it, push with the `armed`-chained command in § *Drive the loop* (Phase R never

@@ -273,9 +273,9 @@ const scopeFiles = args && Array.isArray(args.files) ? args.files.filter(Boolean
 const scopeDiff = args && typeof args.diff === 'string' ? args.diff : ''
 // The ref the change is compared with (#1928). Only the prompts that tell a reviewer to
 // derive a missing diff name it. They put it into a shell command, so the charset is
-// narrower than git's: no quote, no `$`, no leading `-`.
+// narrower than git's: nothing a shell reads specially, and no leading `-`.
 const DEFAULT_BASE_REF = 'origin/main' // base-ref-exempt: the default for a caller that passes none
-const baseRefOf = (v) => (typeof v === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(v) ? v : null)
+const baseRefOf = (v) => (typeof v === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._/+@#=,%-]*$/.test(v) ? v : null)
 const BASE_REF = baseRefOf(args && args.baseRef) || DEFAULT_BASE_REF
 
 // True when `args.baseRef` is PRESENT but unusable. Falling back to the default would have
@@ -2250,7 +2250,7 @@ if (invalidRun(args)) {
 if (invalidBaseRef(args)) {
   throw new Error(
     `review harness: invalid baseRef ${JSON.stringify(args.baseRef)} — ` +
-      "expected a ref such as 'origin/develop' ([A-Za-z0-9._/-], no leading '-' or '.'). " +
+      "expected a ref such as 'origin/develop' ([A-Za-z0-9._/+@#=,%-], starting with a letter, digit or '_'). " +
       'For a branch whose name holds another character, omit baseRef and pass diff and files.'
   )
 }

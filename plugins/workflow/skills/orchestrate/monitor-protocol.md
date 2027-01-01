@@ -38,7 +38,7 @@ Authoritative status comes from **PR + issue-label state**. The
    ```text
    args: {
      prs:  [{ number, branch, issue, golem }, …],
-     base: "<base branch, e.g. main>",
+     base: "{base}",   // the PRs' target: ship-issue/base-branch.md, --pr; one call per target
      mode: "poll"
    }
    ```

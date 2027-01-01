@@ -180,10 +180,10 @@ export async function run() {
 {
   const { BASE_REF, invalidBaseRef } = extractHelpers(SHIP, ["BASE_REF", "invalidBaseRef"]);
   eq(BASE_REF, "origin/main", "BASE_REF: the default is unchanged when a caller passes none");
-  for (const a of [{}, null, undefined, { baseRef: undefined }, { baseRef: "origin/release/2.x_y-z" }]) {
+  for (const a of [{}, null, undefined, { baseRef: undefined }, { baseRef: "origin/release/2.x_y-z" }, { baseRef: "origin/a+b@c#d=e,f%g" }]) {
     eq(invalidBaseRef(a), false, `invalidBaseRef: ${JSON.stringify(a)} is accepted`);
   }
-  for (const v of ["", null, 3, "origin/{base}", "-x", "origin/a b", "origin/a;b", "origin/$(c)", "origin/a'b", "x\n"]) {
+  for (const v of ["", null, 3, "origin/{base}", "-x", "origin/a b", "origin/a;b", "origin/a`b", "origin/a&b", "origin/a(b", "origin/$(c)", "origin/a'b", "x\n"]) {
     eq(invalidBaseRef({ baseRef: v }), true, `invalidBaseRef: ${JSON.stringify(v)} is rejected`);
   }
 

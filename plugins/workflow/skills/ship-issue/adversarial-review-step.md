@@ -125,7 +125,7 @@ args: {
   maxCycles: <REVIEW_MAX_CYCLES, default 5>,
   files: [<changed files, FULL scope>],
   diff: "<diff text, FULL scope>",
-  baseRef: "origin/{base}",
+  baseRef: "origin/{base}",   // OMIT if the name holds anything but letters, digits and . _ / - + @ # = , %
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
   // a batch adds issue.body and issue.batch: [{ number, title, body }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,
@@ -236,7 +236,7 @@ args: {
   maxCycles: <REVIEW_MAX_CYCLES>,
   files: [<changed files, FULL scope>],     // unchanged — scope-drift + summary
   diff: "<diff text, FULL scope>",          // unchanged — scope-drift reads this
-  baseRef: "origin/{base}",
+  baseRef: "origin/{base}",   // OMIT if the name holds anything but letters, digits and . _ / - + @ # = , %
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
   // a batch adds issue.body and issue.batch: [{ number, title, body }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,

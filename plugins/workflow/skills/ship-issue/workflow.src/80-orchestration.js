@@ -50,7 +50,7 @@ if (invalidRun(args)) {
 if (invalidBaseRef(args)) {
   throw new Error(
     `review harness: invalid baseRef ${JSON.stringify(args.baseRef)} — ` +
-      "expected a ref such as 'origin/develop' ([A-Za-z0-9._/-], no leading '-' or '.'). " +
+      "expected a ref such as 'origin/develop' ([A-Za-z0-9._/+@#=,%-], starting with a letter, digit or '_'). " +
       'For a branch whose name holds another character, omit baseRef and pass diff and files.'
   )
 }

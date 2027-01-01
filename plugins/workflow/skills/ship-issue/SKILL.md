@@ -321,12 +321,13 @@ same file continues straight into the post-PR half below.
    state is then read via `gh pr view --json state`, and **only on `MERGED`** is
    the remote branch pruned via `prune-remote-branch.sh` and the result
    **verified** rather than inferred from an exit code (a non-`MERGED` state is a
-   dead-end that touches no branch); the local `checkout main` is skipped in a
+   dead-end that touches no branch); the local checkout of the base is skipped in a
    linked worktree — **L1–L2** stop for a human
    merge) → **clear the in-flight labels** (remove `status/in-progress` **and**
    `status/pr-pending`; the merge has landed, so adding pr-pending here would
-   stamp a closing issue, #654; under `trailer=Refs` the issue stays open and keeps
-   `status/pr-pending`, `closing-keywords.md`) → **comment**, **checkout main** (skipped in a
+   stamp a closing issue, #654; under `trailer=Refs`, or on a base that is not the
+   default branch, the issue stays open and keeps
+   `status/pr-pending`, `closing-keywords.md`) → **comment**, **checkout the base** (skipped in a
    linked worktree), **delete state file**, **show the PR URL** → the **L2
    completion summary** block. Squash unless the repo sets `merge.method`.
 
