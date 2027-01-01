@@ -20,11 +20,12 @@ trap 'command rm -rf "$WORKDIR"' EXIT
 
 # --- Runner -----------------------------------------------------------------
 # run_guard <payload-json> [nojq] — pipe the payload to the REAL hook; capture
-# stdout in GUARD_OUT and exit code in GUARD_RC. In "nojq" mode the child runs
+# stdout in GUARD_OUT, stderr in GUARD_ERR and exit code in GUARD_RC. In "nojq" mode the child runs
 # under a PATH containing only a bash symlink (no jq, no coreutils on PATH) to
 # force the pure-bash fallback; the hook reaches its own tools via absolute paths,
 # so it still functions.
 GUARD_OUT=""
+GUARD_ERR=""
 GUARD_RC=0
 run_guard() {
     local payload="$1" mode="${2:-}"
@@ -34,10 +35,11 @@ run_guard() {
         command mkdir -p "$stub"
         command ln -sf "$REAL_BASH" "$stub/bash"
         GUARD_OUT="$(printf '%s' "$payload" |
-            /usr/bin/env -i PATH="$stub" "$REAL_BASH" "$GUARD" 2>/dev/null)" || GUARD_RC=$?
+            /usr/bin/env -i PATH="$stub" "$REAL_BASH" "$GUARD" 2>"$WORKDIR/stderr")" || GUARD_RC=$?
     else
-        GUARD_OUT="$(printf '%s' "$payload" | "$REAL_BASH" "$GUARD" 2>/dev/null)" || GUARD_RC=$?
+        GUARD_OUT="$(printf '%s' "$payload" | "$REAL_BASH" "$GUARD" 2>"$WORKDIR/stderr")" || GUARD_RC=$?
     fi
+    GUARD_ERR="$(command cat "$WORKDIR/stderr")"
 }
 
 # decision <stdout> — echo the permissionDecision, or "allow" when the hook

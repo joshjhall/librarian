@@ -51,6 +51,15 @@ test_skip_patterns:
   # which source or execute the parent.
   - "plugins/workflow/scripts/golem-gate-watch-classifiers.sh"
 
+  # bash-guard.sh's functions, split out by area (#1939). Sourced in place by
+  # bash-guard.sh, which allows the command and warns if one is missing; covered
+  # through tests/validate-bash-guard.sh and tests/validate-bash-guard-worktree.sh,
+  # which execute the parent.
+  - "plugins/workflow/hooks/bash-guard-scratch.sh"
+  - "plugins/workflow/hooks/bash-guard-redirect.sh"
+  - "plugins/workflow/hooks/bash-guard-copy.sh"
+  - "plugins/workflow/hooks/bash-guard-worktree.sh"
+
   # Names the folder of a directory's transcripts, for the shell readers (#1786).
   # It defines functions and has no entry point; its readers exit 2 if it is
   # missing. Covered through tests/python/test_transcript_dirs.py, which sources it
