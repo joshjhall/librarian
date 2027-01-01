@@ -993,7 +993,7 @@ test_bash_lifecycle_arms() {
         "lifecycle: bash >& fd-dup is not a background job"
 
     # The TRAILING-COMMENT exclusion — the sole corpus false positive
-    # (plugins/workflow/hooks/bash-guard.sh:701). Its `&` sits inside a trailing
+    # (the quoted-`>` notes, now in plugins/workflow/hooks/bash-guard-redirect.sh). Its `&` sits inside a trailing
     # comment, which is_comment() cannot suppress (it is line-START only), so
     # this exclusion is what removes it. Note what the fixture pins: the line is
     # silent because the `&` is COMMENTED, not because the line is an

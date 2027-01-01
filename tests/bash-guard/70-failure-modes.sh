@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Failure modes and registration — bash-guard tests (issue #1914 split).
 #
-# Covers unparseable stdin (fail open, loudly), the no-jq fallback, and the
-# hooks.json entry that registers the guard.
+# Covers unparseable stdin and a missing part (both fail open, loudly), the no-jq
+# fallback, and the hooks.json entry that registers the guard.
 #
 # Sourced by tests/validate-bash-guard.sh, which defines GUARD / HOOKS_JSON /
 # REAL_BASH and sources tests/lib/bash-guard-sandbox.sh BEFORE this file. This
@@ -28,6 +28,66 @@ test_parse_nonjson_is_loud() {
     local err
     err="$(printf 'not json' | "$REAL_BASH" "$GUARD" 2>&1 >/dev/null)"
     assert_contains "$err" "bash-guard" "non-JSON stdin logs a loud diagnostic"
+}
+
+# --- A part that is missing or does not load (#1939): fail open, loudly -------
+# copy_guard <name>: a copy of the guard and its parts, so a case can damage it.
+copy_guard() {
+    COPY_DIR="$WORKDIR/$1"
+    command mkdir -p "$COPY_DIR"
+    command cp "${GUARD%.sh}"*.sh "$COPY_DIR/"
+}
+# run_copy <agent-field-json> [nojq]: send `rm -rf src/` to the copy in $COPY_DIR.
+run_copy() {
+    local real="$GUARD"
+    GUARD="$COPY_DIR/bash-guard.sh"
+    run_guard "$(jsonpayload "$1" 'rm -rf src/')" "${2:-}"
+    COPY_ERR="$(printf '%s' "$(jsonpayload "$1" 'rm -rf src/')" | "$REAL_BASH" "$GUARD" 2>&1 >/dev/null)"
+    GUARD="$real"
+}
+# assert_part_reported <part> <desc>: allowed without a decision, and the user and
+# stderr are both told which file is at fault.
+assert_part_reported() {
+    assert_equals "0" "$GUARD_RC" "exits 0 ($2)"
+    assert_contains "$COPY_ERR" "$COPY_DIR/$1" "stderr names the file ($2)"
+    assert_not_contains "$GUARD_OUT" "permissionDecision" "makes no permission decision ($2)"
+    assert_contains "$GUARD_OUT" '{"systemMessage":"' "warns the user ($2)"
+    assert_contains "$GUARD_OUT" "$1" "the warning names the file ($2)"
+    ! command -v jq >/dev/null 2>&1 || assert_valid_json "$GUARD_OUT" "the warning is valid JSON ($2)"
+}
+test_missing_part_is_reported() {
+    local path part count=0
+    copy_guard intact
+    run_copy '"agent_id":"a1",'
+    assert_contains "$GUARD_OUT" '"permissionDecision":"deny"' "control: an intact copy denies"
+    for path in "${GUARD%.sh}"-*.sh; do
+        part="${path##*/}" count=$((count + 1))
+        copy_guard "no-$part"
+        command rm "$COPY_DIR/$part"
+        run_copy '"agent_id":"a1",'
+        assert_part_reported "$part" "subagent, no $part"
+        run_copy ''
+        assert_part_reported "$part" "main session, no $part"
+        run_copy '"agent_id":"a1",' nojq
+        assert_part_reported "$part" "no jq, no $part"
+    done
+    assert_true "[ $count -gt 0 ]" "the guard has parts to remove"
+}
+test_broken_part_is_reported() {
+    copy_guard broken
+    printf 'is_scratch() {\n' >"$COPY_DIR/bash-guard-scratch.sh"
+    run_copy '"agent_id":"a1",'
+    assert_part_reported bash-guard-scratch.sh "a part cut short"
+}
+test_unreadable_part_is_reported() {
+    copy_guard unreadable
+    command chmod 000 "$COPY_DIR/bash-guard-copy.sh"
+    if [ -r "$COPY_DIR/bash-guard-copy.sh" ]; then
+        skip_test "this user can read any file"
+        return 0
+    fi
+    run_copy '"agent_id":"a1",'
+    assert_part_reported bash-guard-copy.sh "an unreadable part"
 }
 
 # --- No-jq fallback still enforces the two core safety properties -----------
