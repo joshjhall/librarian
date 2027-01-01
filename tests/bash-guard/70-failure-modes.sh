@@ -37,19 +37,19 @@ copy_guard() {
     command mkdir -p "$COPY_DIR"
     command cp "${GUARD%.sh}"*.sh "$COPY_DIR/"
 }
-# run_copy <agent-field-json> [nojq]: send `rm -rf src/` to the copy in $COPY_DIR.
+# run_copy <agent-field-json> [nojq] [payload]: send `rm -rf src/`, or the payload, to
+# the copy in $COPY_DIR.
 run_copy() {
     local real="$GUARD"
     GUARD="$COPY_DIR/bash-guard.sh"
-    run_guard "$(jsonpayload "$1" 'rm -rf src/')" "${2:-}"
-    COPY_ERR="$(printf '%s' "$(jsonpayload "$1" 'rm -rf src/')" | "$REAL_BASH" "$GUARD" 2>&1 >/dev/null)"
+    run_guard "${3-$(jsonpayload "$1" 'rm -rf src/')}" "${2:-}"
     GUARD="$real"
 }
 # assert_part_reported <part> <desc>: allowed without a decision, and the user and
 # stderr are both told which file is at fault.
 assert_part_reported() {
     assert_equals "0" "$GUARD_RC" "exits 0 ($2)"
-    assert_contains "$COPY_ERR" "$COPY_DIR/$1" "stderr names the file ($2)"
+    assert_contains "$GUARD_ERR" "$COPY_DIR/$1" "stderr names the file ($2)"
     assert_not_contains "$GUARD_OUT" "permissionDecision" "makes no permission decision ($2)"
     assert_contains "$GUARD_OUT" '{"systemMessage":"' "warns the user ($2)"
     assert_contains "$GUARD_OUT" "$1" "the warning names the file ($2)"
@@ -94,6 +94,18 @@ test_incomplete_part_is_reported() {
         assert_part_reported "$part" "$part without its last line"
     done
     assert_true "[ $count -gt 0 ]" "the guard has parts to damage"
+}
+# The parts load only once there is a command to judge.
+test_damaged_part_is_quiet_without_a_command() {
+    local payload
+    copy_guard quiet
+    command rm "$COPY_DIR/bash-guard-scratch.sh"
+    for payload in '' 'not json' '{"tool_name":"Bash","tool_input":{}}'; do
+        run_copy '' '' "$payload"
+        assert_equals "0" "$GUARD_RC" "exits 0 (payload: $payload)"
+        assert_output_empty "$GUARD_OUT" "no warning (payload: $payload)"
+        assert_not_contains "$GUARD_ERR" "cannot load" "names no file (payload: $payload)"
+    done
 }
 # A narrowed push picks suites by the file names in their text, and the worktree suite
 # reaches the parts only through bash-guard.sh. Today it is picked anyway, because its
