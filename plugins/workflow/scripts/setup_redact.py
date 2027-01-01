@@ -31,7 +31,7 @@ _URL = re.compile(
 _HOST = re.compile(r"(?:[\w.-]+|\[[0-9a-f:.]+\])(?::\d+)?", re.IGNORECASE)
 # A word in a comment that could be an event sink without its scheme. A file name can
 # look the same, and is hidden too: telling the two apart would miss some hosts.
-_WORD = re.compile(r"(?<![^\s\"'])(?:[^\s\"']*[/?@:]|[^\s\"']+#)(?=[^\s\"'])")
+_WORD = re.compile(r"(?<!\S)[\"'(\[]*+(?P<word>(?:\S*[/?@:]|\S+#)(?=\S))")
 _CONTINUED = re.compile(r"\\[ \t]*\r?\n\s*")
 _KEY_END = re.compile(r"[ \t]*[=.]")
 _ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2}))")
@@ -74,9 +74,9 @@ def _hide_comment(text: str) -> str | None:
     text_at = len(plain) - len(plain.lstrip("#"))
     marks, plain = plain[:text_at], plain[text_at:]
     url, word = _URL.search(plain), _WORD.search(plain)
-    if word is None or (url is not None and url.start() <= word.start()):
+    if word is None or (url is not None and url.start() <= word.start("word")):
         return _hide(text)
-    return f"{marks}{plain[: word.start()]}{HIDDEN}"
+    return f"{marks}{plain[: word.start('word')]}{HIDDEN}"
 
 
 def _sinks(text: str) -> list[tuple[int, int]]:
