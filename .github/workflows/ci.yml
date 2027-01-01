@@ -951,14 +951,19 @@ jobs:
   # (c8 -> lcov). The bash patterns.sh
   # fallback is NOT measured — line coverage is instrument noise for its
   # grep-pipeline detection (see CLAUDE.md runtime policy). Runs on maintainer
-  # push and same-repo PRs; skipped for fork PRs, which lack the CODECOV_TOKEN
-  # secret (fork secrets are withheld by GitHub) — same trust boundary as
+  # push and same-repo PRs; skipped for fork PRs, which can't get an OIDC token
+  # (GitHub withholds `id-token: write` from them) — same trust boundary as
   # quality-gates.
   coverage:
     name: Coverage (python + mjs) → Codecov
     runs-on: ubuntu-latest
     needs: validate-manifests
     timeout-minutes: 15
+    # id-token: the uploads log in to Codecov with GitHub's OIDC token, so the
+    # repo stores no Codecov token.
+    permissions:
+      contents: read
+      id-token: write
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
@@ -1031,38 +1036,39 @@ jobs:
       # 49991099583: "Found 3 coverage files to report" under each flag.
       #
       # Upload the Python report under the `python` flag. fail_ci_if_error:false
-      # so a missing token / transient Codecov error stays non-fatal (#186
-      # acceptance: informational until a baseline lands). The token is a repo
-      # secret the maintainer must set; until then this step no-ops gracefully.
+      # so a transient Codecov error stays non-fatal (#186 acceptance:
+      # informational until a baseline lands). use_oidc: no token to store or
+      # rotate; see this job's `permissions:`. continue-on-error covers the one
+      # step that input doesn't: the action asking GitHub for the OIDC token.
       - name: Upload Python coverage to Codecov
+        continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.xml
           flags: python
           disable_search: true
+          use_oidc: true
           fail_ci_if_error: false
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Upload Python unit-test coverage to Codecov
+        continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage-pytest.xml
           flags: python-unit
           disable_search: true
+          use_oidc: true
           fail_ci_if_error: false
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Upload JS coverage to Codecov
+        continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage/lcov.info
           flags: javascript
           disable_search: true
+          use_oidc: true
           fail_ci_if_error: false
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # BSD/macOS regex probe (issue #684). BLOCKING as of #947 — it is in
   # merge-gate's `needs:` below, unlike the coverage job.
