@@ -148,11 +148,12 @@ test_a_changelog_edit_is_shown_to_a_human() {
     # Neither an attribute nor a diff driver may hide the text.
     command printf 'CHANGELOG.md -diff\n' >"$sb/.git/info/attributes"
     pr_git "$sb" config diff.external true
-    command printf 'planted \033[1Aentry\nc1 \302\2332Jx rtl \342\200\256x iso \342\201\246x tag \363\240\200\201x soft \302\255x alm \330\234x zero \342\200\213x bom \357\273\277x vs \357\270\217x vs17 \363\240\204\200x mvs \341\240\213x cgj \315\217x nbsp \302\240x thin \342\200\211x braille \342\240\200x dash \342\200\224 \303\251 \303\227 \342\206\222 \342\226\260\n' >>"$sb/CHANGELOG.md"
+    command printf 'planted \033[1Aentry\nlow \001x bel \007x bs \010x vt \013x cr \015x us \037x del \177x tab\tx\nc1 \302\2332Jx rtl \342\200\256x iso \342\201\246x tag \363\240\200\201x soft \302\255x alm \330\234x zero \342\200\213x bom \357\273\277x vs \357\270\217x vs17 \363\240\204\200x mvs \341\240\213x cgj \315\217x nbsp \302\240x thin \342\200\211x braille \342\240\200x dash \342\200\224 \303\251 \303\227 \342\206\222 \342\226\260\n' >>"$sb/CHANGELOG.md"
     pr_git "$sb" commit -q -am "a changelog entry"
     push_head "$sb"
     pr_release "$sb" --finish 1.2.4
     waits_for_a_human "$sb" "+planted ?[1Aentry" "an edit in a second commit"
+    assert_contains "$OUT" "$(command printf '+low ?x bel ?x bs ?x vt ?x cr ?x us ?x del ?x tab\tx')" "every control byte but the tab shows as ?"
     assert_contains "$OUT" "$(command printf '+c1 ?2Jx rtl ?x iso ?x tag ?x soft ?x alm ?x zero ?x bom ?x vs ?x vs17 ?x mvs ?x cgj ?x nbsp ?x thin ?x braille ?x dash \342\200\224 \303\251 \303\227 \342\206\222 \342\226\260')" "what is not known to be visible shows as ?, and text stays"
     assert_contains "$OUT" "changed since $(pr_git "$sb" rev-parse HEAD~1)" "it names the release commit"
     assert_contains "$OUT" "  $(pr_git "$sb" rev-parse HEAD) a changelog entry" "and the commit besides it"
