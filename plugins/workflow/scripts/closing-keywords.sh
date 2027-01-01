@@ -156,10 +156,17 @@ trap 'command rm -rf "$work"' EXIT
 cr_git log -z --no-show-signature --no-color --no-notes --format='tformat:%H%n%B' "$full..$head" -- \
     >"$work/log" 2>"$work/err" ||
     die 3 "git cannot list the commits of $head that $base lacks: $(command head -n 1 "$work/err")"
+# A shallow clone lacks the parents of the commits in this file, and git log ends there
+# without an error.
+shallow="$(cr_git rev-parse --git-path shallow)" || die 3 "cannot tell whether this clone is shallow"
+[ ! -e "$shallow" ] || shallow="$(command cat "$shallow")" || die 3 "cannot read $shallow"
 n=0
 while IFS= read -r -d '' message; do
     n=$((n + 1))
     sha="${message%%$'\n'*}"
+    case $'\n'"$shallow"$'\n' in
+        *$'\n'"$sha"$'\n'*) die 3 "this clone is shallow and may lack commits of $head: run git fetch --unshallow" ;;
+    esac
     scan "commit ${sha:0:12}" "${message#*$'\n'}"
 done <"$work/log"
 [ "$n" -gt 0 ] || die 3 "$base lacks no commit of $head, so there is nothing to check"

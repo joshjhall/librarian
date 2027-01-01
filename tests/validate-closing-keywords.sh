@@ -283,6 +283,26 @@ STUB
     clean "signature text is not a commit message"
 }
 
+test_shallow_clone() {
+    local full="$REPO"
+    base "$FORBID"
+    g checkout -q -b feat
+    commit $'one\n\nCloses #1'
+    commit two
+    g branch -q -f main refs/remotes/origin/main
+    command rm -rf "$SANDBOX/shallow"
+    command git clone -q --depth 1 --no-single-branch "file://$full" "$SANDBOX/shallow"
+    REPO="$SANDBOX/shallow"
+    ask check --base origin/main --head "$(g rev-parse origin/feat)"
+    failed 3 "a clone that lacks a commit of the branch" "git fetch --unshallow"
+    # Shallow, but below the branch: every commit of it is here.
+    g fetch -q --depth 3 origin feat
+    ask check --base origin/main --head "$(g rev-parse origin/feat)"
+    assert_exit 1 "$RC" "a shallow clone that has the whole branch is read"
+    assert_contains "$OUT" "Closes #1" "and its keyword is found"
+    REPO="$full"
+}
+
 test_github_pr() {
     base "$FORBID"
     commit $'change\n\nRefs #12'
@@ -403,6 +423,7 @@ run_test test_invalid_bytes "text that is not UTF-8"
 run_test test_gitlab_words "GitLab's keywords"
 run_test test_unknown_host_words "a host that may be a self-hosted GitLab"
 run_test test_every_commit_is_read "every commit of the branch is read"
+run_test test_shallow_clone "a shallow clone"
 run_test test_github_pr "GitHub: title, body and linked issues"
 run_test test_gitlab_mr "GitLab: description and the issues it closes"
 run_test test_unreadable_is_no_pass "what cannot be read is not a pass"

@@ -192,6 +192,15 @@ test_arm_refuses_a_closing_keyword() {
     assert_equals "true armed" "$(kv "$out" armed) $(kv "$out" state)" "and says that it is on"
     assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "the forge is never asked to merge"
 
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states unarmed
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+    assert_equals "1 closing-keywords false unarmed" \
+        "$rc $(kv "$out" read_back) $(kv "$out" armed) $(kv "$out" state)" "refused when nothing was armed"
+    assert_not_contains "$(command cat "$SB/arm.err")" "disarm it now" "and there is nothing to disarm"
+
     # It has merged, so there is nothing to refuse. A squash leaves the branch's commits
     # off the base, so the keyword is still found.
     reset_logs
@@ -199,7 +208,7 @@ test_arm_refuses_a_closing_keyword() {
     arm_states merged
     rc=0
     out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
-    assert_equals "0 merged" "$rc $(kv "$out" mode)" "a PR that has merged already is not refused"
+    assert_equals "0 true merged" "$rc $(kv "$out" armed) $(kv "$out" mode)" "a PR that has merged already is not refused"
     assert_contains "$(command cat "$SB/arm.err")" "may have closed an issue" "but the caller is told"
     assert_contains "$out" "hit=commit ${head:0:12}: Closes #12" "and by what"
 
@@ -232,6 +241,7 @@ test_arm_refuses_a_closing_keyword() {
         rc=0
         out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
         assert_equals "${want#* }" "$rc $(kv "$out" mode)" "nothing left to merge, and the PR is ${want%% *}"
+        assert_not_contains "$(command cat "$SB/arm.err")" "may have closed an issue" "no keyword was found (${want%% *})"
         assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "and the forge is not asked to merge it"
     done
     command rm -f "$SB/gh_pr_json"
