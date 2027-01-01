@@ -2,6 +2,8 @@
 # Generate GitHub release notes by extracting one version's section from
 # CHANGELOG.md. Used by the release flow and the tag-triggered CI workflow.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 VERSION="${1:-}"
 GH_REPO="${GH_REPO:-joshjhall/librarian}"

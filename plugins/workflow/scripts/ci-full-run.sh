@@ -123,6 +123,8 @@
 # Runtime: bash-3.2 clean, no GNU-only flags. `gh`, `date` and `sleep` are
 # called by name so a test can stub them on PATH.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./bounded-run.sh

@@ -13,6 +13,8 @@
 # NEVER edit the VERSION file by hand — always go through this script (or the
 # `just release-*` recipes) so the manifests and changelog stay consistent.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 # Release automation flags (consumed by the sourced git-automation.sh).
 export AUTO_COMMIT=false

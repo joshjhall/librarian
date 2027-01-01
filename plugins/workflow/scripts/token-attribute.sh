@@ -28,6 +28,8 @@
 # Exit codes: 0 = success; 2 = usage error; 3 = no transcripts; 77 = no runtime.
 # bash-3.2 clean. See CLAUDE.md § Key conventions.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 # Derive our own directory with BUILTINS only (parameter expansion + cd + pwd).
 # `dirname` is external, so on a broken/empty PATH it fails and $_here silently

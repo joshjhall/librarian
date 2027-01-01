@@ -148,7 +148,8 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   `sb: unbound variable` — naming neither `env` nor the platform. It sat in **46
   test files** undetected because `run-all.sh` runs only on `ubuntu-latest`; the
   lone `macos-latest` job (`bsd-probe`) runs just `probe-bsd-regex.sh`,
-  `validate-python-ports.sh` and `validate-harness-exit.sh`. Mark a deliberate exception
+  `validate-python-ports.sh`, `validate-harness-exit.sh` and
+  `validate-command-errexit.sh`. Mark a deliberate exception
   `# lint-allow-gnu-env: <reason>`.
   (5) Two more BSD splits found by the same sweep (#932), both **silent**:
   **`grep -q` inverts a match under `pipefail`** — `-q` exits on the first match,
@@ -171,7 +172,16 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   so a tool that imports a sibling inserts that directory itself (`_HERE` in
   `tracks.py`). `tests/lint-python-isolation.sh` enforces it; mark a deliberate
   exception `# lint-allow-unisolated-python: <reason>`.
-  `tests/lint-shell-portability.sh` enforces (2)–(5), and `tests/validate-python-ports.sh`
+  (7) A `set -e` script that uses `command` carries the **guard line** after
+  `set -e` (#1950). In bash 3.2 a failing `command x` ends the script even when the
+  failure is tested: `command x || true`, `if command x`, or inside a function called
+  that way. The line defines a `command` function on bash older than 5 only. Copy it
+  from `plugins/workflow/scripts/worktree-rm.sh`; `tests/lib/harness.sh` has it for
+  every suite. Don't write `(command x)` at a site instead: bash 3.2 ignores a failing
+  `( … )` statement, so a real failure goes unseen. The guard runs the tool in a
+  subshell, so for a shell builtin it does not list (`export`, `exec`), write
+  `builtin` or the bare name.
+  `tests/lint-shell-portability.sh` enforces (2)–(5) and (7), and `tests/validate-python-ports.sh`
   pins the bash↔python TSV parity of every port (both run by `tests/run-all.sh`,
   so they gate CI and pre-push). The TSV contract
   (`file\tline\tcategory\tevidence\tcertainty`) is the language boundary — a port

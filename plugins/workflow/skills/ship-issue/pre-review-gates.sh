@@ -20,6 +20,8 @@
 #
 # Note: Uses full paths for commands per project shell-scripting conventions.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 FILE_LIST="${1:?Usage: pre-review-gates.sh <file-list> [numstat-file]}"
 NUMSTAT_FILE="${2:-}"

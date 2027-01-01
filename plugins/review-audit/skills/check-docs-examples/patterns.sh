@@ -7,6 +7,8 @@
 # Input:  $1 = file containing paths to scan (one per line)
 # Output: TSV to stdout: file\tline\tcategory\tevidence\tcertainty
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 FILE_LIST="${1:?Usage: patterns.sh <file-list>}"
 

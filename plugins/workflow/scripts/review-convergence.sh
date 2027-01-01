@@ -238,6 +238,8 @@
 # `command` builtin, and fails loud on bad input or a missing `jq` rather than
 # emitting a wrong verdict. See CLAUDE.md § Key conventions (runtime policy).
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 USAGE="Usage: review-convergence check --cycle N --max-cycles N --result FILE --delta-lines N
                                   [--attempt N] [--max-attempts N]

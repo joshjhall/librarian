@@ -7,6 +7,8 @@
 # Input:  $1 = file containing paths to scan (one per line)
 # Output: TSV to stdout: file\tline\tcategory\tevidence\tcertainty
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 # --- runtime selection: prefer python3>=3.11, else this bash fallback --------
 # Runtime: Python 3.11+ primary (patterns.py); this bash body is the portable

@@ -69,6 +69,9 @@
 # Check 5 — `… | grep -q` under `set -o pipefail` (#928). Its rationale, scanner
 # and tests are in lint-shell-portability/10-pipe-grep-q.sh.
 
+# Check 6 — `command x` under `set -e` without the bash 3.2 guard line (#1950). In
+# lint-shell-portability/20-command-errexit.sh.
+
 # Scope: `plugins/ tests/ bin/` only. The `containers/` submodule is a separate
 # repo that deliberately requires bash 5 — out of scope here.
 #
@@ -1034,9 +1037,13 @@ test_negative_case_parse_fires() {
         "a hard syntax error IS flagged too — stderr capture is exit-code agnostic (#906)"
 }
 
+# shellcheck source=tests/lib/command-errexit-forms.sh
+source "$SCRIPT_DIR/lib/command-errexit-forms.sh"
+
 # The per-check fragments. A new fragment goes in this list too.
 source_fragments "$SCRIPT_DIR/lint-shell-portability" \
-    10-pipe-grep-q.sh
+    10-pipe-grep-q.sh \
+    20-command-errexit.sh
 
 # The scanners run over every line of the tree, so one process per line is
 # minutes of CI (#1861). Run them with an empty PATH: a tool looked up through
@@ -1082,7 +1089,7 @@ EOF
 scripts_list="$(list_shell_scripts)"
 
 # Test tier (#1331, tests/lib/tier.sh). The per-file loop below is a regression
-# sweep: every script x 8 subprocess scans, ~all of this stage's runtime. FULL
+# sweep: every script x 9 subprocess scans, ~all of this stage's runtime. FULL
 # (CI, `just test`, the weekly regression-tier.yml) scans every script. SMOKE (a
 # narrowed pre-push, or LIBRARIAN_TEST_TIER=smoke) scans the changed scripts
 # plus the canaries below. Either way the corpus guard checks the FULL discovery
@@ -1095,7 +1102,7 @@ TIER_CANARIES="plugins/workflow/scripts/autonomy-resolve.sh tests/lib/harness.sh
 # shellcheck source=tests/lib/tier.sh
 . "$SCRIPT_DIR/lib/tier.sh"
 tier_resolve || exit 2
-tier_escalate_on 'tests/lint-shell-portability.sh' 'tests/lint-shell-portability/*' 'tests/lib/tier.sh'
+tier_escalate_on 'tests/lint-shell-portability.sh' 'tests/lint-shell-portability/*' 'tests/lib/command-errexit-forms.sh' 'tests/lib/tier.sh'
 # Computed in BOTH tiers so a renamed canary fails the full run too.
 # shellcheck disable=SC2086  # canary list is space-separated on purpose
 tier_smoke_corpus "$REPO_ROOT" "$scripts_list" $TIER_CANARIES
@@ -1129,6 +1136,7 @@ run_test test_negative_case_sed_word_boundary_fires "scan_file_sed_word_boundary
 run_test test_negative_case_gnu_env_fires "scan_file_gnu_env flags GNU-only env --unset= (#932)"
 run_test test_negative_case_parse_fires "scan_file_parses flags heredoc-in-command-substitution, not its rewrite (#906)"
 run_fragment_test test_negative_case_pipe_grep_q_fires "scan_file_pipe_grep_q flags \`| grep -q\` pipelines, incl. multi-line (#928)"
+run_fragment_test test_negative_case_command_errexit_fires "scan_file_command_errexit reports the unsafe \`command\` forms, not the safe ones (#1950)"
 run_test test_scanners_launch_no_path_tool_for_ordinary_lines "scanners launch no tool from PATH for lines that cannot match (#1861)"
 run_fragment_test test_markdown_embedded_bash_has_no_pipe_grep_q "markdown-embedded bash carries no piped quiet-grep either (#928 cycle-2)"
 
@@ -1142,6 +1150,7 @@ while IFS= read -r f; do
     run_test test_file_no_gnu_env "${f#"$REPO_ROOT"/}: no GNU-only env --unset= (#932)"
     run_test test_file_no_gnu_flags "${f#"$REPO_ROOT"/}: no GNU-only coreutils flags (#932)"
     run_test test_file_parses "${f#"$REPO_ROOT"/}: parses under bash -n (#906)"
+    run_test test_file_command_errexit "${f#"$REPO_ROOT"/}: no unguarded \`command\` under set -e (#1950)"
     run_test test_file_no_pipe_grep_q "${f#"$REPO_ROOT"/}: no \`| grep -q\` under pipefail (#928)"
 done <<<"$scan_list"
 

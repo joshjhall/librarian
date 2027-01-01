@@ -34,6 +34,8 @@
 # coreutils reached via the `command` builtin, never a hardcoded /usr/bin path
 # (issue #228/#241 — a hardcoded path exits 127 off /usr/bin). shellcheck clean.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 usage() {
     command cat >&2 <<'EOF'

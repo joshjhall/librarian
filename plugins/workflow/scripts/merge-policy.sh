@@ -47,6 +47,8 @@
 #
 # Runtime: bash-3.2 clean, needs git 2.38 or later (merge-tree --write-tree), run from inside the repo's checkout.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 # Paths are bytes here, and printf %q then shows every non-ASCII one as an escape.
 export LC_ALL=C
 

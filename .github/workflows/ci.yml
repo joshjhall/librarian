@@ -1202,6 +1202,12 @@ jobs:
           LIBRARIAN_BASH32_REQUIRED: "1"
         run: bash tests/validate-harness-exit.sh
 
+      # The `command` guard line every `set -e` script carries (#1950).
+      - name: command under set -e on bash 3.2
+        env:
+          LIBRARIAN_BASH32_REQUIRED: "1"
+        run: bash tests/validate-command-errexit.sh
+
   # Aggregating gate (issue #53). A skipped step does not fail its job, and a
   # skipped JOB reports neither success nor failure — so without this, a fork PR
   # (quality-gates skipped) would leave no single check that means "everything

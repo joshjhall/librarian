@@ -75,6 +75,8 @@
 # bash-3.2 clean and BSD-regex clean (macOS target) per CLAUDE.md § Runtime
 # policy. Uses the `command` builtin for coreutils per project convention.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="${AI_CONFIG_PRESCAN_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"

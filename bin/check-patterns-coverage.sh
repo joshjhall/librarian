@@ -33,6 +33,8 @@
 # this tool needs only line/string parsing (no PCRE), so bash alone suffices —
 # matching the other bin/*.sh scripts (release.sh, generate-release-notes.sh).
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 # --- Argument parsing -------------------------------------------------------
 

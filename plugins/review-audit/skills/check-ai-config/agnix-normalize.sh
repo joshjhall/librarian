@@ -36,6 +36,8 @@
 # pinned by tests/validate-agnix-normalize.sh. bash-3.2 clean (no associative
 # arrays / mapfile / namerefs / case-conversion). See CLAUDE.md § Key conventions.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 # --- runtime selection: prefer python3>=3.11, else this bash fallback --------
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

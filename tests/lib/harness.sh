@@ -21,6 +21,8 @@
 # `command` builtin are used for coreutils per project convention.
 
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 # Make a local run as hermetic as CI: drop BASH_ENV and env-injected git config
 # before any test spawns a child (#1274). See the file for the why.

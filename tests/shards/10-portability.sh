@@ -46,6 +46,7 @@ run_stage "Regex-probe reporting integrity" bash "$SCRIPT_DIR/validate-regex-pro
 # An aborted suite must not exit 0 on bash 3.2 (#1942). The 3.2 cases skip here and run
 # in the same macOS job.
 run_stage "Harness exit verdict" bash "$SCRIPT_DIR/validate-harness-exit.sh"
+run_stage "command under set -e (bash 3.2)" bash "$SCRIPT_DIR/validate-command-errexit.sh"
 run_stage "Source-level category-slug parity" bash "$SCRIPT_DIR/validate-scanner-category-parity.sh"
 run_stage "Python lint + format (ruff)" bash "$SCRIPT_DIR/lint-python.sh"
 # Ratchet: every non-port plugin .py has a tests/python/ module unless baselined

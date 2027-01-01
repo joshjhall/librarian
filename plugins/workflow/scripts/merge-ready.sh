@@ -67,6 +67,8 @@
 #
 # Runtime: bash-3.2 clean, needs jq and git, run from inside the repo's checkout.
 set -euo pipefail
+# bash 3.2: without this, a failed `command x || ...` ends the script (#1950).
+[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }
 
 SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 USAGE="Usage: merge-ready.sh check --head SHA --ci-out FILE... --result FILE --verdict V [--base REF] [--rebased BASE]"
