@@ -162,6 +162,7 @@ discloses #12|
 prefix #12|
 closes the gap in #12|
 closes 12|
+closes issue #12|
 fixes #abc|
 Implements #12|
 Closing #12|
