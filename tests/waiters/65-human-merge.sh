@@ -210,6 +210,19 @@ test_human_merge_batch_goes_on() {
     assert_exit 1 "$RC" "one held, one merged -> 1: $ERR"
     assert_contains "$OUT" "mr=7 sha=$MG_SHA state=human-merge" "the reserved one is held"
     assert_contains "$OUT" "mr=8 sha=$MG_SHA2 state=merged" "the free one merges"
+
+    # GitLab answers 400 for one MR's trial merge: that says nothing about the next MR.
+    wfx "$(mg_ep 7)/merge_ref" 1 .rc
+    wfx "$(mg_ep 7)/merge_ref" "glab: 400 Bad request - Merge request is not mergeable (HTTP 400)" .err
+    run_mg
+    assert_exit 9 "$RC" "no trial merge for one -> it waits: $ERR"
+    assert_contains "$OUT" "mr=7 sha=$MG_SHA state=waiting detail=human-merge-check:no-trial-merge" "and says so"
+    assert_contains "$OUT" "mr=8 sha=$MG_SHA2 state=merged" "the other still merges"
+    assert_not_contains "$(mg_calls)" "merge_requests/7/merge --method PUT" "the waiting one does not"
+    # A rate limit is about the caller, so it stops the run.
+    wfx "$(mg_ep 7)/merge_ref" "glab: 429 Too many requests (HTTP 429)" .err
+    run_mg
+    assert_exit 3 "$RC" "any other status is still a failed read"
 }
 
 # Replayed by 90-mutation.sh: a failed read is never "no list".
@@ -231,4 +244,25 @@ test_human_merge_tool_errors() {
     wfx "$MH_COMPARE" '{"diffs":[]}'
     run_mg
     assert_exit 3 "$RC" "a comparison that does not say whether it is complete -> 3"
+}
+
+# merge-policy.sh fails after the API reads went well: never "not reserved".
+test_human_merge_matcher_fails() {
+    local m="$WF_SB/mutant-matcher" cmd rc
+    mutant_copy "$m"
+    # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
+    local WAITERS="$m"
+    mh_case "$(mh_toml '"/ci/"')" "$(mh_d src/a.sh)"
+    for cmd in match:4 match:2 match:0 patterns:2; do
+        rc="${cmd#*:}"
+        command printf '#!/usr/bin/env bash\n[ "$1" != %s ] || exit %s\nexec "%s" "$@"\n' \
+            "${cmd%:*}" "$rc" "$WF_SCRIPTS/merge-policy.sh" >"$m/merge-policy.sh"
+        run_mg
+        if [ "$rc" = 4 ]; then
+            mh_held "it cannot tell" "skipped-blocked detail=human-merge-unknown:cannot-match"
+        else
+            assert_exit 3 "$RC" "$cmd: not an answer -> 3: $ERR"
+            assert_not_contains "$(mg_calls)" "--method PUT" "$cmd: not merged"
+        fi
+    done
 }

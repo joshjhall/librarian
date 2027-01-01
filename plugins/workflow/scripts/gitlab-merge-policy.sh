@@ -92,7 +92,12 @@ policy_mr() {
         return 0
     fi
     gb_get "$mr/versions/$version" "$d.version.json"
-    gb_get "$mr/merge_ref" "$d.trial.json"
+    if ! gb_get "$mr/merge_ref" "$d.trial.json" 400; then
+        # No trial merge right now: the MR stopped being mergeable, or another check of it
+        # is running. The next poll's gate tells which.
+        gb_set "$i" waiting "detail=human-merge-check:no-trial-merge"
+        return 0
+    fi
     trial="$(gm_get commit trial "$d.trial.json")" || exit 3
     gb_get "$ep/repository/commits/$trial" "$d.commit.json"
     ans="$(gm_get tied tied --target "$tip" --sha "$sha" --commit "$trial" "$d.commit.json")" || exit 3

@@ -175,6 +175,7 @@ run_fragment_test test_human_merge_waits "human merge: GitLab is not ready to sa
 run_fragment_test test_human_merge_retarget "human merge: a retarget is checked again"
 run_fragment_test test_human_merge_batch_goes_on "human merge: the rest of the batch goes on"
 run_fragment_test test_human_merge_tool_errors "human merge: a failed read -> 3"
+run_fragment_test test_human_merge_matcher_fails "human merge: a failed match is never a pass"
 run_fragment_test test_merged_batch_passed "merged batch: pipeline and deploy green -> 0"
 run_fragment_test test_merged_batch_failed "merged batch: red pipeline or deploy -> 1"
 run_fragment_test test_merged_batch_waiting "merged batch: unsettled -> 9"

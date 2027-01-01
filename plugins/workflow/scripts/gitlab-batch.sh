@@ -99,7 +99,8 @@ gb_run() {
     wl_main
 }
 
-# gb_get ENDPOINT OUT — one bounded `glab api` read. Any failure is exit 3 with
+# gb_get ENDPOINT OUT [STATUS] — one bounded `glab api` read. With STATUS, an answer of
+# that HTTP status is about this MR alone: it returns 1. Any other failure is exit 3 with
 # glab's own words. fd 3 is closed for glab, so a stray descendant of it cannot
 # hold the caller's pipe open.
 gb_get() {
@@ -108,6 +109,7 @@ gb_get() {
     if [ "$rc" -ne 0 ]; then
         command printf '%s: glab api %s failed (exit %s):\n' "$WL_NAME" "$1" "$rc" >&2
         [ ! -s "$2.err" ] || command cat "$2.err" >&2
+        [ -z "${3:-}" ] || ! command grep -qF "(HTTP $3)" "$2.err" || return 1
         exit 3
     fi
 }
