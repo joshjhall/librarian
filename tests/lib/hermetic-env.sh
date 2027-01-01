@@ -75,8 +75,8 @@ cd() {
         _arg="refused cd to an empty path at ${BASH_SOURCE[1]:-?}:${BASH_LINENO[0]:-?}"
         printf '%s\n' "$_arg" >&2
         if [ "$BASH_SUBSHELL" -gt 0 ]; then
-            PATH="$PATH:/usr/bin:/bin" # a test may have cut it, and this shell is about to exit
-            command ln -sn "$_arg" "$CD_REFUSED" 2>/dev/null || true
+            # -p: a test may have cut PATH or stubbed ln. Given a directory, ln would write in it.
+            [ -d "$CD_REFUSED" ] || command -p ln -s "$_arg" "$CD_REFUSED" 2>/dev/null || true
         fi
         exit 97
     fi

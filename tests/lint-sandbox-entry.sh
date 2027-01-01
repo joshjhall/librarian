@@ -329,7 +329,7 @@ EOT
 
 # The marker's name can be guessed, and TMPDIR need not be absolute or exist.
 test_refusal_marker_is_safe() {
-    local refuse='(cd "$sb"; : >ran) || true' SUITE_TMPDIR target="$SANDBOX/theirs"
+    local refuse='(cd "$sb"; : >ran) || true' SUITE_TMPDIR="$SANDBOX" target="$SANDBOX/theirs"
     command printf 'their words\n' >"$target"
     suite "ln -s '$target' \"\$CD_REFUSED\"; $refuse"
     assert_equals "their words" "$(command cat "$target")" "a planted link is not written through"
@@ -341,8 +341,18 @@ test_refusal_marker_is_safe() {
     # A FIFO has no other end, so opening it would block until the limit.
     suite "mkfifo \"\$CD_REFUSED\"; $refuse"
     assert_contains "$OUT" "Failed:  1" "a planted FIFO fails the test and does not block it"
+    assert_contains "$OUT" "something else is at $SANDBOX/librarian-cd-refused." "and the report says so"
+    command mkdir "$SANDBOX/their-dir"
+    suite "ln -s '$SANDBOX/their-dir' \"\$CD_REFUSED\"; $refuse"
+    assert_true "command rmdir '$SANDBOX/their-dir'" "nothing is written in a directory behind a planted link"
+    assert_contains "$OUT" "Failed:  1" "and the test fails"
+    suite "mkdir \"\$CD_REFUSED\"; $refuse"
+    assert_true "command rmdir '$SANDBOX'/librarian-cd-refused.*" "nor in a planted directory"
+    assert_true "[ $RC -ne 0 ]" "and the suite fails"
     suite "(PATH=; cd \"\$sb\"; : >ran) 2>/dev/null || true"
     assert_contains "$OUT" "refused cd to an empty path at" "a test that cuts PATH still leaves the record"
+    suite "mkdir stub; : >stub/ln; chmod +x stub/ln; (PATH=\"\$PWD/stub:\$PATH\"; $refuse) 2>/dev/null"
+    assert_contains "$OUT" "refused cd to an empty path at" "and so does one that stubs ln"
     for SUITE_TMPDIR in . /no/such/dir; do
         suite "mkdir sub; cd sub; $refuse"
         assert_contains "$OUT" "Failed:  1" "TMPDIR=$SUITE_TMPDIR: the refusal is still seen"
