@@ -187,7 +187,8 @@ test_release_verify_cosign_times_out() {
     local sb out rc=0
     make_bin_sandbox sb
     gh_fixture_published "$sb" 9.9.9
-    command printf '5\n' >"$sb/ghfx/cosign.sleep"
+    # Real time: a wide gap to the 1s bound, so a loaded machine cannot close it.
+    command printf '30\n' >"$sb/ghfx/cosign.sleep"
     out="$(RV_COSIGN=stub RELEASE_VERIFY_COSIGN_BOUND=1 run_verify "$sb")" || rc=$?
     assert_exit 2 "$rc" "cosign past its bound → exit 2"
     assert_contains "$out" "cosign verify-blob did not finish within 1s" "names the bound"

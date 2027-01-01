@@ -202,6 +202,25 @@ EOF
     command chmod +x "$stub/cosign"
 }
 
+# use_fake_clock — make verify-publish.sh's deadline independent of real time
+# (#1852). Call it after sourcing that file, in the same subshell. An unset
+# SECONDS loses its special meaning, so it stays still until _vp_pause moves it:
+# the number of polls before the deadline depends only on the two knobs, however
+# slow the machine is. A deadline that never fires would now spin instead of
+# wait, so the guard ends the run with a status no case expects.
+use_fake_clock() {
+    unset SECONDS
+    SECONDS=0
+    FAKE_PAUSES=0
+    _vp_pause() {
+        SECONDS=$((SECONDS + $1))
+        FAKE_PAUSES=$((FAKE_PAUSES + 1))
+        [ "$FAKE_PAUSES" -lt 20 ] && return 0
+        command echo "fake clock: still polling after $FAKE_PAUSES pauses (${SECONDS}s), the deadline never fired" >&2
+        exit 99
+    }
+}
+
 # run_verify <sandbox> [timeout]
 # Sources verify-publish.sh in a subshell with stub gh/git first on PATH and runs
 # verify_ci_release 9.9.9. Echoes stdout+stderr and keeps the exit code.
@@ -210,6 +229,8 @@ EOF
 # RV_COSIGN=stub points RELEASE_VERIFY_COSIGN at write_cosign_stub's stub;
 # otherwise it names a command that does not exist, so the real cosign a host
 # may have on PATH never runs against stub data (cosign absent).
+# The deadline and the polls run on use_fake_clock. RV_CLOCK=real keeps the real
+# one: only for a case that ends on its fixtures, never on the deadline.
 run_verify() {
     local sb="$1" tmo="${2:-2}" stub="$1/stubbin" cosign="cosign-absent-in-tests"
     write_gh_release_stub "$stub" "$sb"
@@ -231,6 +252,7 @@ EOF
         export PATH GH_REPO RELEASE_VERIFY_TIMEOUT RELEASE_VERIFY_INTERVAL RELEASE_VERIFY_COSIGN
         # shellcheck source=bin/lib/release/verify-publish.sh
         source "$REPO_ROOT/bin/lib/release/verify-publish.sh"
+        [ "${RV_CLOCK:-fake}" = real ] || use_fake_clock
         verify_ci_release 9.9.9 "${RV_EPOCH:-}"
     ) 2>&1
 }
