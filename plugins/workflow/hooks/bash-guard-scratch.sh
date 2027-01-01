@@ -212,7 +212,7 @@ operand_spelling_ok() {
         plain=0 value=0
         # The same commands and flags for which target_ok skips a value.
         case "$head" in
-            truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
+            truncate | /bin/truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
                 case "$prev" in
                     -s | -r | --size | --reference) value=1 ;;
                 esac
@@ -268,11 +268,11 @@ target_ok() {
     operand_spelling_ok "$1" || return 1
     # Drop the command head (and, for git, the subcommand) — operands follow.
     case "$1" in
-        truncate\ * | /usr/bin/truncate\ *) is_truncate=0 ;; # lint-allow-path: deny-set match DATA, not an invocation
+        truncate\ * | /bin/truncate\ * | /usr/bin/truncate\ *) is_truncate=0 ;; # lint-allow-path: deny-set match DATA, not an invocation
     esac
     seg="${seg#* }"
     case "$1" in
-        git\ * | /usr/bin/git\ *) seg="${seg#* }" ;; # lint-allow-path: deny-set match DATA, not an invocation
+        git\ * | /bin/git\ * | /usr/bin/git\ *) seg="${seg#* }" ;; # lint-allow-path: deny-set match DATA, not an invocation
     esac
     for tok in $seg; do
         if [ "$skip_next" = "1" ]; then

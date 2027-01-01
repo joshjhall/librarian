@@ -103,9 +103,23 @@
 #          heredoc line `install the hook`, `grep "x|cp a b" f`. `ln -s` or `cp` with
 #          nothing after it, as in `grep 'x|ln -s' f`, is fine, but not with a flag
 #          that takes a value, as in `grep 'x|cp -t' f`.
+#      (#1959) `sed -i` is checked the same way: every file it edits must be scratch, and
+#      agents that may write files are exempt. Its script may hold any character. Also
+#      refused: a single `cp` or `install` operand that bash can turn into several words
+#      (`cp live{,.bak}`, `cp *.md`, `cp $a`, `cp "$@"`), and `git restore`, which
+#      discards work like `git checkout --`, unless it has only `--staged`.
+#      Refused though harmless:
+#        - a `sed -i` file in another variable, or relative to a scratch directory:
+#          `sed -i s/a/b/ "$s"`, `cd "$d" && sed -i s/a/b/ f`;
+#        - a `$(` or a `(` in a `sed -i` outside quotes, a redirect with no blank before
+#          it, and a backup suffix with a `/`;
+#        - `xargs sed -i s/a/b/`, whose files are not in the command;
+#        - text where `sed -i` starts a line or follows a separator, such as a heredoc
+#          line `sed -i edits the file`. `grep 'x|sed -i' f` is fine;
+#        - `git restore` inside a scratch repo, as for `git checkout --`.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match, and from the
-#      `cp`/`install`/`ln`/`tee`/`dd` match (#1945), only. See
+#      `cp`/`install`/`ln`/`tee`/`dd`/`sed -i` match (#1945, #1959), only. See
 #      the carve-out near the end of this file for why it is that narrow and
 #      allowlist-keyed; the deny-set verbs still apply to it in full.
 #      (#1889) issue-filer and issue-writer are NOT exempt: they hold Write only
@@ -201,7 +215,8 @@
 # safety control; a false positive costs one denial the agent can react to by
 # re-running under `mktemp -d`). It catches the common, non-adversarial shapes:
 # separators (`;` `&&` `||` `&` `|` newline), pipes and subshells, quoted/escaped
-# heads (`"rm"`/`\rm`), wrapper prefixes (`env`/`sudo`/`time`/`exec`/`xargs`),
+# heads (`"rm"`/`\rm`), wrapper prefixes with their options (`env -i`/`sudo -u x`/`nice`/
+# `time`/`exec`/`xargs -n1`/`timeout 5`), a leading redirect (`2>/dev/null rm x`, #1959),
 # compound-command keywords (`if…then rm…fi`, `case`, `while…do`, brace groups),
 # per-operand scratch checks, and full redirect-target scanning.
 #
@@ -211,18 +226,22 @@
 #   - command INDIRECTION: `b=rm; $b -rf x`, `$(which rm) -rf x`, `eval`.
 #   - argument INDIRECTION: `xargs rm`, `find … -delete`, `find … -exec rm`.
 #   - obfuscation/encoding: `base64 -d | sh`, char-by-char reconstruction.
-#   - other commands that write a file (#1945): `sed -i`, `perl -i`, `rsync`, `touch`,
-#     `patch`, `tar`, `unzip`, `curl -o`, `sort -o`, `git restore`, `git apply`, and a
-#     script or interpreter that opens one.
+#   - other commands that write a file (#1945, #1959): `perl -i`, `rsync`, `touch`,
+#     `patch`, `tar`, `unzip`, `curl -o`, `sort -o`, `git apply`, the `w` command of a sed
+#     script, and a script or interpreter that opens one. Also `git checkout .` and
+#     `git checkout FILE` without `--`: the guard can't tell a file from a branch name.
+#   - another wrapper (`stdbuf`, `setsid`, `ionice`, `doas`), a wrapper spelled as a path
+#     (`/usr/bin/env`), a `timeout` whose duration holds a `$(`, and a leading `>&` or
+#     `>|` with a file name after it, or `{fd}>f`.
 #   - a `cp`, `install` or `ln` option in a variable or a brace expansion
 #     (`o="-t live"; cp $o /tmp/a /tmp/b`) or spelled `$'-t'`, an `of=` of `dd` with a
 #     quote or a backslash inside it (`o"f="live`), an abbreviated long option with a separate
 #     value other than the target directory (`cp a live --suff /tmp/x`), and a scratch
 #     path that is a symlink to a live one.
-#   - a single `cp` or `install` operand that braces turn into two (`cp live{,.bak}`), a
-#     `dd` with a ` #` inside `${…}`, a continued copy with a line that is itself one of
-#     the five names, `/bin/tee` and `/bin/install`, and a `-t` inside a quoted word with
-#     blanks (`cp "x -t /tmp y" live`).
+#   - a `cp`, `install`, `ln`, `tee` or `dd` with a ` #` inside `${…}`, which is read as a
+#     comment (`cp ${x:- #} live`), a continued copy with a line that is itself one of
+#     the five names, and a `-t` inside a quoted word with blanks
+#     (`cp "x -t /tmp y" live`).
 #   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a
@@ -300,17 +319,19 @@
 # These are logged nowhere and pass silently BY DESIGN; the belt (#426 prose) and
 # human PR review remain the backstop for them.
 #
-# PARTS (#1939). The functions live in four files next to this one. They are sourced
+# PARTS (#1939). The functions live in six files next to this one. They are sourced
 # below, and nothing else uses them:
 #   bash-guard-scratch.sh   is the target of an rm, mv, truncate, git clean or redirect
 #                           a scratch path?
 #   bash-guard-redirect.sh  which `>` is a redirect, and what word does it write to?
 #   bash-guard-copy.sh      what do cp, install, ln, tee and dd write?
 #   bash-guard-worktree.sh  Rule B: does a git verb hit another tree's worktree?
+#   bash-guard-prefix.sh    the redirect or wrapper options before the command word
+#   bash-guard-sed.sh       which files does a `sed -i` edit?
 # This file keeps what runs in order: reading the input, the redirect scan, the walk
 # over the command's segments, and the verdict. A new command that writes a file gets
 # its target check in bash-guard-copy.sh or a new part, and a new wrapper (`env`,
-# `sudo`) goes in the walk.
+# `sudo`) goes in the walk, with its options in bash-guard-prefix.sh.
 #
 # A part that is missing, incomplete or does not load turns the guard OFF for that call, like the
 # parse failures above, for the same reason. It names the file on stderr and in a
@@ -472,11 +493,13 @@ fi
 # --- Load the parts (#1939) -------------------------------------------------
 # Only now, so a call with no command to judge never warns. The directory comes
 # from `%/*`, not `dirname`, which a stripped PATH may not have.
+_cut=$'\002' # marks a cut in the walk below; a part also uses it
 _parts_dir="${BASH_SOURCE[0]%/*}"
 [ "$_parts_dir" != "${BASH_SOURCE[0]}" ] || _parts_dir="."
-for _part in bash-guard-scratch.sh bash-guard-redirect.sh bash-guard-copy.sh bash-guard-worktree.sh; do
+for _part in bash-guard-scratch.sh bash-guard-redirect.sh bash-guard-copy.sh bash-guard-worktree.sh \
+    bash-guard-prefix.sh bash-guard-sed.sh; do
     _part_loaded="" # set by the last line of each part: an empty or cut-off file also sources cleanly
-    # shellcheck source=/dev/null  # four files; each is linted on its own
+    # shellcheck source=/dev/null  # six files; each is linted on its own
     if [ -f "$_parts_dir/$_part" ] && [ -r "$_parts_dir/$_part" ] &&
         . "$_parts_dir/$_part" && [ -n "$_part_loaded" ]; then
         continue
@@ -669,8 +692,7 @@ may_write=1
 # so a segment cut at one ends with \002 (#1912). The walk removes the mark before it
 # reads the segment, and only operand_spelling_ok uses it. $norm has no control
 # characters, so \002 cannot come from the command. Not \001, which bash 3.2 uses
-# internally.
-_cut=$'\002'
+# internally. `_cut` is set above, before the parts are loaded.
 segments="$(printf '%s' "$norm" |
     "$SED" 's/&&/\n/g; s/||/\n/g; s/&/\n/g; s/;/\n/g; s/|/\n/g; s/\$(/'"$_cut"'\n/g; s/`/'"$_cut"'\n/g; s/(/'"$_cut"'\n/g; s/)/\n/g')"
 
@@ -695,9 +717,12 @@ copy_comment=0
 copy_head=""
 copy_prev=""
 copy_join=""
+# 1 when the last segment was only a redirect cut at its `&`: `>&2 rm x` (#1959).
+redir_open=0
 while IFS= read -r seg; do
     seg_cut=0
     path_assigned=0
+    prefix_xargs=0
     case "$seg" in
         *"$_cut") seg_cut=1 seg="${seg%"$_cut"}" ;;
     esac
@@ -724,8 +749,14 @@ while IFS= read -r seg; do
     [ -n "$seg" ] || continue
     # Trim leading whitespace.
     seg="${seg#"${seg%%[![:space:]]*}"}"
-    # Strip leading `VAR=value ` assignments, and a leading `env`/`sudo` /
-    # `command`/`builtin` wrapper, so the real head is exposed. Each arm must
+    if [ "$redir_open" = "1" ]; then
+        redir_open=0
+        case "$seg" in
+            [0-9]" "* | [0-9][0-9]" "* | "- "*) path_assigned=1 seg="${seg#* }" ;;
+        esac
+    fi
+    # Strip leading `VAR=value ` assignments, redirects, and a leading `env`/`sudo` /
+    # `command`/`timeout` wrapper with its options, so the real head is exposed. Each arm must
     # make progress (consume a token) or break, so a segment that is ONLY an
     # assignment / wrapper with no following command (`first` has no trailing
     # space) terminates the loop instead of spinning.
@@ -737,6 +768,7 @@ while IFS= read -r seg; do
             *" "*) ;;
             *) break ;;
         esac
+        prefix_redirect && continue
         case "$first" in
             */*)
                 # `NAME=/path` is an assignment (#1923); `/bin/x` and `a/b=c` are paths.
@@ -755,9 +787,11 @@ while IFS= read -r seg; do
                 seg="${seg#* }"
                 seg="${seg#"${seg%%[![:space:]]*}"}"
                 ;;
-            env | sudo | command | builtin | nice | nohup | time | exec | xargs)
+            env | sudo | command | builtin | nice | nohup | time | exec | xargs | timeout)
                 seg="${seg#* }"
                 seg="${seg#"${seg%%[![:space:]]*}"}"
+                [ "$first" != "xargs" ] || prefix_xargs=1
+                prefix_options "$first"
                 ;;
             # Bash compound-command reserved words that can PRECEDE a command in a
             # split segment (`if …; then rm …; fi` splits to a segment headed by
@@ -771,6 +805,9 @@ while IFS= read -r seg; do
             *) break ;;
         esac
     done
+    case "$seg" in
+        [\<\>] | [0-9][\<\>]) redir_open=1 ;;
+    esac
 
     # Head token and the segment tail (for two-word git heads + target scan).
     head="${seg%% *}"
@@ -793,8 +830,8 @@ while IFS= read -r seg; do
         # above, and one that fails toward allow). NOT a deny-head itself — the
         # walk continues to the real command.
         cd)
-            # Not followed behind `NAME=/path`: it never was, and a new target could
-            # turn a denial into an allow.
+            # Not followed behind `NAME=/path`, a redirect or a wrapper's option: it never
+            # was, and a new target could turn a denial into an allow.
             [ "$path_assigned" = "0" ] || continue
             _cdop="${seg#* }"
             _cdop="${_cdop%% *}"
@@ -822,13 +859,13 @@ while IFS= read -r seg; do
             matched="mv"
             break
             ;;
-        truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
+        truncate | /bin/truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
             [ -n "$agent_id" ] || continue
             target_ok "$seg" && continue
             matched="truncate"
             break
             ;;
-        cp | /bin/cp | /usr/bin/cp | install | /usr/bin/install | ln | /bin/ln | /usr/bin/ln | tee | /usr/bin/tee | dd | /bin/dd | /usr/bin/dd) # lint-allow-path: deny-set match DATA, not an invocation
+        cp | /bin/cp | /usr/bin/cp | install | /bin/install | /usr/bin/install | ln | /bin/ln | /usr/bin/ln | tee | /bin/tee | /usr/bin/tee | dd | /bin/dd | /usr/bin/dd) # lint-allow-path: deny-set match DATA, not an invocation
             [ -n "$agent_id" ] && [ "$may_write" -ne 0 ] || continue
             copy_head="${head##*/}"
             copy_comment=0
@@ -844,7 +881,13 @@ while IFS= read -r seg; do
             matched="$copy_head"
             break
             ;;
-        git | /usr/bin/git) # lint-allow-path: deny-set match DATA, not an invocation
+        sed | /bin/sed | /usr/bin/sed) # lint-allow-path: deny-set match DATA, not an invocation
+            [ -n "$agent_id" ] && [ "$may_write" -ne 0 ] || continue
+            sed_ok "$seg" && continue
+            matched="sed -i"
+            break
+            ;;
+        git | /bin/git | /usr/bin/git) # lint-allow-path: deny-set match DATA, not an invocation
             rest="${seg#"$head"}"
             rest="${rest# }"
             # Skip git's global options so `sub` lands on the real subcommand:
@@ -962,6 +1005,17 @@ while IFS= read -r seg; do
                             ;;
                     esac
                     ;;
+                restore)
+                    # Discards uncommitted work, like `checkout --` (#1959). Rule A only.
+                    # With `--staged` alone it changes the index and no file.
+                    [ -n "$agent_id" ] || continue
+                    _opts=" ${rest%% -- *} "
+                    _worktree_re=' -(-w|[[:alpha:]]*W)'
+                    case "$_opts" in
+                        *" --staged "* | *" -S "*) [[ $_opts =~ $_worktree_re ]] || continue ;;
+                    esac
+                    matched="git restore"
+                    ;;
                 worktree)
                     # Rule B verb #4 (#665). `git worktree remove --force <wt>`
                     # destroys the whole worktree directory INCLUDING uncommitted
@@ -1062,7 +1116,7 @@ while IFS= read -r seg; do
                     esac
                     ;;
             esac
-            # One site for all four verbs: a subagent's match ends the walk, and the
+            # One site for every verb: a subagent's match ends the walk, and the
             # main session's is judged by Rule B, which returns to allow it.
             [ -n "$matched" ] || continue
             [ -z "$agent_id" ] || break

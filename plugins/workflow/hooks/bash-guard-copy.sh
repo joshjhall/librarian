@@ -69,6 +69,28 @@ copy_quote_open() {
     done
 }
 
+# copy_may_split <word> -> return 0 when bash can turn the word into several (#1959):
+# `live{,.bak}`, `*.md`, `$a`, `"$@"`. Then the last of them is a target. `{}` is text.
+copy_may_split() {
+    local rest="$1" bare="" part quote
+    case "$rest" in
+        *'$@'* | *'${@'* | *'[@]'*) return 0 ;;
+    esac
+    while :; do
+        part="${rest%%[\"\']*}"
+        bare="$bare$part"
+        rest="${rest#"$part"}"
+        [ -n "$rest" ] || break
+        quote="${rest%"${rest#?}"}"
+        rest="${rest#?}"
+        rest="${rest#*"$quote"}"
+    done
+    case "${bare//\{\}/}" in
+        *[\{*?[\$]*) return 0 ;;
+    esac
+    return 1
+}
+
 # copy_ok <name> <segment> -> return 0 when everything that `cp`, `install`, `ln`, `tee`
 # or `dd` writes is scratch. Only the target counts, so a source may be any path. It can
 # only ever add a denial. `set -f` keeps the words as typed.
@@ -225,7 +247,11 @@ copy_words_ok() {
     [ "$target" = "0" ] || return 0
     case "$name:$count" in
         # Nothing is written: `cp --help`, or text such as `grep 'a|cp '`.
-        *:0 | cp:1 | install:1) return 0 ;;
+        *:0) return 0 ;;
+        cp:1 | install:1)
+            ! copy_may_split "$last"
+            return
+            ;;
         ln:1) return 1 ;; # `ln FILE` writes into the current directory
     esac
     copy_target_ok "$name" "$last"

@@ -59,6 +59,8 @@ test_skip_patterns:
   - "plugins/workflow/hooks/bash-guard-redirect.sh"
   - "plugins/workflow/hooks/bash-guard-copy.sh"
   - "plugins/workflow/hooks/bash-guard-worktree.sh"
+  - "plugins/workflow/hooks/bash-guard-prefix.sh"
+  - "plugins/workflow/hooks/bash-guard-sed.sh"
 
   # Names the folder of a directory's transcripts, for the shell readers (#1786).
   # It defines functions and has no entry point; its readers exit 2 if it is

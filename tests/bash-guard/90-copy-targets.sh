@@ -62,6 +62,11 @@ install a /dev/null
 /bin/ln a live # lint-allow-path: input for the guard
 /usr/bin/ln a live # lint-allow-path: input for the guard
 /usr/bin/tee a live # lint-allow-path: input for the guard
+/bin/tee a live # lint-allow-path: input for the guard
+/bin/install a live # lint-allow-path: input for the guard
+cp a /tmp/$x/f
+tee /tmp/$x/f
+cp a "$TMPDIR"$x
 /bin/dd of=live # lint-allow-path: input for the guard
 /usr/bin/dd of=live # lint-allow-path: input for the guard
 if true; then cp a live; fi
@@ -95,6 +100,35 @@ cp ""-t live /tmp/a
 cp \-t live /tmp/a
 cp -"t" live /tmp/a
 cp /tmp/a /tmp/b -t
+EOF
+}
+
+# One typed operand that bash can turn into several, so that the last is a target (#1959).
+test_copy_one_word_that_splits() {
+    jq_required || return 0
+    spelling_rows deny <<'EOF'
+cp live{,.bak}
+install live{,.new}
+cp -p live{,.bak}
+cp "live"{,.bak}
+cp plugins/*.md
+cp "$d"/*.md
+cp plugins/?.md
+cp plugins/[ab].md
+cp $a
+cp ${a}
+cp "$@"
+cp "${@:1}"
+cp "${a[@]}"
+a="/tmp/a live"; cp $a
+EOF
+    spelling_rows allow <<'EOF'
+cp live
+cp "$1"
+cp "${a}"
+cp 'live{,.bak}'
+cp "*.md"
+cp {}
 EOF
 }
 
