@@ -41,7 +41,7 @@ COMMAND_GUARD='[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo pr
 
 COMMAND_SETE_RE='^[[:space:]]*set -([a-zA-Z]*e|o errexit)'
 # The builtins that the guard breaks: they change the shell that runs them.
-COMMAND_SHELL_BUILTINS='alias bg break continue declare disown eval exec exit export fg getopts hash let local mapfile popd pushd readarray readonly return set shift shopt source trap typeset ulimit umask unalias unset wait'
+COMMAND_SHELL_BUILTINS='. alias bg break continue declare disown enable eval exec exit export fg getopts hash let local mapfile popd pushd readarray readonly return set shift shopt source trap typeset ulimit umask unalias unset wait'
 COMMAND_HARNESS_RE='^[[:space:]]*(source|\.) .*lib/harness\.sh"?([[:space:]]|$)'
 
 # The tokenizer. It keeps a stack of open constructs, and for each `command x` decides
@@ -378,20 +378,22 @@ test_negative_case_command_errexit_fires() {
         assert_equals "" "$CUR_CMDERR_VIOLATIONS" "not reported: $form"
     done
 
-    # A guard that does not take effect, or takes effect too late.
-    for form in "# $COMMAND_GUARD"$'\n''command false || true' \
-        'command false || true'$'\n'"$COMMAND_GUARD" \
-        "f() {"$'\n'"$COMMAND_GUARD"$'\n}\ncommand false || true' \
-        $'f() { command false; }\nf || true\n'"$COMMAND_GUARD" \
-        $'f () { command false; }\nf || true\n'"$COMMAND_GUARD" \
-        $'function f { command false; }\nf || true\n'"$COMMAND_GUARD" \
-        $'. ./lib.sh\nlib_fn || true\n'"$COMMAND_GUARD" \
-        $'# . "$D/lib/harness.sh"\ncommand false || true' \
-        $'command false || true\n. "$D/lib/harness.sh"' \
-        $'f() {\n. "$D/lib/harness.sh"\n}\ncommand false || true' \
-        "cat <<'DOC'"$'\n'"$COMMAND_GUARD"$'\nDOC\ncommand false || true'; do
-        command_errexit_scan "$form"
-        assert_not_empty "$CUR_CMDERR_VIOLATIONS" "reported in spite of the guard text: $form"
+    # A guard that does not take effect, or takes effect too late. Each is <reason>|<body>.
+    local inside="the guard is inside a function, a string or a heredoc"
+    for form in "line 4: tested|# $COMMAND_GUARD"$'\ncommand false || true' \
+        'line 3: runs before the guard|command false || true'$'\n'"$COMMAND_GUARD" \
+        "$inside|f() {"$'\n'"$COMMAND_GUARD"$'\n}\ncommand false || true' \
+        $'line 4: calls a function before the guard|f() { command false; }\nf || true\n'"$COMMAND_GUARD" \
+        $'line 4: calls a function before the guard|f () { command false; }\nf || true\n'"$COMMAND_GUARD" \
+        $'line 4: calls a function before the guard|function f { command false; }\nf || true\n'"$COMMAND_GUARD" \
+        $'line 3: sourced before the guard|. ./lib.sh\nlib_fn || true\n'"$COMMAND_GUARD" \
+        $'line 4: tested|# . "$D/lib/harness.sh"\ncommand false || true' \
+        $'line 3: runs before the guard|command false || true\n. "$D/lib/harness.sh"' \
+        "$inside|"$'f() {\n. "$D/lib/harness.sh"\n}\ncommand false || true' \
+        "$inside|cat <<'DOC'"$'\n'"$COMMAND_GUARD"$'\nDOC\ncommand false || true'; do
+        command_errexit_scan "${form#*|}"
+        assert_contains "$CUR_CMDERR_VIOLATIONS" "${form%%|*}" "reported in spite of the guard text: ${form#*|}"
+        assert_not_contains "$CUR_CMDERR_VIOLATIONS" "could not parse" "parsed: ${form#*|}"
     done
     command_errexit_scan $'f() {\n    command false\n}\nif true; then\n    '"$COMMAND_GUARD"$'\n    f || true\nfi'
     assert_equals "" "$CUR_CMDERR_VIOLATIONS" "a function above the guard runs after it, and the guard may be indented"
@@ -403,7 +405,7 @@ test_negative_case_command_errexit_fires() {
     for form in 'command sleep 1 &' 'command sleep 1&' 'command sleep 1 2>&1& wait' 'command sleep 1 >/dev/null 2>&1 &' 'true | command cat &' \
         'bounded_run 5 command sleep 9' 'x="$(bounded_run 5 command sleep 9)" || true' \
         'command -- cd /' 'command -p read -r x' 'command -- export A=1' \
-        'command export A=1' 'f() { command exec true; }'; do
+        'command export A=1' 'command . ./lib.sh' 'f() { command exec true; }'; do
         command_errexit_scan "$COMMAND_GUARD"$'\n'"$form"
         assert_contains "$CUR_CMDERR_VIOLATIONS" "line 4: " "reported with the guard: $form"
     done
@@ -464,6 +466,15 @@ EOF
     command printf '%s\n' '#!/bin/sh' 'set -e' '. ./lib.sh' >"$CMDERR_TMP/src.sh"
     scan_file_command_errexit "$CMDERR_TMP/src.sh"
     assert_contains "$CUR_CMDERR_VIOLATIONS" "sourced file" "a set -e script that sources a file is reported"
+
+    # A library runs under the guard of the script that sources it, so what the guard breaks
+    # is reported with no shebang, and with no `set -e`.
+    command printf '%s\n' 'f() {' 'command sleep 1 &' '}' >"$CMDERR_TMP/lib.sh"
+    scan_file_command_errexit "$CMDERR_TMP/lib.sh"
+    assert_contains "$CUR_CMDERR_VIOLATIONS" 'line 2: $! is not the tool' "reported in a file with no shebang"
+    command printf '%s\n' '#!/bin/sh' 'bounded_run 5 command sleep 9' >"$CMDERR_TMP/lib.sh"
+    scan_file_command_errexit "$CMDERR_TMP/lib.sh"
+    assert_contains "$CUR_CMDERR_VIOLATIONS" "line 2: another command runs this" "reported in a script without set -e"
 
     command printf '%s\n' 'set -e' 'command false || true' >"$CMDERR_TMP/sourced.sh"
     scan_file_command_errexit "$CMDERR_TMP/sourced.sh"
