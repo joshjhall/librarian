@@ -205,6 +205,11 @@ test_a_queue_that_no_rule_names() {
     method
     refused 1 "a classic queue with another method" "merge.method = \"merge\"" "merge queue on main uses: rebase"
     assert_contains "$(command cat "$ANSWERS/log")" "-f b=main " "the queue of that branch"
+    # The stub answers any query, so a misspelt field would only show on GitHub.
+    # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
+    assert_contains "$(command cat "$ANSWERS/log")" \
+        'query=query($o:String!,$n:String!,$b:String!){repository(owner:$o,name:$n){mergeQueue(branch:$b){configuration{mergeMethod}}}}' \
+        "the query that GitHub answered"
     : >"$ANSWERS/queue.fails"
     method
     refused 1 "gh fails, yet prints the queue's method" "merge queue on main uses: rebase"

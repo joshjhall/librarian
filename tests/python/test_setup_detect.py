@@ -7,7 +7,7 @@ import os
 import time
 
 import pytest
-from conftest import load_tool
+from conftest import PLUGINS_DIR, load_tool
 
 sd = load_tool("plugins/workflow/scripts/setup_detect.py")
 
@@ -106,6 +106,12 @@ def test_a_queue_that_no_rule_names_narrows_the_merge_methods(method):
     facts, run = read(github(**{sd.QUEUE_QUERY: queue_of(method.upper())}))
     assert facts.merge_methods.value == [method]
     assert "b=main" in next(call for call in run.calls if "graphql" in call)
+
+
+def test_the_queue_query_is_the_one_delivery_policy_asks():
+    # tests/validate-delivery-policy.sh pins the text itself.
+    script = PLUGINS_DIR / "workflow/scripts/delivery-policy.sh"
+    assert f"'{sd.QUEUE_QUERY.removeprefix('query=')}'" in script.read_text()
 
 
 def test_the_queue_is_asked_for_by_the_plain_branch_name():
