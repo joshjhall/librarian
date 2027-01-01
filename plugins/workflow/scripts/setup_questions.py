@@ -168,6 +168,9 @@ def merge_paths(facts: Facts, current: Mapping[str, Value]) -> Question:
         paths.append("/.github/workflows/")
     if ".gitlab-ci.yml" in facts.ci_files:
         paths.append("/.gitlab-ci.yml")
+    # These two name the checks that a merge waits for.
+    gates = (".claude/ci-tiering.yml", ".claude/ci-wait.yml")
+    paths += [f"/{name}" for name in facts.legacy_yaml if name in gates]
     had = current.get("review.human_merge_paths")
     kept = had if isinstance(had, list) else []
     wanted = [*kept, *(path for path in paths if path not in kept)]
@@ -176,8 +179,13 @@ def merge_paths(facts: Facts, current: Mapping[str, Value]) -> Question:
     else:
         reason = (
             "These files decide whether a PR may merge, so a golem that could merge a"
-            " change to them could weaken its own checks. Add any script that they run."
+            " change to them could weaken its own checks."
         )
+        if facts.ci_scripts:
+            reason += (
+                " The CI files also name scripts of this repo. Add those that decide"
+                " whether a PR may merge, such as one that picks the tests to run."
+            )
         if current.get("identity.golem") == "operator":
             reason += (
                 " Golems use your account, so this list is all that stops them:"
@@ -336,6 +344,25 @@ def ruleset(branch: str, missing: list[str], checks: list[str]) -> dict[str, obj
         },
         "rules": rules,
     }
+
+
+def gitlab_commands(facts: Facts, current: Mapping[str, Value]) -> str:
+    """The same for GitLab, where a protected branch is what keeps work on MRs."""
+    branch = str(facts.default_branch.value)
+    if current.get("commit.default_branch") != "pr-only":
+        return "# Nothing to print: commit.default_branch is not pr-only.\n"
+    if facts.protected.value is True:
+        return (
+            f"# Nothing to print: {branch} is protected. Setup does not read who may"
+            " push to it.\n"
+        )
+    name = shlex.quote(f"name={branch}")
+    return (
+        f"# Protects {branch}: nobody may push to it, and maintainers may merge MRs.\n"
+        "# merge_access_level 30 lets developers merge too.\n"
+        f"glab api --method POST projects/:id/protected_branches -f {name}"
+        " -f push_access_level=0 -f merge_access_level=40\n"
+    )
 
 
 def github_commands(branch: str, missing: list[str], checks: list[str]) -> str:

@@ -52,6 +52,15 @@ order. Show for each:
   that there is no recommendation, and why;
 - a choice to keep things as they are. Declining is always allowed.
 
+`AskUserQuestion` takes at most four options, and adds a free-text one itself. If the
+keep choice does not fit, as for `golem.level`, say in the question that typing `keep`
+there leaves things as they are. If the values alone are more than four, ask in plain
+text. Never drop one.
+
+For `review.human_merge_paths`, also show `facts.ci_scripts`: scripts that the CI files
+name. None is recommended, because most only run a check. Ask which of them decide
+whether a PR may merge, and add each with a leading `/`.
+
 If `multiple` is true, several values may be chosen, and the user may add their own.
 
 **Once `identity.golem` is answered, run `detect` again** with a `--set` for every answer
@@ -121,12 +130,13 @@ SETUP forge-commands
 ```
 
 It compares GitHub's rulesets with `review.expected_rules` and `commit.default_branch`,
-and prints commands for what is missing. Show them with their comments and say that
+and prints commands for what is missing. On GitLab it only checks that the default branch
+is protected. Show them with their comments and say that
 running them is the user's choice. **Don't run them**, except the read-only one that
 lists check names. If the user picks a name from that list, run `forge-commands` again
 with `--check 'NAME'`, quoted as in step 2.
 
-Exit 3 means that GitHub did not answer, so say that the rules are unknown.
+Exit 3 means that the forge did not answer, so say that the rules are unknown.
 
 ## Finish
 

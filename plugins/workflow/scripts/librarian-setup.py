@@ -387,9 +387,15 @@ def detect(
 
 def forge_commands(root: Path, current: dict[str, Value], checks: list[str]) -> str:
     run = setup_detect.runner(root)
-    if setup_detect.forge_of(run) != "github":
-        return "# Nothing to print: rulesets are read on GitHub only.\n"
-    facts = setup_detect.Facts(forge="github")
+    forge = setup_detect.forge_of(run)
+    facts = setup_detect.Facts(forge=forge)
+    if forge == "none":
+        return "# Nothing to print: the repo has no remote on a known forge.\n"
+    if forge == "gitlab":
+        setup_detect.read_gitlab(run, facts)
+        if facts.protected.value is None:
+            raise Unknown(facts.protected.unknown)
+        return setup_questions.gitlab_commands(facts, current)
     setup_detect.read_github(run, facts)
     if facts.rules.value is None:
         raise Unknown(facts.rules.unknown)
@@ -426,7 +432,7 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--digest", required=True, help="from plan")
     sub = commands.add_parser(
         "forge-commands",
-        help="print the gh commands for rules that are missing",
+        help="print the gh or glab commands for rules that are missing",
         allow_abbrev=False,
     )
     sub.add_argument("--check", action="append", default=[], metavar="NAME")

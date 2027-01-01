@@ -131,46 +131,49 @@ def test_gitlab_methods(method, squash, expected):
     assert sd.gitlab_methods(project).value == expected
 
 
-def test_gitlab_404_means_unprotected_but_another_failure_is_unknown():
-    project = {
-        "default_branch": "main",
-        "merge_method": "ff",
-        "squash_option": "never",
-    }
-    facts = sd.Facts(forge="gitlab")
-    sd.read_gitlab(fake({"projects/:id": project}), facts)
-    assert facts.protected.value is False
-    path = "projects/:id/protected_branches/main"
-    sd.read_gitlab(
-        fake({"projects/:id": project, path: sd.Done(1, "", "HTTP 500")}), facts
-    )
-    assert facts.protected.value is None
-
-
 @pytest.mark.parametrize(
-    ("project", "branch", "expected"),
+    ("rules", "expected"),
     [
-        ({"default_branch": "main"}, {"name": "main"}, True),
-        # An error about a branch whose name holds 404 is not a 404.
-        ({"default_branch": "r-404"}, sd.Done(1, "", "HTTP 500"), None),
-        ({"default_branch": "r-404"}, sd.Done(124, "", "no answer in 30s"), None),
-        ({"default_branch": "main"}, sd.Done(1, "", "glab: 404 Not Found"), False),
-        # A project that cannot be read makes its branch's 404 mean nothing.
-        (sd.Done(1, "", "HTTP 404"), sd.Done(1, "", "HTTP 404"), None),
+        ([{"name": "main"}], True),
+        ([{"name": "release/*"}, {"name": "m*n"}], True),
+        ([{"name": "*"}], True),
+        ([{"name": "mai"}, {"name": "m.in"}, {"name": "main2"}], False),
+        ([], False),
+        (sd.Done(1, "", "HTTP 404"), None),
+        ({"message": "odd"}, None),
     ],
 )
-def test_gitlab_protected(project, branch, expected):
-    name = project["default_branch"] if isinstance(project, dict) else "main"
+def test_gitlab_protected(rules, expected):
     answers = {
-        "projects/:id": project,
-        "refs/remotes/origin/HEAD": sd.Done(0, "origin/main\n"),
-        f"projects/:id/protected_branches/{name}": branch,
+        "projects/:id": {"default_branch": "main"},
+        "projects/:id/protected_branches": rules,
     }
     facts = sd.Facts(forge="gitlab")
     sd.read_gitlab(fake(answers), facts)
     assert facts.protected.value is expected
-    assert facts.merge_methods.value is None
     assert facts.merge_methods.unknown
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"), [("gh", "github"), ("glab", "gitlab"), ("", "none")]
+)
+def test_forge_of(platform, expected):
+    answers = {"remote": sd.Done(0, "origin\n")}
+
+    def run(argv):
+        return answers.get(argv[-1], sd.Done(0, f"{platform}\n"))
+
+    assert sd.forge_of(run) == expected
+
+
+def test_scripts_that_the_ci_files_name(tmp_path):
+    (tmp_path / "bin").mkdir()
+    for name in ("bin/pick.sh", "gate.py", "unnamed.sh"):
+        (tmp_path / name).touch()
+    (tmp_path / "ci.yml").write_text(
+        "run: ./bin/pick.sh && python3 gate.py\nrun: bin/gone.sh /etc/x.sh ../y.sh\n"
+    )
+    assert sd.named_scripts(tmp_path, ["ci.yml"]) == ["bin/pick.sh", "gate.py"]
 
 
 @pytest.mark.parametrize(("rc", "value"), [(0, True), (1, False), (128, None)])

@@ -170,6 +170,11 @@ test_reading_commands_write_nothing() {
     assert_exit 1 "$RC" "a wrong digest"
     setup apply --set golem.level=3
     assert_exit 2 "$RC" "no digest"
+    setup plan --set golem.level=9
+    assert_exit 2 "$RC" "a value that is not allowed"
+    assert_contains "$ERR" "golem.level" "names the key"
+    setup plan --unset no.such
+    assert_exit 2 "$RC" "a key that does not exist"
     assert_true "[ ! -e '$SYS' ]" "no system-level file"
     assert_true "[ ! -e '$REPO' ]" "no repo-level file"
 }

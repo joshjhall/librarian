@@ -94,13 +94,21 @@ def _find(found: list[Statement], table: str, name: str) -> Statement | None:
     return None
 
 
-def _comment(lines: list[str], item: Statement) -> str:
-    """The comment at the end of a one-line statement, with its leading space."""
-    line = lines[item.start]
-    for at, char in enumerate(line):
-        if char == "#" and _parse([line[:at]]) == item.data:
-            return " " * (at - len(line[:at].rstrip())) + line[at:]
-    return ""
+def _comments(lines: list[str], item: Statement) -> list[str]:
+    """Each comment in a statement, with the space before it.
+
+    A # starts a comment when the statement means the same without the rest of its line.
+    """
+    found = []
+    body = lines[item.start : item.end]
+    for row, line in enumerate(body):
+        for at, char in enumerate(line):
+            if char != "#":
+                continue
+            if _parse([*body[:row], line[:at], *body[row + 1 :]]) == item.data:
+                found.append(line[len(line[:at].rstrip()) :])
+                break
+    return found
 
 
 def _join(lines: list[str], text: str) -> str:
@@ -110,7 +118,11 @@ def _join(lines: list[str], text: str) -> str:
 
 
 def set_key(text: str, key: str, value: str) -> str:
-    """TEXT with ``key`` (table.name) set to ``value``, which is rendered TOML."""
+    """TEXT with ``key`` (table.name) set to ``value``, which is rendered TOML.
+
+    Comments of the old statement stay. If it or the new one takes several lines, they
+    move above it.
+    """
     table, name = key.split(".")
     lines = text.replace("\r\n", "\n").split("\n")
     found = statements(lines)
@@ -119,8 +131,11 @@ def set_key(text: str, key: str, value: str) -> str:
     if old is not None:
         if old.table != table:
             raise CannotEdit(f"{key} is set outside a [{table}] table")
+        comments = _comments(lines, old)
         if old.end - old.start == 1 and len(new) == 1:
-            new[0] += _comment(lines, old)
+            new[0] += "".join(comments)
+        else:
+            new = [*(comment.strip() for comment in comments), *new]
         lines[old.start : old.end] = new
         return _join(lines, text)
     inside = [item.end for item in found if item.table == table]

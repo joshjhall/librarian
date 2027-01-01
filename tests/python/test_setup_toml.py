@@ -64,7 +64,17 @@ def test_a_new_table_goes_last():
 
 def test_a_multi_line_array_is_replaced_whole():
     text = st.set_key(FILE, "review.human_merge_paths", '["/c/"]')
-    assert text.endswith('[review]\nhuman_merge_paths = ["/c/"]\n')
+    assert text.endswith('[review]\n# [golem]\nhuman_merge_paths = ["/c/"]\n')
+
+
+def test_comments_outlive_a_value_that_takes_several_lines():
+    text = 'schema_version = 1\n[review]\nhuman_merge_paths = ["/#a"]  # why # so\n'
+    new = st.set_key(text, "review.human_merge_paths", '[\n  "/b",\n]')
+    assert new.endswith('[review]\n# why # so\nhuman_merge_paths = [\n  "/b",\n]\n')
+    text = '[review]\nhuman_merge_paths = [\n  # first\n  "/#a", # second\n] # last\n'
+    new = st.set_key(text, "review.human_merge_paths", '["/b"]')
+    above = "# first\n# second\n# last\n"
+    assert new == f'[review]\n{above}human_merge_paths = ["/b"]\n'
 
 
 def test_unset_removes_only_its_key():

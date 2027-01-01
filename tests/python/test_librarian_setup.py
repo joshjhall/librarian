@@ -139,14 +139,28 @@ def test_a_symlinked_config_stays_a_symlink_and_keeps_its_mode(host, tmp_path):
     assert real.stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("target", ["../other.toml", "../home/.claude/librarian.toml"])
-def test_a_repo_file_that_links_elsewhere_is_refused(host, target):
+def test_a_system_file_that_links_into_the_repo_is_refused(host):
+    host.repo.write_text("schema_version = 1\n")
+    host.system.parent.mkdir()
+    host.system.symlink_to(host.repo)
+    with pytest.raises(ls.lc.ConfigError, match="same file"):
+        host("plan", "--set", "merge.method=squash")
+
+
+@pytest.mark.parametrize(
+    ("target", "why"),
+    [
+        ("../other.toml", "outside this repo"),
+        ("../home/.claude/librarian.toml", "same file"),
+    ],
+)
+def test_a_repo_file_that_links_elsewhere_is_refused(host, target, why):
     host.system.parent.mkdir()
     host.system.write_text("schema_version = 1\n")
     other = host.repo.parent.parent / "other.toml"
     other.write_text("schema_version = 1\n")
     host.repo.symlink_to(target)
-    with pytest.raises(ls.lc.ConfigError, match="outside this repo|same file"):
+    with pytest.raises(ls.lc.ConfigError, match=why):
         host("plan", "--set", "merge.method=squash")
 
 
@@ -204,6 +218,29 @@ def test_detect_does_not_take_the_repos_level_for_the_hosts(host, offline):
     assert detected(host, "--set", "golem.level=1")[1]["golem.level"] == "1"
 
 
+@pytest.mark.parametrize(
+    ("flags", "env", "folder"),
+    [
+        ([], {}, ".worktrees"),
+        (["--set", "worktree.dir=asked"], {}, "asked"),
+        (["--set", "worktree.dir=asked"], {"GOLEM_WORKTREE_DIR": "env"}, "env"),
+    ],
+)
+def test_detect_looks_at_the_worktree_folder_in_effect(
+    host, monkeypatch, flags, env, folder
+):
+    seen = []
+
+    def detect(_root, _run, directory):
+        seen.append(directory)
+        return ls.setup_detect.Facts()
+
+    monkeypatch.setattr(ls.setup_detect, "detect", detect)
+    out = host("detect", *flags, **env)
+    assert seen == [folder]
+    assert ("GOLEM_WORKTREE_DIR is set" in out) is bool(env)
+
+
 def test_detect_lists_every_value_even_without_a_question(host, offline):
     write(host, "--set", "golem.model=opus", "--set", 'ci_wait.required_checks=["a"]')
     files = detected(host)[0]["files"]
@@ -257,7 +294,7 @@ def test_the_diff_shows_a_hidden_character(host):
 @pytest.mark.parametrize(
     ("forge", "rules", "expected"),
     [
-        ("gitlab", [], "GitHub only"),
+        ("none", [], "no remote"),
         ("github", [], "--input -"),
         ("github", None, None),
     ],
@@ -275,6 +312,22 @@ def test_forge_commands(host, monkeypatch, forge, rules, expected):
             host("forge-commands")
     else:
         assert expected in host("forge-commands")
+
+
+@pytest.mark.parametrize("protected", [False, None])
+def test_forge_commands_on_gitlab(host, monkeypatch, protected):
+    def read(_, facts):
+        facts.default_branch = ls.setup_detect.Fact("main")
+        facts.protected = ls.setup_detect.Fact(protected, "no answer")
+
+    monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: "gitlab")
+    monkeypatch.setattr(ls.setup_detect, "read_gitlab", read)
+    write(host, "--set", "commit.default_branch=pr-only")
+    if protected is None:
+        with pytest.raises(ls.Unknown, match="no answer"):
+            host("forge-commands")
+    else:
+        assert "glab api --method POST" in host("forge-commands")
 
 
 def test_forge_commands_use_the_configured_check_names(host, monkeypatch):

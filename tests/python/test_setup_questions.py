@@ -101,6 +101,37 @@ def test_merge_paths_keep_what_the_user_has():
     assert item["recommended"] == ["/mine", "/CODEOWNERS", "/.github/workflows/"]
 
 
+def test_merge_paths_name_each_file_that_gates_a_merge():
+    given = facts(
+        codeowners=[],
+        ci_files=[".gitlab-ci.yml"],
+        legacy_yaml=[".claude/ci-wait.yml", ".claude/pre-review.yml"],
+        ci_scripts=["bin/pick.sh"],
+    )
+    item = asked(given)["review.human_merge_paths"]
+    assert item["recommended"] == ["/.gitlab-ci.yml", "/.claude/ci-wait.yml"]
+    assert "name scripts" in item["reason"]
+    assert "all that stops them" not in item["reason"]
+    item = asked(facts(), {"identity.golem": "operator"})["review.human_merge_paths"]
+    assert "all that stops them" in item["reason"]
+    assert "name scripts" not in item["reason"]
+
+
+@pytest.mark.parametrize(
+    ("policy", "protected", "expected"),
+    [
+        ("pr-only", False, "-f 'name=a b' -f push_access_level=0"),
+        ("pr-only", True, "is protected"),
+        ("either", False, "not pr-only"),
+    ],
+)
+def test_gitlab_commands(policy, protected, expected):
+    given = facts(default_branch=fact("a b"), protected=fact(protected))
+    text = sq.gitlab_commands(given, {"commit.default_branch": policy})
+    assert expected in text
+    assert ("POST" in text) is (policy == "pr-only" and not protected)
+
+
 def test_notes():
     given = facts(
         worktree_ignored=fact(False),

@@ -12,7 +12,7 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -43,7 +43,6 @@ class Fact:
 
     value: object
     unknown: str = ""
-    absent: bool = False  # unknown because the forge answered 404
 
     def as_json(self) -> dict[str, object]:
         if self.value is None:
@@ -62,6 +61,7 @@ class Facts:
     plugin_access: Fact = Fact(None, "not read")
     codeowners: list[str] = field(default_factory=list)
     ci_files: list[str] = field(default_factory=list)
+    ci_scripts: list[str] = field(default_factory=list)
     legacy_yaml: list[str] = field(default_factory=list)
 
     def as_json(self) -> dict[str, object]:
@@ -78,6 +78,7 @@ class Facts:
             "plugin_access": self.plugin_access.as_json(),
             "codeowners": self.codeowners,
             "ci_files": self.ci_files,
+            "ci_scripts": self.ci_scripts,
             "legacy_yaml": self.legacy_yaml,
         }
 
@@ -135,9 +136,7 @@ def ask(run: Runner, cli: str, path: str, kind: type, *flags: str) -> Fact:
     """GET one path of the forge's API. An answer of another shape is unknown."""
     done = run([cli, "api", *flags, path])
     if done.rc != 0:
-        # Only the error text: PATH can hold a branch name with 404 in it.
-        absent = re.search(r"\b404 not found|\bHTTP 404\b", done.err, re.I)
-        return Fact(None, f"{cli} cannot read {path}: {why(done)}", bool(absent))
+        return Fact(None, f"{cli} cannot read {path}: {why(done)}")
     try:
         pages = documents(done.out)
     except ValueError:
@@ -250,13 +249,19 @@ def read_gitlab(run: Runner, facts: Facts) -> None:
     if facts.default_branch.value is None:
         facts.protected = Fact(None, "the default branch is unknown")
         return
-    name = quote(str(facts.default_branch.value), safe="")
-    answer = ask(run, "glab", f"projects/:id/protected_branches/{name}", dict)
-    if answer.value is not None:
-        facts.protected = Fact(True)
-    else:
-        missing = answer.absent and project.value is not None
-        facts.protected = Fact(False) if missing else answer
+    # The whole list, because asking for one name misses a wildcard such as `ma*`.
+    answer = ask(run, "glab", "projects/:id/protected_branches", list, "--paginate")
+    facts.protected = answer
+    if isinstance(answer.value, list):
+        names = [str(rule.get("name")) for rule in answer.value]
+        branch = str(facts.default_branch.value)
+        facts.protected = Fact(any(covers(name, branch) for name in names))
+
+
+def covers(rule: str, branch: str) -> bool:
+    """Whether a GitLab protection rule, in which * is any text, names BRANCH."""
+    pattern = ".*".join(re.escape(part) for part in rule.split("*"))
+    return re.fullmatch(pattern, branch) is not None
 
 
 def forge_of(run: Runner) -> str:
@@ -300,6 +305,19 @@ def workflow_files(root: Path) -> list[str]:
     return found
 
 
+def named_scripts(root: Path, files: list[str]) -> list[str]:
+    """Scripts of this repo whose path is written in one of FILES."""
+    found = set()
+    for name in files:
+        text = (root / name).read_text(encoding="utf-8", errors="replace")
+        for word in re.findall(r"[\w./-]+\.(?:sh|py|rb|ts|[cm]?js)\b", text):
+            path = PurePosixPath(word)
+            inside = not path.is_absolute() and ".." not in path.parts
+            if inside and (root / path).is_file():
+                found.add(str(path))
+    return sorted(found)
+
+
 def detect(root: Path, run: Runner, worktree_dir: str) -> Facts:
     facts = Facts(forge=forge_of(run))
     if facts.forge == "github":
@@ -314,6 +332,7 @@ def detect(root: Path, run: Runner, worktree_dir: str) -> Facts:
     facts.plugin_access = plugin_access(run)
     facts.codeowners = [name for name in CODEOWNERS if (root / name).is_file()]
     facts.ci_files = workflow_files(root)
+    facts.ci_scripts = named_scripts(root, facts.ci_files)
     facts.legacy_yaml = [
         f".claude/{name}" for name in LEGACY_YAML if (root / ".claude" / name).is_file()
     ]
