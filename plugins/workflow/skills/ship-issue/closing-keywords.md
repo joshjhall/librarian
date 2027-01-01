@@ -63,7 +63,8 @@ A merge, or a direct push, closes nothing in two cases:
 - **`trailer=Refs`:** a person closes the issue.
 - **`{base}` is not the forge's default branch:** a keyword acts only when it reaches
   that branch, so the issue closes later. `gh repo view --json defaultBranchRef`
-  (GitLab: `glab repo view`) names the default branch.
+  (GitLab: `glab repo view`) names the default branch. If that fails, do the steps
+  below, and say that it is unknown whether the issue closes.
 
 Without a status label, `/workflow:next-issue` would pick the issue again, so keep
 `status/pr-pending` where a protocol says to remove the in-flight labels. Do this for
@@ -74,8 +75,10 @@ each issue, every member of a batch included:
     --add status/pr-pending --remove status/in-progress
 ```
 
-Then comment, and say the same in the completion summary. Write the text to a file and
-pass it with `--body-file`, because a branch name can hold shell characters:
+Then comment, and say the same in the completion summary. A branch
+name can hold shell characters, so write the text to a file and never put it in
+`--body` or `--message`: `gh issue comment {N} --body-file {file}` (GitLab:
+`glab issue note {N} < {file}`).
 
 - `trailer=Refs`: "Merged in PR #{pr}. This repo closes issues by hand: close this one
   when you accept the work, and remove `status/pr-pending`."

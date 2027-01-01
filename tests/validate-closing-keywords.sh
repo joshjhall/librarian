@@ -424,13 +424,29 @@ test_every_site_asks() {
     done
     f="$skills/ship-issue/execute-protocol.md"
     assert_file_contains "$f" "scripts/closing-keywords.sh policy --base" "ship asks for the trailer"
-    # On another base the keyword closes nothing yet (#1928).
-    assert_file_contains "$skills/ship-issue/closing-keywords.md" "^## After a merge that leaves the issue open" "the section that says what to do"
-    local site
-    for site in ship-issue/execute-protocol.md golem/SKILL.md orchestrate/train-protocol.md; do
-        assert_file_contains "$skills/$site" "{base}. is not the forge's default branch" "$site covers another base"
-        assert_contains "$(command tr -s ' \n' ' ' <"$skills/$site")" '§ *After a merge that leaves the issue open*' "$site points to that section"
-    done
+    # On another base the keyword closes nothing yet (#1928). Each site has its own
+    # row, because one file holds several and the others would hide a lost one.
+    local section other="\`{base}\` is not the forge's default branch"
+    # shellcheck disable=SC2016 # Markdown backticks, not a command
+    local see='closing-keywords.md` § *After a merge that leaves the issue open*'
+    section="$(command sed -n '/^## After a merge that leaves the issue open$/,$p' "$skills/ship-issue/closing-keywords.md" | command tr -s ' \n' ' ')"
+    assert_contains "$section" "**\`trailer=Refs\`:**" "the section covers Refs"
+    assert_contains "$section" "**$other:**" "and another base"
+    assert_contains "$section" "If that fails, do the steps below" "and a default branch it cannot read"
+    assert_contains "$section" "--add status/pr-pending --remove status/in-progress" "it keeps a label on the open issue"
+    assert_contains "$section" "gh issue comment {N} --body-file {file}" "the comment goes through a file"
+    assert_contains "$section" "glab issue note {N} < {file}" "on GitLab too, which has no --body-file"
+    local site text
+    while IFS='|' read -r site text; do
+        assert_contains "$(command tr -s ' \n' ' ' <"$skills/$site")" "$text" "$site: $text"
+    done <<EOF
+ship-issue/execute-protocol.md|$other, the issue stays open: do \`$see
+ship-issue/execute-protocol.md|$other, the push closes nothing: do \`$see
+ship-issue/execute-protocol.md|on a base that is not the forge's default branch, the issue closes, and the label comes off, only when
+golem/SKILL.md|$other, ship's comment naming the pushed commit replaces the first
+golem/SKILL.md|$other** (#1911), a merged issue is still open: keep its label, and do \`ship-issue/$see
+orchestrate/train-protocol.md|$other, the issue stays open: \`ship-issue/$see
+EOF
     assert_file_contains "$f" "scripts/closing-keywords.sh check --head {sha}" "and checks before a direct push"
     assert_file_contains "$f" "run its check before each push" "and sends the PR route to the check"
     assert_file_contains "$f" "first run .closing-keywords.md.'s check with .--pr" "again once the PR is open"
