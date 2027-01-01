@@ -348,7 +348,13 @@ test_refusal_marker_is_safe() {
     assert_contains "$OUT" "Failed:  1" "and the test fails"
     suite "mkdir \"\$CD_REFUSED\"; $refuse"
     assert_true "command rmdir '$SANDBOX'/librarian-cd-refused.*" "nor in a planted directory"
-    assert_true "[ $RC -ne 0 ]" "and the suite fails"
+    assert_contains "$OUT" "Passed:  0" "and the suite still reports the failure"
+    assert_true "[ $RC -ne 0 ]" "and fails"
+    # exec keeps the PID, so the record is there when the harness loads.
+    suite ':'
+    OUT="$(bounded_run 60 env TMPDIR="$SANDBOX" bash -c \
+        'ln -s stale "$TMPDIR/librarian-cd-refused.$$" && exec bash "$1"' _ "$SANDBOX/suite.sh" 2>&1)" || true
+    assert_contains "$OUT" "Passed:  1" "a record left by an earlier run is cleared"
     suite "(PATH=; cd \"\$sb\"; : >ran) 2>/dev/null || true"
     assert_contains "$OUT" "refused cd to an empty path at" "a test that cuts PATH still leaves the record"
     suite "mkdir stub; : >stub/ln; chmod +x stub/ln; (PATH=\"\$PWD/stub:\$PATH\"; $refuse) 2>/dev/null"

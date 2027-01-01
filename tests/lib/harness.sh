@@ -102,7 +102,7 @@ _fail_on_refused_cd() {
     _cd_was_refused || return 0
     _fail "a command was about to run outside its sandbox" \
         "$(command readlink "$CD_REFUSED" || printf 'something else is at %s' "$CD_REFUSED")"
-    command rm -f "$CD_REFUSED"
+    (command rm -f "$CD_REFUSED") 2>/dev/null || true # a subshell, as in hermetic-env.sh
 }
 
 # Internal: record a failing assertion. Prints details; flips TEST_STATUS.

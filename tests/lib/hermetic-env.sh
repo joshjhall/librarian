@@ -58,7 +58,9 @@ export GIT_ALLOW_PROTOCOL=file
 # (`git -C`, `bash -c`, a file with no harness) spells the path `${x:?}`, and
 # tests/lint-sandbox-entry.sh checks that.
 CD_REFUSED="$(builtin cd -- "${TMPDIR:-/tmp}" >/dev/null 2>&1 && pwd || echo /tmp)/librarian-cd-refused.$$"
-command rm -f "$CD_REFUSED"
+# If it cannot be removed, every test fails. In a subshell, here and below: in bash 3.2
+# a failing `command x || true` still ends a `set -e` shell.
+(command rm -f "$CD_REFUSED") 2>/dev/null || true
 cd() {
     local _arg _path=""
     for _arg in "$@"; do
@@ -76,7 +78,7 @@ cd() {
         printf '%s\n' "$_arg" >&2
         if [ "$BASH_SUBSHELL" -gt 0 ]; then
             # -p: a test may have cut PATH or stubbed ln. Given a directory, ln would write in it.
-            [ -d "$CD_REFUSED" ] || command -p ln -s "$_arg" "$CD_REFUSED" 2>/dev/null || true
+            [ -d "$CD_REFUSED" ] || (command -p ln -s "$_arg" "$CD_REFUSED") 2>/dev/null || true
         fi
         exit 97
     fi
