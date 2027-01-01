@@ -301,6 +301,43 @@ test_escalation_feed_line_comes_from_a_file() {
         "the check sees the old piped spelling"
 }
 
+# The pins above do not prove the template is valid JSON, and the hook reports broken JSON
+# as a plain permission gate. So fill it in and send it through the real hook.
+# send_feed_payload <json>: the feed line the hook writes for it. `env -i` keeps a live
+# golem's settings out.
+send_feed_payload() {
+    local dir
+    dir="$(command mktemp -d "$WORKDIR/feed.XXXXXX")"
+    command printf '%s\n' "$1" >"$dir/payload.json"
+    (
+        cd "$dir" || exit 1
+        command env -i PATH="$PATH" HOME="$dir" git init -q
+        command env -i PATH="$PATH" HOME="$dir" GOLEM_ID=golem-7 \
+            "$BASH" "$PLUGINS/workflow/hooks/golem-notify.sh" <payload.json
+    ) >/dev/null 2>&1
+    command cat "$dir/.worktrees/.status/feed.jsonl" 2>/dev/null
+}
+
+test_escalation_payload_reaches_the_feed() {
+    local path="$PLUGINS/workflow/skills/next-issue/escalation-protocol.md" payload line
+    local decision="don't use \`x\` or \$(y)"
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (the hook only rejects broken JSON with jq)"
+        return 0
+    fi
+    payload="$(command grep '^ *{"message":' "$path" | command sed 's/^ *//')"
+    payload="${payload/"{GATE_ID}"/golem-7-gate}"
+    payload="${payload/"<one-line decision>"/$decision}"
+    line="$(send_feed_payload "$payload")"
+    assert_equals "escalation" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "the hook reads the template as an escalation"
+    assert_equals "ESCALATION: [golem-7-gate] $decision — see issue comment" \
+        "$(command printf '%s' "$line" | command jq -r .message)" "the id and the decision arrive unchanged"
+    line="$(send_feed_payload "${payload%?}")"
+    assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "a template without its closing brace is seen to fail"
+}
+
 # Posting from a file is no help if the shell built that file. The only commands that may
 # name one read it or remove it.
 test_scratch_files_are_not_written_by_the_shell() {
@@ -478,6 +515,7 @@ run_test test_live_files_post_from_files "the four files create and edit issues 
 run_test test_premise_titles_come_from_a_file "the planning recipes check a title from a file"
 run_test test_planning_comments_come_from_a_file "the planning recipes post comments from a file"
 run_test test_escalation_feed_line_comes_from_a_file "the escalation feed line comes from a file"
+run_test test_escalation_payload_reaches_the_feed "the escalation payload reaches the feed"
 run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
