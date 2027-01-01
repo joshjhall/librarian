@@ -322,10 +322,7 @@ test_memory_multi_index() {
 # SIGPIPEs the writer, which ended the bash scan with these rows unwritten (#1839).
 test_a_long_site_list_does_not_end_the_scan() {
     local b list pad i
-    # The bash scan lists indexes in glob order, which follows the locale. MEMORY.md
-    # has to come first for its sub-index lookup to stop early.
-    local LC_ALL=C
-    export LC_ALL
+    # MEMORY.md sorts first (#1854), so its sub-index lookup stops early.
     b="$(graph_bundle)"
     pad="$(command printf '%0200d' 0)"
     i=100
@@ -347,8 +344,6 @@ test_a_long_site_list_does_not_end_the_scan() {
 # Printing every site instead would put a newline inside the row's fields.
 test_a_missing_target_in_two_indexes_is_one_row() {
     local b list runtime runtimes="sh" expected
-    local LC_ALL=C
-    export LC_ALL
     b="$(graph_bundle)"
     command printf -- '# Index\n\n* [Kept](kept.md) - x\n* [Sub](gone/index.md) - x\n* [Gone](zz-gone.md) - x\n' >"$b/MEMORY.md"
     command printf -- '# Extra\n\n\n\n\n\n* [Sub](gone/index.md) - x\n* [Gone](zz-gone.md) - x\n' >"$b/index-extra.md"
@@ -363,6 +358,52 @@ test_a_missing_target_in_two_indexes_is_one_row() {
                     print NF ":" substr($1, length(root) + 1) ":" $2 ":" $4 }' | command sort)" \
             "okf: a missing target in two indexes is one row, at its first site ($runtime)"
     done
+}
+
+# index_order_rows RUNTIME LIST LOCALE — "<file>: <evidence>" of each index row.
+index_order_rows() (
+    export LC_ALL="$3"
+    {
+        emit_rows "$1" "$2" memory-dangling-index
+        emit_rows "$1" "$2" memory-multi-index
+    } | command awk -F'\t' '{ sub(/.*\//, "", $1); print $1 ": " $4 }'
+)
+
+# The first index is the first in C order under any locale (#1854). en_US puts
+# index-a.md before index-B.md, and both before MEMORY.md.
+test_the_first_index_does_not_follow_the_locale() {
+    local b list runtime runtimes="sh" loc name other="" expected
+    b="$(graph_bundle)"
+    for name in MEMORY.md index-B.md index-a.md; do
+        command printf -- '# Index\n\n* [Kept](kept.md) - x\n* [Gone](gone.md) - x\n' >"$b/$name"
+    done
+    list="$(list_bundle "$b")"
+    [ "$HAVE_PY" -eq 0 ] || runtimes="sh py"
+    expected="MEMORY.md: Index names a file that does not exist: gone.md
+kept.md: Concept is named by more than one index: MEMORY.md, index-B.md, index-a.md"
+
+    for loc in $(locale -a 2>/dev/null); do
+        case "$loc" in en_US.utf8 | en_US.UTF-8) other="$loc" ;; esac
+    done
+    for loc in C $other; do
+        for runtime in $runtimes; do
+            assert_equals "$expected" "$(index_order_rows "$runtime" "$list" "$loc")" \
+                "okf: index files are read in C order under $loc ($runtime)"
+        done
+    done
+
+    # Without a locale that reorders these names, the cases above prove nothing.
+    if [ -z "$other" ]; then
+        skip_test "no en_US UTF-8 locale: index order checked under C only"
+    elif [ "$(
+        LC_ALL="$other"
+        cd "$b" && echo *.md
+    )" = "$(
+        LC_ALL=C
+        cd "$b" && echo *.md
+    )" ]; then
+        skip_test "$other sorts these names as C does: index order not really tested"
+    fi
 }
 
 test_memory_stale() {
