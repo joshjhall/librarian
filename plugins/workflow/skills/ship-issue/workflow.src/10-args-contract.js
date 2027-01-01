@@ -13,6 +13,7 @@ const KNOWN_ARG_KEYS = [
   'maxCycles',
   'files',
   'diff',
+  'baseRef',
   'prComments',
   'issue',
   'run',
@@ -92,6 +93,22 @@ const CYCLE = args && Number.isInteger(args.cycle) ? args.cycle : 1
 const MAX_CYCLES = args && Number.isInteger(args.maxCycles) ? args.maxCycles : 5
 const scopeFiles = args && Array.isArray(args.files) ? args.files.filter(Boolean) : []
 const scopeDiff = args && typeof args.diff === 'string' ? args.diff : ''
+// The ref the change is compared with (#1928). Only the prompts that tell a reviewer to
+// derive a missing diff name it. They put it into a shell command, so the charset is
+// narrower than git's: no quote, no `$`, no leading `-`.
+const DEFAULT_BASE_REF = 'origin/main' // base-ref-exempt: the default for a caller that passes none
+const baseRefOf = (v) => (typeof v === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(v) ? v : null)
+const BASE_REF = baseRefOf(args && args.baseRef) || DEFAULT_BASE_REF
+
+// True when `args.baseRef` is PRESENT but unusable. Falling back to the default would have
+// reviewers read a diff against the wrong branch and report on it as if it were this one.
+const invalidBaseRef = (a) =>
+  !!a &&
+  typeof a === 'object' &&
+  !Array.isArray(a) &&
+  a.baseRef !== undefined &&
+  baseRefOf(a.baseRef) === null
+
 const prComments = args && Array.isArray(args.prComments) ? args.prComments.filter(Boolean) : []
 const issue = args && args.issue && typeof args.issue === 'object' ? args.issue : null
 // The review loop's run nonce (#1157), stamped into the result so

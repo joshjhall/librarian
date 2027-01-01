@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# base-ref — name the branch this work is compared with and lands on (#1928).
+#
+# The shipping recipes write it as {base}. This script is where the name comes from, so
+# no recipe has to assume `main`. The rules for a caller are in
+# skills/ship-issue/base-branch.md.
+#
+# Usage:
+#   base-ref.sh            no PR yet: branch.base_ref in librarian.toml, or GOLEM_BASE_REF
+#                          (the environment wins), or origin/main when neither is set
+#   base-ref.sh --pr N     an open PR or MR: the branch it targets, as the forge says
+#
+# Stdout, all three lines or none:
+#   base=develop
+#   base_ref=origin/develop
+#   source=pr | config | default
+#
+# It never falls back to main when it cannot tell: a review against the wrong branch looks
+# like a review. Nothing is printed on stdout then, and stderr says why.
+#
+# The name goes into a shell command between single quotes, so a name holding a single
+# quote is refused. So is one starting with - or +, which git fetch would not read as a
+# plain branch name.
+#
+# Exit codes:
+#   0  the base is known
+#   2  usage error
+#   3  the forge did not say which branch the PR targets
+#   4  the librarian.toml configuration is unusable
+#   5  the base is not a branch of origin, or its name is not safe to put in a command
+#
+# Runtime: bash-3.2 clean. --pr needs gh, or glab and jq. Run from inside the checkout.
+set -uo pipefail
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./bounded-run.sh
+. "$SCRIPT_DIR/bounded-run.sh"
+# shellcheck source=./forge-platform.sh
+. "$SCRIPT_DIR/forge-platform.sh"
+USAGE="Usage: base-ref.sh [--pr N]"
+FORGE_TIMEOUT_SECS=60
+
+die() { # CODE MESSAGE
+    command printf 'base-ref: %s\n' "$2" >&2
+    exit "$1"
+}
+die_usage() { die 2 "$1"$'\n'"$USAGE"; }
+
+pr=""
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        command printf '%s\n' "$USAGE"
+        exit 0
+        ;;
+    2:--pr)
+        pr="$2"
+        case "$pr" in '' | 0* | *[!0-9]*) die_usage "--pr needs a PR number, got '$pr'" ;; esac
+        ;;
+    *) die_usage "expected no argument, or --pr N" ;;
+esac
+
+if [ -n "$pr" ]; then
+    source="pr"
+    where="the target branch of #$pr"
+    if [ "$(fp_detect)" = gh ]; then
+        base="$(bounded_run "$FORGE_TIMEOUT_SECS" gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null)" ||
+            die 3 "gh cannot read which branch PR #$pr targets"
+    else
+        command -v jq >/dev/null 2>&1 || die 3 "jq is required to read which branch MR !$pr targets"
+        answer="$(bounded_run "$FORGE_TIMEOUT_SECS" glab api "projects/:id/merge_requests/$pr" 2>/dev/null)" ||
+            die 3 "glab cannot read which branch MR !$pr targets"
+        base="$(command printf '%s' "$answer" | command jq -r '.target_branch | strings' 2>/dev/null)" || base=""
+    fi
+    [ -n "$base" ] || die 3 "the forge's answer about #$pr names no target branch"
+else
+    # shellcheck source=./librarian-config-env.sh
+    . "$SCRIPT_DIR/librarian-config-env.sh" || exit 4
+    source=config
+    where="branch.base_ref (GOLEM_BASE_REF)"
+    if [ -z "${GOLEM_BASE_REF:-}" ]; then
+        source=default
+        # The default of config.sh; validate-base-ref.sh checks that the two agree.
+        GOLEM_BASE_REF=origin/main
+    fi
+    case "$GOLEM_BASE_REF" in
+        origin/?*) base="${GOLEM_BASE_REF#origin/}" ;;
+        refs/remotes/origin/?*) base="${GOLEM_BASE_REF#refs/remotes/origin/}" ;;
+        *) die 5 "$where is '$GOLEM_BASE_REF', which is not a branch of origin. Work can be compared with it but not delivered to it: set it to origin/BRANCH" ;;
+    esac
+fi
+
+case "$base" in
+    HEAD) die 5 "$where is HEAD, which is not a branch name: name the branch" ;;
+    *\'*) die 5 "$where holds a single quote, so it cannot be put in a command safely: $base" ;;
+    -* | +*) die 5 "$where starts with a character git reads as an option or a refspec: $base" ;;
+esac
+command git check-ref-format "refs/heads/$base" 2>/dev/null ||
+    die 5 "$where is not a valid branch name: $base"
+
+command printf 'base=%s\nbase_ref=origin/%s\nsource=%s\n' "$base" "$base" "$source"

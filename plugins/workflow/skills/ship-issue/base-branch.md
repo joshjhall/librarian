@@ -1,0 +1,60 @@
+# Ship Issue: The Base Branch
+
+Companion to every protocol whose commands hold `{base}`. It says where that name comes
+from, once, for `ship-issue`, `next-issue`, `golem` and `orchestrate` (#1928).
+
+`{base}` is the branch the work lands on: `main` in many repos, `develop` or `master` in
+others. Never assume it. Run one of these, bare, and read `base=` from the output. The
+first is for work with no PR yet: it reads `branch.base_ref` from `librarian.toml`, and
+answers `origin/main` when that is not set. The second is for an open PR or MR: it asks
+the forge which branch that one targets.
+
+```bash
+<skill-base-dir>/../../scripts/base-ref.sh
+<skill-base-dir>/../../scripts/base-ref.sh --pr {pr}
+# -> base=develop  base_ref=origin/develop  source=pr|config|default
+```
+
+`<skill-base-dir>` is the path in the skill's invocation header. A recipe that already
+reads `baseRefName` from the PR has the same answer as `--pr`.
+
+## When to ask
+
+- **Before the PR exists**, ask once, at the first step that needs it.
+- **Once the PR is open**, ask again with `--pr` and use that answer from then on. A human
+  can retarget a PR, and the PR's base is what the forge will merge into.
+- In a batch or a train, each PR has its own base.
+
+## Opening the PR
+
+A forge opens a PR against its own default branch unless told otherwise. Under
+`source=config`, tell it, or work reviewed against `develop` opens against `main`:
+
+- GitHub: add `--base '{base}'` to `gh pr create`.
+- GitLab: add `--target-branch '{base}'` to `glab mr create`.
+
+Under `source=default`, add neither.
+
+## Writing the name into a command
+
+Keep the single quotes that each recipe shows: `'origin/{base}'`, `'{base}'`. Git allows
+`;`, `|` and `$(…)` in a branch name, and double quotes do not stop the last one. Inside
+single quotes only a `'` is dangerous, so a name holding a `'` is reported and never used.
+`base-ref.sh` refuses it with exit `5`. Apply the rule yourself to a name read from
+anywhere else, such as `gh pr view`.
+
+## When it does not answer
+
+On any exit but `0` it prints no name and says why on stderr. Report that message. Push,
+open and merge nothing, and do not fall back to `main`: a review against the wrong branch
+looks like a real one. At L3–L4, stop for a human.
+
+| Exit | Meaning |
+| ---- | ------- |
+| `2` | usage error |
+| `3` | the forge did not say which branch the PR targets: try again later |
+| `4` | `librarian.toml` is unusable |
+| `5` | `branch.base_ref` is not a branch of `origin`, or the name is unsafe |
+
+`tests/lint-base-branch-recipes.sh` fails on a recipe that spells `origin/main`, that uses
+`{base}` without single quotes, or that does not point here.

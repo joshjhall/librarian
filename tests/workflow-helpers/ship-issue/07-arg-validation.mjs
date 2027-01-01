@@ -62,7 +62,7 @@ export async function run() {
   // build-from-contract assertion above cannot catch on its own.
   // 13 -> 14 in #550, which added `reviewRoute` (the doc-only routing verdict
   // from scripts/review-route.sh).
-  eq(KNOWN_ARG_KEYS.length, 15, "KNOWN_ARG_KEYS: holds all 15 contract keys (run added by #1157)");
+  eq(KNOWN_ARG_KEYS.length, 16, "KNOWN_ARG_KEYS: holds all 16 contract keys (baseRef added by #1928)");
   ok(
     KNOWN_ARG_KEYS.includes("reviewRoute"),
     "KNOWN_ARG_KEYS: carries reviewRoute (#550) — without it the harness THROWS on a routed dispatch, since an unknown key is a hard error (#597)",
@@ -172,6 +172,35 @@ export async function run() {
     /WARNING/.test(src.slice(noDiffIdx, noDiffIdx + 400)),
     "ship-issue: the no-diff cycle is surfaced as a WARNING, not silently reviewed",
   );
+}
+
+// ===========================================================================
+// baseRef validation (#1928): it goes into a command that reviewers run.
+// ===========================================================================
+{
+  const { BASE_REF, invalidBaseRef } = extractHelpers(SHIP, ["BASE_REF", "invalidBaseRef"]);
+  eq(BASE_REF, "origin/main", "BASE_REF: the default is unchanged when a caller passes none");
+  for (const a of [{}, null, undefined, { baseRef: undefined }, { baseRef: "origin/release/2.x_y-z" }]) {
+    eq(invalidBaseRef(a), false, `invalidBaseRef: ${JSON.stringify(a)} is accepted`);
+  }
+  for (const v of ["", null, 3, "origin/{base}", "-x", "origin/a b", "origin/a;b", "origin/$(c)", "origin/a'b", "x\n"]) {
+    eq(invalidBaseRef({ baseRef: v }), true, `invalidBaseRef: ${JSON.stringify(v)} is rejected`);
+  }
+
+  // Run the real guard block, so that removing its throw fails here.
+  const src = harnessSource(SHIP);
+  const start = src.indexOf("if (invalidBaseRef(args)) {");
+  const end = src.indexOf("\n}\n", start);
+  ok(start !== -1 && end !== -1, "ship-issue: the baseRef guard is in the orchestration body");
+  ok(start < src.match(/^(?:(?:const|let)\s+\w+\s*=\s*)?await\b/m).index, "ship-issue: and runs before the first dispatch");
+  const guard = new Function("args", "invalidBaseRef", "log", src.slice(start, end + 2));
+  let msg = "";
+  try {
+    guard({ baseRef: "origin/{base}" }, invalidBaseRef, () => {});
+  } catch (e) {
+    msg = e.message;
+  }
+  ok(msg.includes('"origin/{base}"'), "ship-issue: an unfilled placeholder throws, and the message shows it");
 }
 
 // ===========================================================================

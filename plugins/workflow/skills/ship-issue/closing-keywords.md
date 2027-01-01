@@ -12,7 +12,8 @@ in `librarian.toml` (#1911). Unset, or `"allow"`, changes nothing.
 
 ## Which trailer to write
 
-Ask once, before the first commit:
+Ask once, before the first commit. `{base}` is found as `base-branch.md` says; a name
+holding a `'` is reported, never used:
 
 ```bash
 <skill-base-dir>/../../scripts/closing-keywords.sh policy --base 'origin/{base}'

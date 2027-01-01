@@ -115,8 +115,9 @@ slow CI run never blocks indefinitely):
 
   **Tiered CI (#1329).** A repo narrows its PR runs when its base branch has
   CI-tiering settings: run `git fetch origin`, then
-  `<skill-base-dir>/../../scripts/ci-tiering.sh --ref origin/{base}`. No output
-  means it does not; a non-zero exit is unknown, so report it. Its aggregate gate
+  `<skill-base-dir>/../../scripts/ci-tiering.sh --ref 'origin/{base}'`. `{base}` is
+  the PR's target (`base-branch.md`, `--pr`); a name holding a `'` is reported, never
+  used. No output means the base does not; a non-zero exit is unknown, so report it. Its aggregate gate
   (the first `merge_gate_check:` line, e.g. `Merge gate`, without any quotes around
   the value) is **red on every narrowed run
   by design**: only a full run may satisfy the required check. On every
@@ -151,13 +152,13 @@ slow CI run never blocks indefinitely):
   **Base conflict (exit `5`, #1642).** The base moved under the PR and now
   touches the same lines. Let a review harness still in flight return first,
   because its reviewers read this working tree. Then `git fetch origin`,
-  `git rebase origin/{base}`, and resolve: usually both sides' lines are kept,
+  `git rebase 'origin/{base}'`, and resolve: usually both sides' lines are kept,
   and the `rebase-agent` handles the mechanical cases. Only a resolution that
   must choose between two contradictory changes is an escalation. Re-run the
   tests covering the resolved files, do the pre-push check above, push with
   `--force-with-lease`, and restart this wait with `--expect-head` on the
   **new** SHA. Whether the finished review still counts is `merge-ready.sh`'s
-  call (`--rebased origin/{base}`), not a reason to start a cycle here.
+  call (`--rebased 'origin/{base}'`), not a reason to start a cycle here.
 
   **Fine-grained PAT (#1272).** `gh pr checks` needs `checks=read`, which only
   GitHub Apps can hold, so a fine-grained PAT gets `Resource not accessible by
@@ -218,7 +219,7 @@ cause:
   gh run view {run_id} --json jobs \
     --jq '.jobs[] | select(.conclusion=="failure")
           | {job:.name, step:([.steps[] | select(.conclusion=="failure") | .name] | first)}'
-  git diff --name-only origin/main...HEAD     # the PR's changed files
+  git diff --name-only 'origin/{base}...HEAD'     # the PR's changed files
   ```
 
 - **Classify each failure:**

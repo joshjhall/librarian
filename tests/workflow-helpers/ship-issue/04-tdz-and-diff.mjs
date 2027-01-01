@@ -108,6 +108,16 @@ export async function run() {
     noDiff.diffSection().includes("git diff origin/main...HEAD"),
     "diffSection (ship-issue): no-diff path names git diff origin/main...HEAD",
   );
+  // #1928: with a baseRef, both prompts that derive a missing input name it.
+  const onDevelop = extractHelpers(SHIP, ["diffSection", "scopeHeader"], { baseRef: "origin/develop" });
+  ok(
+    onDevelop.diffSection().includes("`git diff origin/develop...HEAD`"),
+    "diffSection (ship-issue): the no-diff path names the caller's baseRef",
+  );
+  ok(
+    onDevelop.scopeHeader([], "").includes("`git diff --name-only origin/develop...HEAD`"),
+    "scopeHeader (ship-issue): the no-files path names the caller's baseRef",
+  );
 
   // #267: the manifest no longer transcribes the diff — MANIFEST_SCHEMA must not
   // require or define `diff`.

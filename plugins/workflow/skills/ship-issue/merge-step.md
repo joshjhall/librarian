@@ -13,7 +13,8 @@ A repo with CI-tiering settings (`ci-tiering.sh`) runs a **narrowed** CI selecti
 each PR push and proves the PR with the **full** matrix once, here, before it
 merges. Its required gate is red until the merge head has a passed full run,
 so a narrowed-only head cannot merge, by a golem or a human. Before **every**
-merge or `arm` below, on the exact head you will merge:
+merge or `arm` below, on the exact head you will merge. `{base}` is the PR's target
+(`base-branch.md`, `--pr`); a name holding a `'` is reported, never used:
 
 ```bash
 <skill-base-dir>/../../scripts/ci-full-run.sh {pr} --head {head} --base 'origin/{base}'
@@ -257,7 +258,7 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 1. **Ask whether the forge serializes for you:**
 
    ```bash
-   <skill-base-dir>/../../scripts/merge-queue.sh native {base}
+   <skill-base-dir>/../../scripts/merge-queue.sh native '{base}'
    ```
 
    On `native=github-merge-queue` or `native=gitlab-merge-train`, skip the lock
@@ -293,7 +294,7 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 
    ```bash
    <skill-base-dir>/../../scripts/merge-queue.sh armed {pr} &&
-     <skill-base-dir>/../../scripts/merge-queue.sh rebase {base}
+     <skill-base-dir>/../../scripts/merge-queue.sh rebase '{base}'
    ```
 
    The push runs the pre-push suite — run this with `run_in_background` and
@@ -356,7 +357,7 @@ Pattern 1); `<skill-base-dir>` is this skill's invocation-header path.
 1. **Land and loop.** On a CI pass read `PR_STATE` again. Not yet `MERGED` →
    the pinned merge above with the new `head=`, after its full run (tiered repo),
    its `closing-keywords.sh` check, and its `merge-ready.sh` check with
-   `--rebased origin/{base}` added. That accepts the
+   `--rebased 'origin/{base}'` added. That accepts the
    pre-rebase review only while the branch's own diff is unchanged. `MERGED` →
    release, then the prune. Still `behind` (another golem's merge won after the
    pipeline started) → release and go again from step 1, up to `max_attempts`.

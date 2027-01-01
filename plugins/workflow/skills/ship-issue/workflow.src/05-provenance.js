@@ -78,8 +78,11 @@
 //     phase:      'pre-pr' | 'pr-cycle',   // default 'pre-pr' (absent key); any other value throws
 //     cycle:      number,                  // 1-based; the skill increments. default 1
 //     maxCycles:  number,                  // default 5 — informational; the SKILL enforces the cap
-//     files?:     string[],                // FULL changed-file scope (skill: git diff --name-only origin/main...HEAD)
+//     files?:     string[],                // FULL changed-file scope (skill: git diff --name-only <baseRef>...HEAD)
 //     diff?:      string,                  // FULL precomputed diff for context
+//     baseRef?:   string,                  // what `diff` was taken against, e.g. 'origin/develop'
+//                                          // (#1928); named only where a reviewer must derive
+//                                          // the diff itself. default 'origin/main'
 //     prComments?: [{ id, author, path?, line?, body, url? }],  // pr-cycle only
 //     issue?:     { number, title, body?, batch? }  // for scope-drift + defer-issue context;
 //                                          // batch: [{ number, title, body }], the other

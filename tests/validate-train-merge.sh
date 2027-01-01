@@ -334,9 +334,9 @@ test_train_checks_before_its_only_merge() {
     local prev=0 step at
     for step in '## The merge gate' 'scripts/review-scratch.sh evidence --issue {N}' \
         'scripts/ci-wait.sh {pr} --level {L} --expect-head {head}' \
-        'scripts/ci-tiering.sh --ref origin/{base}` prints' 'add `--ignore-check` with the value of its' \
+        'scripts/ci-tiering.sh --ref '\''origin/{base}'\''` prints' 'add `--ignore-check` with the value of its' \
         'first `merge_gate_check:` line here' 'then run `ci-full-run.sh`' 'as a second `--ci-out`' \
-        'scripts/merge-ready.sh check --head {head}' '--rebased origin/{base}`. Merge only on exit `0`' \
+        'scripts/merge-ready.sh check --head {head}' '--rebased '\''origin/{base}'\''`. Merge only on exit `0`' \
         'scripts/delivery-policy.sh merge-method --base' 'gh pr merge {pr} {flag} --match-head-commit {head}'; do
         at="$(line_of "$TRAIN" "$step")"
         # -ge: a wrapped sentence can hold two steps on one line.
@@ -363,7 +363,7 @@ test_train_checks_before_its_only_merge() {
     local loop
     loop="$(command sed -n '/^1\. \*\*Drive the loop/,/^1\. \*\*Bound CI cost/p' "$TRAIN" | command tr -s ' \n' ' ')"
     assert_contains "$loop" 'chain head. Each goes through § *The merge gate*' "wave 0"
-    assert_contains "$loop" 'Then run § *The merge gate* on the new head, with `--rebased origin/{base}`' "a rebased link"
+    assert_contains "$loop" 'Then run § *The merge gate* on the new head, with `--rebased '\''origin/{base}'\''`' "a rebased link"
     assert_contains "$loop" 'land it through § *The merge gate*' "an unresolved PR"
     assert_file_contains "$TRAIN" "Never merge a dropped PR on the" "a link nobody can re-review is not merged"
     assert_file_contains "$TRAIN" "**Send it once, and again only after another Phase R rebase.**" "a re-poll does not restart the review"
@@ -414,7 +414,7 @@ test_rebase_pushes_are_chained_on_armed() {
     assert_contains "$merge" 'Every merge in this loop first passes `train-protocol.md` § *The merge gate*' \
         "merge-protocol.md: every merge passes the gate"
     assert_contains "$(command tr -s ' \n' ' ' <"$TRAIN")" \
-        'run Phase R on it, push with the `armed`-chained command in § *Drive the loop* (Phase R never pushes), and start over with `--rebased origin/{base}`' \
+        'run Phase R on it, push with the `armed`-chained command in § *Drive the loop* (Phase R never pushes), and start over with `--rebased '\''origin/{base}'\''`' \
         "a moved base is rebased, pushed, then gated again"
 }
 

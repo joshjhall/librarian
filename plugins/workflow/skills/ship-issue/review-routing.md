@@ -23,14 +23,15 @@ have nothing to read — running them is pure cost.
 ## The step
 
 Before invoking the harness, ask the router. It is a bundled script, not a
-judgement call:
+judgement call. `{base}` is found as `base-branch.md` says; a name
+holding a `'` is reported, never used:
 
 ```bash
 # The per-run scratch dir (#1094) — the loop's first attempt already ran
 # `init`; `path` keeps its files. Read its `dir=` line as {dir}, not via
 # `$(...)`: a command substitution is REFUSED worktree-isolated (#815).
 <skill-base-dir>/../../scripts/review-scratch.sh path --issue {N}
-git diff --name-only origin/main...HEAD > "{dir}/files.txt"
+git diff --name-only 'origin/{base}...HEAD' > "{dir}/files.txt"
 <skill-base-dir>/../../scripts/review-route.sh check \
   --files "{dir}/files.txt" --diff-lines {line count of the full diff} \
   --prescan-categories "<comma list of HIGH pre-scan categories>"

@@ -90,8 +90,11 @@ export const meta = {
 //     phase:      'pre-pr' | 'pr-cycle',   // default 'pre-pr' (absent key); any other value throws
 //     cycle:      number,                  // 1-based; the skill increments. default 1
 //     maxCycles:  number,                  // default 5 — informational; the SKILL enforces the cap
-//     files?:     string[],                // FULL changed-file scope (skill: git diff --name-only origin/main...HEAD)
+//     files?:     string[],                // FULL changed-file scope (skill: git diff --name-only <baseRef>...HEAD)
 //     diff?:      string,                  // FULL precomputed diff for context
+//     baseRef?:   string,                  // what `diff` was taken against, e.g. 'origin/develop'
+//                                          // (#1928); named only where a reviewer must derive
+//                                          // the diff itself. default 'origin/main'
 //     prComments?: [{ id, author, path?, line?, body, url? }],  // pr-cycle only
 //     issue?:     { number, title, body?, batch? }  // for scope-drift + defer-issue context;
 //                                          // batch: [{ number, title, body }], the other
@@ -188,6 +191,7 @@ const KNOWN_ARG_KEYS = [
   'maxCycles',
   'files',
   'diff',
+  'baseRef',
   'prComments',
   'issue',
   'run',
@@ -267,6 +271,22 @@ const CYCLE = args && Number.isInteger(args.cycle) ? args.cycle : 1
 const MAX_CYCLES = args && Number.isInteger(args.maxCycles) ? args.maxCycles : 5
 const scopeFiles = args && Array.isArray(args.files) ? args.files.filter(Boolean) : []
 const scopeDiff = args && typeof args.diff === 'string' ? args.diff : ''
+// The ref the change is compared with (#1928). Only the prompts that tell a reviewer to
+// derive a missing diff name it. They put it into a shell command, so the charset is
+// narrower than git's: no quote, no `$`, no leading `-`.
+const DEFAULT_BASE_REF = 'origin/main' // base-ref-exempt: the default for a caller that passes none
+const baseRefOf = (v) => (typeof v === 'string' && /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(v) ? v : null)
+const BASE_REF = baseRefOf(args && args.baseRef) || DEFAULT_BASE_REF
+
+// True when `args.baseRef` is PRESENT but unusable. Falling back to the default would have
+// reviewers read a diff against the wrong branch and report on it as if it were this one.
+const invalidBaseRef = (a) =>
+  !!a &&
+  typeof a === 'object' &&
+  !Array.isArray(a) &&
+  a.baseRef !== undefined &&
+  baseRefOf(a.baseRef) === null
+
 const prComments = args && Array.isArray(args.prComments) ? args.prComments.filter(Boolean) : []
 const issue = args && args.issue && typeof args.issue === 'object' ? args.issue : null
 // The review loop's run nonce (#1157), stamped into the result so
@@ -1157,7 +1177,7 @@ const ENGAGEMENT_CONTRACT =
 const scopeHeader = (files, diff) => {
   const fileList = files.length
     ? `Review scope (files): ${files.join(', ')}\n`
-    : 'No explicit file list provided — derive scope from `git diff --name-only origin/main...HEAD`.\n'
+    : `No explicit file list provided — derive scope from \`git diff --name-only ${BASE_REF}...HEAD\`.\n`
   const diffBlock = diff ? `\nProvided diff for context:\n${dataBlock('DIFF', diff)}\n` : ''
   return fileList + diffBlock
 }
@@ -1180,7 +1200,7 @@ const scopeHeader = (files, diff) => {
 const diffSection = (diff = scopeDiff) =>
   diff
     ? `Diff:\n${dataBlock('DIFF', diff)}\n\n`
-    : 'No diff supplied — derive it yourself with `git diff origin/main...HEAD` ' +
+    : `No diff supplied — derive it yourself with \`git diff ${BASE_REF}...HEAD\` ` +
       'and review those changes.\n\n'
 
 // On a narrowed re-review cycle the manifest is built over the fix-commit delta
@@ -2226,10 +2246,19 @@ if (invalidRun(args)) {
   )
 }
 
+// Reject an unusable `baseRef` VALUE (#1928, see `invalidBaseRef`).
+if (invalidBaseRef(args)) {
+  throw new Error(
+    `review harness: invalid baseRef ${JSON.stringify(args.baseRef)} — ` +
+      "expected a ref such as 'origin/develop' ([A-Za-z0-9._/-], no leading '-' or '.'). " +
+      'For a branch whose name holds another character, omit baseRef and pass diff and files.'
+  )
+}
+
 // A cycle with neither a full diff nor a fix delta reviews nothing of its own
 // accord (#597, AC#3). This is NOT an error: omitting `diff` is a documented
 // supported mode — each reviewer then derives it in-agent via `git diff
-// origin/main...HEAD`, which costs extra tool calls but still produces a real
+// <baseRef>...HEAD`, which costs extra tool calls but still produces a real
 // review (see pre-ship-validation.md). So it warns rather than throwing, and
 // deliberately does not force `clean: false`, which would leave a legitimately
 // diff-less run unable to ever terminate and would dead-end the PR at

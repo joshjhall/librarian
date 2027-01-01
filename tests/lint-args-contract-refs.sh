@@ -142,12 +142,12 @@ known_arg_keys() {
 # A bare `key1 key2` string is used rather than an associative array: this must
 # stay bash-3.2 clean (no `declare -A`), per CLAUDE.md.
 SITES='
-args-keys-pre-pr-cycle1|adversarial-review-step.md|phase cycle maxCycles files diff issue tokenCeiling preScan conventionsDigest reviewRoute
-args-keys-pre-pr-narrowed|adversarial-review-step.md|phase cycle maxCycles files diff issue tokenCeiling preScan conventionsDigest reviewRoute deltaFiles deltaDiff priorBlockingDimensions
-args-keys-accepted-set|adversarial-review-step.md|phase cycle maxCycles files diff prComments issue tokenCeiling preScan conventionsDigest reviewRoute deltaDiff deltaFiles priorBlockingDimensions
-args-keys-pr-cycle|ci-review-protocol.md|phase cycle maxCycles files diff prComments issue tokenCeiling preScan conventionsDigest reviewRoute deltaFiles deltaDiff priorBlockingDimensions
-args-keys-skill-summary|SKILL.md|phase cycle maxCycles files diff issue preScan conventionsDigest reviewRoute tokenCeiling
-args-keys-execute-summary|execute-protocol.md|phase cycle maxCycles files diff prComments issue preScan conventionsDigest reviewRoute tokenCeiling deltaFiles deltaDiff priorBlockingDimensions
+args-keys-pre-pr-cycle1|adversarial-review-step.md|phase cycle maxCycles files diff baseRef issue tokenCeiling preScan conventionsDigest reviewRoute
+args-keys-pre-pr-narrowed|adversarial-review-step.md|phase cycle maxCycles files diff baseRef issue tokenCeiling preScan conventionsDigest reviewRoute deltaFiles deltaDiff priorBlockingDimensions
+args-keys-accepted-set|adversarial-review-step.md|phase cycle maxCycles files diff baseRef prComments issue tokenCeiling preScan conventionsDigest reviewRoute deltaDiff deltaFiles priorBlockingDimensions
+args-keys-pr-cycle|ci-review-protocol.md|phase cycle maxCycles files diff baseRef prComments issue tokenCeiling preScan conventionsDigest reviewRoute deltaFiles deltaDiff priorBlockingDimensions
+args-keys-skill-summary|SKILL.md|phase cycle maxCycles files diff baseRef issue preScan conventionsDigest reviewRoute tokenCeiling
+args-keys-execute-summary|execute-protocol.md|phase cycle maxCycles files diff baseRef prComments issue preScan conventionsDigest reviewRoute tokenCeiling deltaFiles deltaDiff priorBlockingDimensions
 '
 
 # The keys a site NAMES. Two spellings must both be seen or a site silently

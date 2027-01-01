@@ -34,7 +34,8 @@ authorization** layered over the existing pieces: the order is computed by
    open review). Report the excluded PRs so the human sees what is held back.
 
    Leave out every PR that a human must merge (#1387). After `git fetch origin`,
-   ask for each one, with its full head SHA:
+   ask for each one, with its full head SHA. `{base}`, in this file, is that PR's own target
+   (`ship-issue/base-branch.md`, `--pr`); a name holding a `'` is reported, never used:
 
    ```bash
    ${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base 'origin/{base}'
@@ -128,7 +129,7 @@ authorization** layered over the existing pieces: the order is computed by
 
       A non-zero `armed` means do not push: `ship-issue/ci-monitor-protocol.md`
       § *Check before every push* says what each exit needs. Then run § *The
-      merge gate* on the new head, with `--rebased origin/{base}`.
+      merge gate* on the new head, with `--rebased 'origin/{base}'`.
 
    1. **Repeat** until every PR in every wave is merged or dropped. Re-poll between waves to confirm CI
       stayed green and pick up any newly-behind PR.
@@ -195,7 +196,7 @@ of it. Leave them open, and report each with the reason.
    ${CLAUDE_PLUGIN_ROOT}/scripts/ci-wait.sh {pr} --level {L} --expect-head {head}
    ```
 
-   If `${CLAUDE_PLUGIN_ROOT}/scripts/ci-tiering.sh --ref origin/{base}` prints
+   If `${CLAUDE_PLUGIN_ROOT}/scripts/ci-tiering.sh --ref 'origin/{base}'` prints
    settings (`git fetch origin` first), add `--ignore-check` with the value of its
    first `merge_gate_check:` line here, without the quotes around it. A non-zero
    exit is unknown, not untiered: drop the PR with its message.
@@ -225,7 +226,7 @@ of it. Leave them open, and report each with the reason.
    ```
 
    Run `git fetch origin` first, since an unread head is exit `3`. After a Phase
-   R rebase add `--rebased origin/{base}`. Merge only on exit `0`. On exit `1`,
+   R rebase add `--rebased 'origin/{base}'`. Merge only on exit `0`. On exit `1`,
    `review-*` reasons go to *A PR that needs a new review*;
    `human-merge-path` drops the PR for a human to merge, with the paths printed;
    `ci-full-run-missing` alone means do that full run and check again; any other
@@ -249,14 +250,14 @@ of it. Leave them open, and report each with the reason.
    merge under `Refs`*. If the pin is refused, the head moved: start over. If
    the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
    it, push with the `armed`-chained command in § *Drive the loop* (Phase R never
-   pushes), and start over with `--rebased origin/{base}`. Take such PRs **one at
+   pushes), and start over with `--rebased 'origin/{base}'`. Take such PRs **one at
    a time**, and land each before you rebase the next: every merge puts the
    others `behind` again. Drop a PR that is still `behind` after the
    `max_attempts=` rebases that `classify` prints.
 
    **Never enable auto-merge here.** The forge would do the merge, and it cannot
    run this check. The one exception is a native merge queue, which accepts
-   nothing else: if `merge-queue.sh native {base}` prints
+   nothing else: if `merge-queue.sh native '{base}'` prints
    `native=github-merge-queue` or `native=gitlab-merge-train`, run
    `merge-queue.sh arm {pr} --head {head} --base 'origin/{base}'` instead, only after `ready=true`,
    and wait for `MERGED` before you advance that chain. If it

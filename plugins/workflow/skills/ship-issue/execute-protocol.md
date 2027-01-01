@@ -14,14 +14,15 @@ The mechanical half of Option 1 — branch, commit, verify, push, open the PR.
 Moved here from `SKILL.md` in #503 so the whole of Option 1 reads as one
 procedure in one file instead of breaking mid-sequence across two.
 
-1. **Ensure on a feature branch**:
+1. **Ensure on a feature branch**. `{base}`, here and below, is the name from Step 2.5
+   (`base-branch.md`); a name holding a `'` is reported, never used:
 
-   - If currently on `main` (or the default branch), create and switch to a
+   - If currently on `{base}`, create and switch to a
      new branch using the naming convention from `next-issue/state-format.md`:
 
      ```bash
-     git fetch origin main
-     git checkout -b {prefix}/issue-{N}-{slug} origin/main
+     git fetch origin '{base}'
+     git checkout -b {prefix}/issue-{N}-{slug} 'origin/{base}'
      ```
 
    - If already on a feature branch, stay on it
@@ -86,7 +87,8 @@ procedure in one file instead of breaking mid-sequence across two.
    <skill-base-dir>/../../scripts/golem-work.sh finish {id}
    ```
 
-1. **Create a PR**:
+1. **Create a PR**. If Step 2.5 printed `source=config`, add `--base '{base}'`, or
+   `--target-branch '{base}'` for `glab`, so that it opens against the base just reviewed:
 
    - GitHub:
 
@@ -147,8 +149,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
 
      <!-- contract: args-keys-execute-summary -->
 
-     `phase`, `cycle`, `maxCycles`, `files`, `diff`, `prComments`, `issue`,
-     `preScan`, `conventionsDigest`, `reviewRoute`, plus opt-in `tokenCeiling`
+     `phase`, `cycle`, `maxCycles`, `files`, `diff`, `baseRef`, `prComments`,
+     `issue`, `preScan`, `conventionsDigest`, `reviewRoute`, plus opt-in `tokenCeiling`
      and the conditional delta trio
      (`deltaFiles`/`deltaDiff`/`priorBlockingDimensions`).
 
@@ -249,7 +251,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
         gh issue comment {N} --body "Fix merged in PR #{pr_number} after green CI + clean review."
         ```
 
-     c. **Primary checkout only:** `git checkout main` (then `git pull` to
+     c. **Primary checkout only:** `git checkout '{base}'` (then `git pull` to
      fast-forward the merge). **Skip in a linked worktree** — its HEAD need not
      move and the golem worktree is torn down by `worktree-rm.sh`. This is the
      one step that genuinely turns on **session location**, so detect it here
@@ -306,10 +308,10 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
    - GitHub: `gh issue comment {N} --body "Fix submitted in PR #{pr_number}"`
    - GitLab: `glab issue note {N} --message "Fix submitted in MR !{mr_number}"`
 
-1. **Checkout main**: `git checkout main` — **skip in a linked worktree**
+1. **Checkout the base**: `git checkout '{base}'` — **skip in a linked worktree**
    (`git rev-parse --git-dir` != `--git-common-dir`; see the L3–L4 detection
-   above), where `main` is checked out in the primary worktree and the checkout
-   would fail with `'main' is already used by worktree at …`.
+   above), where `{base}` is checked out in the primary worktree and the checkout
+   would fail with `'{base}' is already used by worktree at …`.
 
 1. **Delete state file** (remove `.claude/memory/tmp/next-issue-{N}.json`)
 
@@ -357,7 +359,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
 
 ## Option 2 — Commit to the default branch + push
 
-`{base}` is the default branch that Step 2.5 asked about.
+`{base}` is the branch that Step 2.5 named (`base-branch.md`).
 
 **Review gate — check BEFORE the push (#637).** The adversarial review — the
 **Workflow tool** with `ship-issue/workflow.js`, `args` keys and full block in

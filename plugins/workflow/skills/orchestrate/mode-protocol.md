@@ -51,7 +51,7 @@ instance). Worktree cleanup needed after merge.
 
 ```bash
 # Create — scripts/worktree-new.sh wraps `git worktree add .worktrees/issue-{N}
-# -b feature/issue-{N} origin/main` AND copies the machine-local files a push
+# -b feature/issue-{N} <branch.base_ref>` AND copies the machine-local files a push
 # needs (GOLEM_WORKTREE_LOCAL_FILES — by default .env,
 # .claude/settings.local.json) which are gitignored and so absent from a fresh
 # worktree. Doing the bare `git worktree add` instead leaves those out and any
@@ -62,8 +62,8 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/worktree-new.sh {N}
 cd .worktrees/issue-{N}
 # ... make changes, commit ...
 
-# Merge (via /workflow:orchestrate merge)
-git checkout main
+# Merge. The base: `ship-issue/base-branch.md`. Report a name holding a `'`, never use it.
+git checkout '{base}'
 git merge feature/issue-{N}
 
 # Cleanup — removes the worktree and its feature/issue-{N} branch.
@@ -328,7 +328,7 @@ gain a feed. Monitoring and intervention are separate channels:
 - **Monitor (TTY-free):** an interactive golem's TUI paints an alternate screen
   buffer, so `tmux capture-pane` / `tail -f` are blank for scrolling **work
   output** — do not scrape that for progress. Derive status from observable
-  state instead — git commits vs `origin/main`, PR/MR state, the `next-issue`
+  state instead — git commits vs `origin/{base}`, PR/MR state, the `next-issue`
   state files (`phase`), and the `.worktrees/.status/*.json` cache — plus a
   `Notification` hook (`.claude/hooks/golem-notify.sh`) that appends a classified
   event line to `.worktrees/.status/feed.jsonl` whenever a golem awaits a
@@ -650,7 +650,7 @@ First **stop the golem** — this step is realization-specific (mirroring
 Then the tail is identical for both modes (it runs from the host worktree
 either way): commit any uncommitted golem refinements as a **fresh** commit (not
 `git commit --amend` — the auto-mode classifier denies amending a golem-authored
-commit as `[Git Destructive]`); `git rebase origin/main` (disjoint work →
+commit as `[Git Destructive]`); `git rebase 'origin/{base}'` (disjoint work →
 clean); `bash tests/run-all.sh`; then `git push --force-with-lease` +
 `gh pr create`. This mirrors #327's golem-side mechanical wall-time bound
 (`workflow-wall-timeout.sh`) — that is the golem's own internal budget; this
@@ -730,7 +730,7 @@ inside each golem's `/workflow:ship-issue` CI-wait (Step 4 Option 1, "If checks 
 surfaces a failing PR.
 
 **Inputs:** the failing **step** name (`gh run view <run_id> --json jobs`) and
-the PR's changed-file set (`git diff --name-only origin/main...HEAD`).
+the PR's changed-file set (`git diff --name-only 'origin/{base}...HEAD'`).
 
 **Classes:**
 

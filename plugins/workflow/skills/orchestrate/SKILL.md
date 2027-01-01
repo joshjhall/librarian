@@ -254,8 +254,8 @@ At any point during monitor/watch, the live session accepts:
   `git fetch origin`, read `{head}` and `{base}` from
   `gh pr view N --json headRefOid,baseRefName`, and run
   `${CLAUDE_PLUGIN_ROOT}/scripts/merge-policy.sh check --head {head} --base 'origin/{base}'`.
-  Keep the quotes: git allows `;` and `$(…)` in a branch name. If the name holds a `'`,
-  report it instead. On exit `0`, run
+  Keep the quotes: git allows `;` and `$(…)` in a branch name. A name holding a `'` is
+  reported instead (`ship-issue/base-branch.md`). On exit `0`, run
   `${CLAUDE_PLUGIN_ROOT}/scripts/closing-keywords.sh check --base 'origin/{base}' --head {head} --pr N` (#1911),
   and on its exit `0`
   `${CLAUDE_PLUGIN_ROOT}/scripts/delivery-policy.sh merge-method --base 'origin/{base}' --pr N`,

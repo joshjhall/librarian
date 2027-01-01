@@ -136,6 +136,8 @@ run_stage "Issue text stays out of shell commands" bash "$SCRIPT_DIR/validate-is
 run_stage "status/* vocabulary reconciler behavior" bash "$SCRIPT_DIR/validate-label-vocab-reconcile.sh"
 run_stage "Plugin prose budget (ratchet)" bash "$SCRIPT_DIR/lint-prose-budget.sh"
 run_stage "Worktree-safe recipes" bash "$SCRIPT_DIR/lint-worktree-recipes.sh"
+# No recipe hard-codes origin/main or leaves {base} unquoted (#1928, #1906). ~1s.
+run_stage "Base branch recipes" bash "$SCRIPT_DIR/lint-base-branch-recipes.sh"
 run_stage "Prose-budget gate behavior" bash "$SCRIPT_DIR/validate-prose-budget.sh"
 # The BEHAVIOR of bin/ai-config-prescan.sh, not the scan itself (#907). The scan
 # runs on a schedule (.github/workflows/ai-config-prescan.yml) because #551

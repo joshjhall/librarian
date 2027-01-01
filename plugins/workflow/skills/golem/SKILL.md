@@ -101,7 +101,7 @@ approval, logged as a `--cross-owner` override (`orchestrate/ownership-protocol.
 ### Phase B — Create + enter the worktree
 
 1. Create the golem-standard worktree (branch `feature/issue-N` from
-   `origin/main`, with machine-local files copied in, workspace trust seeded, and
+   `branch.base_ref`, by default `origin/main`, with machine-local files copied in, workspace trust seeded, and
    submodules initialized — all handled by the script):
 
    ```bash
@@ -284,7 +284,8 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
 - **No PR, because the repo allows only direct pushes (#1386):** two things are
   the evidence, here and for `--teardown N`: the issue is **closed** (the push closes it),
   and after `git fetch origin`, `git merge-base --is-ancestor feature/issue-N 'origin/{base}'`
-  exits `0`. Where `closing-keywords.sh policy` prints `trailer=Refs`, ship's comment naming
+  exits `0`. `{base}` is found as `ship-issue/base-branch.md` says; a name holding a `'` is
+  reported, never used. Where `closing-keywords.sh policy` prints `trailer=Refs`, ship's comment naming
   the pushed commit replaces the first. A branch with no commits passes the second alone.
   Both hold: tear down as above. Otherwise, such as after ship's commit-only fallback, `ExitWorktree` with `keep`,
   remove nothing, and say so.
