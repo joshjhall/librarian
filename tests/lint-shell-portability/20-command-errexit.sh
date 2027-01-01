@@ -37,17 +37,16 @@
 COMMAND_GUARD='[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }'
 
 COMMAND_SETE_RE='^[[:space:]]*set -([a-zA-Z]*e|o errexit)'
-# A file the guard could break: `command` before one of those builtins, or a lone `&`.
+# The builtins that the guard breaks: they change the shell that runs them.
 COMMAND_SHELL_BUILTINS='alias bg break continue declare disown eval exec exit export fg getopts hash let local mapfile popd pushd readarray readonly return set shift shopt source trap typeset ulimit umask unalias unset wait'
-COMMAND_MISUSE_RE="(^|[^A-Za-z0-9_])command[[:space:]]+(${COMMAND_SHELL_BUILTINS// /|})([[:space:];]|\$)|[[:space:]]&([[:space:])]|\$)"
 COMMAND_HARNESS_RE='^[[:space:]]*(source|\.) .*lib/harness\.sh"?([[:space:]]|$)'
 
 # The tokenizer. It keeps a stack of open constructs, and for each `command x` decides
 # at the next operator whether its failure is tested. awk, because a shell loop over
 # every character is minutes of CI. MODE picks what to report:
 #   tested  each site that needs the guard
-#   before  the text above the guard: a tested site that runs before it, or a guard that is
-#           inside a function, a string or a heredoc
+#   before  the text above the guard: a tested site, or a call to a function, that runs
+#           before it, or a guard that is inside a function, a string or a heredoc
 #   misuse  the two forms that the guard breaks
 # shellcheck disable=SC2016 # awk program
 COMMAND_ERREXIT_AWK='
@@ -91,11 +90,11 @@ function close_group(    h) {
 }
 function word_end(    w) {
     if (!inword) return
-    inword = 0; w = word; word = ""
+    inword = 0; w = word; word = ""; last = w
     if (dbl[top]) { if (w == "]]") dbl[top] = 0; return }
     if (want_in[top] && w == "in") { want_in[top] = 0; pat[top] = 1; cmdpos[top] = 1; return }
     if (pat[top]) { if (w == "esac") { pat[top] = 0; cases[top]--; cmdpos[top] = 0; op[top] = "" } return }
-    if (want_name) { want_name = 0; next_fn = 1; op[top] = ";"; cmdpos[top] = 1; return }
+    if (want_name) { want_name = 0; defined[w] = 1; next_fn = 1; op[top] = ";"; cmdpos[top] = 1; return }
     if (after_command) {
         after_command = 0; launched[top] = command_line
         if (index(" " BUILTINS " ", " " w " ")) report(command_line, "changes only a subshell", "misuse")
@@ -118,6 +117,7 @@ function word_end(    w) {
     if (w == "esac") { if (cases[top]) cases[top]--; cmdpos[top] = 0; op[top] = ""; return }
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/) { op[top] = ""; return }
     if (w == "command") { after_command = 1; command_line = word_line; cmdpos[top] = 0; op[top] = ""; return }
+    if ((w in defined) && !fn[top] && !safe[top]) report(word_line, "calls a function before the guard", "before")
     if ((w == "." || w == "source") && !safe[top]) report(word_line, "sourced file", "tested")
     cmdpos[top] = 0; op[top] = ""
 }
@@ -199,7 +199,7 @@ END {
             if (inword && word ~ /=$/) { word_end(); push("array"); cmdpos[top] = 0; continue }
             # `f()`, `f ()` or `function f()`: a function definition.
             j = i + 1; while (substr(text, j, 1) ~ /[ \t]/) j++
-            if (substr(text, j, 1) == ")") { i = j; inword = 0; word = ""; want_name = 0; next_fn = 1; cmdpos[top] = 1; op[top] = ";"; continue }
+            if (substr(text, j, 1) == ")") { i = j; if (inword) last = word; defined[last] = 1; inword = 0; word = ""; want_name = 0; next_fn = 1; cmdpos[top] = 1; op[top] = ";"; continue }
             word_end()
             if (substr(text, i + 1, 1) == "(" && cmdpos[top]) { arith(2); op[top] = ""; cmdpos[top] = 0; continue }
             push("("); if (next_fn) { fn[top] = 1; next_fn = 0 }
@@ -321,9 +321,7 @@ scan_file_command_errexit() {
     local file="$1" guard
     CUR_CMDERR_VIOLATIONS=""
     command grep -E '(^|[^A-Za-z0-9_])command[[:space:]]|^[[:space:]]*(source|\.)[[:space:]]' "$file" >/dev/null || return 0
-    if command grep -E "$COMMAND_MISUSE_RE" "$file" >/dev/null; then
-        _command_scan misuse "$file"
-    fi
+    _command_scan misuse "$file"
     case "$(command head -n 1 "$file")" in '#!'*) ;; *) return 0 ;; esac
     command grep -E "$COMMAND_SETE_RE" "$file" >/dev/null || return 0
     guard="$(_command_guard_line "$file")"
@@ -374,6 +372,12 @@ test_negative_case_command_errexit_fires() {
     for form in "# $COMMAND_GUARD"$'\n''command false || true' \
         'command false || true'$'\n'"$COMMAND_GUARD" \
         "f() {"$'\n'"$COMMAND_GUARD"$'\n}\ncommand false || true' \
+        $'f() { command false; }\nf || true\n'"$COMMAND_GUARD" \
+        $'f () { command false; }\nf || true\n'"$COMMAND_GUARD" \
+        $'function f { command false; }\nf || true\n'"$COMMAND_GUARD" \
+        $'# . "$D/lib/harness.sh"\ncommand false || true' \
+        $'command false || true\n. "$D/lib/harness.sh"' \
+        $'f() {\n. "$D/lib/harness.sh"\n}\ncommand false || true' \
         "cat <<'DOC'"$'\n'"$COMMAND_GUARD"$'\nDOC\ncommand false || true'; do
         command_errexit_scan "$form"
         assert_not_empty "$CUR_CMDERR_VIOLATIONS" "reported in spite of the guard text: $form"
@@ -381,8 +385,11 @@ test_negative_case_command_errexit_fires() {
     command_errexit_scan $'f() {\n    command false\n}\nif true; then\n    '"$COMMAND_GUARD"$'\n    f || true\nfi'
     assert_equals "" "$CUR_CMDERR_VIOLATIONS" "a function above the guard runs after it, and the guard may be indented"
 
+    command_errexit_scan $'source "$D/lib/harness.sh"\ncommand false || true'
+    assert_equals "" "$CUR_CMDERR_VIOLATIONS" "sourcing the harness counts as the guard"
+
     # What the guard breaks is reported with the guard in place.
-    for form in 'command sleep 1 &' 'command sleep 1 >/dev/null 2>&1 &' 'true | command cat &' \
+    for form in 'command sleep 1 &' 'command sleep 1&' 'command sleep 1 2>&1& wait' 'command sleep 1 >/dev/null 2>&1 &' 'true | command cat &' \
         'command export A=1' 'f() { command exec true; }'; do
         command_errexit_scan "$COMMAND_GUARD"$'\n'"$form"
         assert_contains "$CUR_CMDERR_VIOLATIONS" "line 4: " "reported with the guard: $form"
