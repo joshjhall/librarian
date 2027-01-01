@@ -3,7 +3,7 @@
 # inside a path, and a last line without an LF.
 #
 # Pre-scan differential suite fragment (#1824), sourced by
-# tests/validate-prescan-differential.sh. Uses its WORKDIR, FIXDIR and PLUGINS_DIR.
+# tests/validate-prescan-differential.sh. Uses its WORKDIR, FIXDIR, PLUGINS_DIR and in_repo.
 
 # How a file list is split into paths (#1809): on LF only, with one CR before the
 # LF dropped as part of the line ending, and a last line without an LF still read.
@@ -11,13 +11,9 @@
 # run_list <script> <list> <sidecar> — OUT from one scanner, .sh forced to bash.
 # It runs inside the list corpus, a git repo of its own, because two scanners
 # resolve the repo root from the current directory.
-# The git variables a hook exports would point them back at this checkout.
 LISTREPO="$WORKDIR/lists"
 command mkdir -p "$LISTREPO"
-in_listrepo() (
-    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
-    cd "$LISTREPO" && "$@"
-)
+in_listrepo() { in_repo "$LISTREPO" "$@"; }
 run_list() {
     case "$1" in
         *.sh) OUT="$(PATTERNS_FORCE_BASH=1 SIZING_FORCE_BASH=1 PLAN_LENS_FORCE_BASH=1 \
@@ -38,16 +34,15 @@ list_sites() {
 # report, and a copy of it in a directory whose name holds a CR. No path may
 # contain "test" or "fixture": loop-make-it-secure skips those.
 make_list_corpus() {
-    local c="$LISTREPO/LEFT" cr="$1"
+    local c="$LISTREPO/LEFT" cr="$1" f
     command mkdir -p "$c/src" "$c/docs" "$c/agents/foo" "$c/.claude/memory"
     in_listrepo git init -q .
-    command cp "$FIXDIR/src/trailing_colon.py" "$FIXDIR/src/health.py" "$FIXDIR/src/sec.py" "$c/src/"
-    command printf 'proc = subprocess.Popen(["true"])\nproc.terminate()\n' >"$c/src/life.py"
-    command awk 'BEGIN { print "def long_one():"; for (n = 1; n <= 900; n++) printf "    y%d = %d\n", n, n }' \
-        >"$c/src/big.py"
+    for f in trailing_colon health sec life big; do
+        command cp "$FIXDIR/src/$f.py" "$c/src/"
+    done
     command cp "$FIXDIR/docs/guide.md" "$c/docs/"
     command cp "$FIXDIR/plugins/x/agents/foo/foo.md" "$c/agents/foo/"
-    command printf '%s\n' '---' 'name: broken' 'description: no type key' '---' '' 'x' >"$c/.claude/memory/broken.md"
+    command cp "$FIXDIR/.claude/memory/broken.md" "$c/.claude/memory/"
     command cp -R "$c" "$LISTREPO/LEFT${cr}RIGHT"
 }
 

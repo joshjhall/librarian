@@ -9,7 +9,7 @@
 #
 #   1. the WHOLE librarian-proper tree (plugins/ tests/ bin/ .github/ docs/) —
 #      real files exercise the categories/languages actually present in the repo,
-#   2. a per-category / per-language FIXTURE LIBRARY (fixtures/ below) — synthetic
+#   2. a per-category / per-language FIXTURE LIBRARY (samples/ below) — synthetic
 #      files that exercise CONTENT branches the repo itself does not contain
 #      (Rust, Kotlin, empty handlers, multibyte evidence, set -e edge cases, …),
 #      and
@@ -133,11 +133,27 @@ else
 fi
 
 # --- Corpus 2: the synthetic per-category / per-language fixture library -----
-# Written under $WORKDIR/fixtures so paths are stable and self-contained. Each
+# Written under $WORKDIR/samples so paths are stable and self-contained. Each
 # file targets branches the repo tree may not exercise. Keep additions here as
 # new categories/languages are added to any tool.
-FIXDIR="$WORKDIR/fixtures"
+#
+# The name is not `fixtures`: loop-make-it-secure skips every path that contains
+# "fixture", "test", "spec", "mock" or "fake", so it scanned none of these (#1855).
+# test_fixture_corpus fails when a tool reports nothing here.
+#
+# It is a git repo, and the tools run inside it: check-repo-baseline and
+# check-docs-organization report on the repo they run in, so from this checkout
+# their rows would say nothing about the samples.
+FIXDIR="$WORKDIR/samples"
 command mkdir -p "$FIXDIR/src" "$FIXDIR/tests" "$FIXDIR/docs"
+
+# in_repo DIR CMD... — run CMD in DIR. The git variables a hook exports would
+# point git back at this checkout.
+in_repo() (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
+    cd "$1" && shift && "$@"
+)
+in_repo "$FIXDIR" git init -q .
 
 # Rust — pub-fn docs, cfg(test), pub struct.
 command cat >"$FIXDIR/src/lib.rs" <<'EOF'
@@ -325,8 +341,17 @@ AKIA_FIXTURE="AKIA""ABCDEFGHIJKLMNOP"
     printf '%s\n' 'y = 2  # TODO keep-my-spaces   '
 } >"$FIXDIR/src/trailing_colon.py"
 
+# One sample each for the tools that report on nothing above (#1855): an
+# unreaped process, a long function in a long file, and a memory with no type.
+command printf 'proc = subprocess.Popen(["true"])\nproc.terminate()\n' >"$FIXDIR/src/life.py"
+command awk 'BEGIN { print "def long_one():"; for (n = 1; n <= 900; n++) printf "    y%d = %d\n", n, n }' \
+    >"$FIXDIR/src/big.py"
+command mkdir -p "$FIXDIR/.claude/memory"
+command printf '%s\n' '---' 'name: broken' 'description: no type key' '---' '' 'x' \
+    >"$FIXDIR/.claude/memory/broken.md"
+
 FIX_CORPUS="$WORKDIR/fixture-corpus.txt"
-command find "$FIXDIR" -type f 2>/dev/null | command sort >"$FIX_CORPUS"
+command find "$FIXDIR" -name .git -prune -o -type f -print 2>/dev/null | command sort >"$FIX_CORPUS"
 
 # --- Corpus 3: the PATH-SHAPE corpus ----------------------------------------
 # Corpus 2 above varies CONTENT across ordinary, well-behaved paths. This one
@@ -431,16 +456,19 @@ dir/other.py
 go.sum
 EOF
 
-# diff_tool SH_PATH CORPUS [CORPUS2] — assert bash and python emit byte-identical
-# output over the given corpus/corpora. Sorts both (finding order is not part of
-# the contract; set membership is).
+# diff_one_arg SH_PATH CORPUS [DIR] — assert bash and python emit byte-identical
+# output over the given corpus. Sorts both (finding order is not part of
+# the contract; set membership is). Runs in DIR when given, else in the current
+# directory. Leaves the bash rows in BASH_ROWS.
 CUR_LABEL=""
+BASH_ROWS=""
 diff_one_arg() {
-    local sh="$1" corpus="$2"
+    local sh="$1" corpus="$2" dir="${3:-.}"
     local py="${sh%patterns.sh}patterns.py"
     local b p
-    b="$(PATTERNS_FORCE_BASH=1 bash "$sh" "$corpus" 2>/dev/null | command sort)" || true
-    p="$(python3 "$py" "$corpus" 2>/dev/null | command sort)" || true
+    b="$(PATTERNS_FORCE_BASH=1 in_repo "$dir" bash "$sh" "$corpus" 2>/dev/null | command sort)" || true
+    p="$(in_repo "$dir" python3 "$py" "$corpus" 2>/dev/null | command sort)" || true
+    BASH_ROWS="$b"
     assert_equals "$b" "$p" \
         "$CUR_LABEL: bash and python emit identical findings
 $(command diff <(printf '%s\n' "$b") <(printf '%s\n' "$p") | command head -40)"
@@ -467,7 +495,10 @@ test_fixture_corpus() {
     while IFS= read -r sh; do
         [ -n "$sh" ] || continue
         CUR_LABEL="$(command basename "$(command dirname "$sh")") [fixtures]"
-        diff_one_arg "$sh" "$FIX_CORPUS"
+        diff_one_arg "$sh" "$FIX_CORPUS" "$FIXDIR"
+        # Two empty results match, so they compare nothing (#1855).
+        assert_not_empty "$BASH_ROWS" \
+            "$CUR_LABEL: reports on at least one sample (add one, or check that it does not skip $FIXDIR)"
     done < <(single_arg_tools)
 }
 
@@ -492,6 +523,7 @@ test_drift_detect() {
     p="$(python3 "$py" "$DRIFT_ACTUAL" "$DRIFT_PLANNED" 2>/dev/null | command sort)" || true
     assert_equals "$b" "$p" "drift-detect: bash and python emit identical findings
 $(command diff <(printf '%s\n' "$b") <(printf '%s\n' "$p") | command head -40)"
+    assert_not_empty "$b" "drift-detect: reports on its samples (#1855)"
 }
 
 # Corpus guards — a differential that silently diffs zero files is a false green.

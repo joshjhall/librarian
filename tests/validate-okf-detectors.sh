@@ -106,6 +106,7 @@ run_fragment_test test_subdirectory_index_routing "check-okf-conformance: §8 su
 run_fragment_test test_memory_multi_index "check-okf-conformance: two indexes claiming one concept vs a repeated line"
 run_fragment_test test_a_long_site_list_does_not_end_the_scan "check-okf-conformance: a site list larger than the pipe buffer does not end the scan (#1839)"
 run_fragment_test test_a_missing_target_in_two_indexes_is_one_row "check-okf-conformance: a missing target in two indexes is one row at its first site"
+run_fragment_test test_the_first_index_does_not_follow_the_locale "check-okf-conformance: the first index named does not depend on the locale (#1854)"
 run_fragment_test test_memory_stale "check-okf-conformance: staleness against an INJECTED date, quoting stale_check"
 run_fragment_test test_memory_missing_why "check-okf-conformance: per-type body requirements, and unconfigured types"
 run_fragment_test test_every_directory_depth_is_walked "check-okf-conformance: graph and health checks reach every directory depth (#1761)"

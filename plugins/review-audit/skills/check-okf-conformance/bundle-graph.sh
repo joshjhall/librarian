@@ -330,6 +330,27 @@ list_subdirectories() {
     done
 }
 
+# list_markdown DIR — the name of each `.md` file directly in DIR, one per line.
+#
+# IN C ORDER, as python's sorted() gives: a row names the FIRST index that holds a
+# target, and a glob follows the locale (#1854). The body is a subshell, so LC_ALL
+# ends with it: evidence truncation needs the scan's own UTF-8 locale.
+#
+# A SYMLINK IS SKIPPED, as in list_subdirectories. `[ -f ]` FOLLOWS one, so
+# `leaked.md -> /outside/x.md` was admitted as a concept and then READ — and the
+# health checks echo a memory's own `stale_check` into their evidence, so off-root
+# content was disclosed in the report. Measured in BOTH runtimes: a sentinel string
+# in an outside file appeared verbatim in a memory-stale row.
+list_markdown() (
+    LC_ALL=C
+    for f in "$1"/*.md; do
+        [ -f "$f" ] || continue
+        [ -L "$f" ] && continue
+        case "${f##*/}" in *[$'\n\t']*) continue ;; esac
+        command printf '%s\n' "${f##*/}"
+    done
+)
+
 # scan_bundle ROOT — the whole-bundle pass.
 #
 # EACH DIRECTORY, at any depth, is judged against ITS OWN index.md, as OKF §8
@@ -346,17 +367,8 @@ scan_bundle() {
     # file (log.md) is NEITHER: §9 makes it a changelog, and calling it an
     # orphan would fire on every conformant bundle in existence.
     local indexes="" concepts=""
-    for f in "$root"/*.md; do
-        [ -f "$f" ] || continue
-        # THE ROOT LEVEL NEEDS THE SAME SYMLINK GUARD AS THE SUBDIRECTORIES
-        # below. `[ -f ]` FOLLOWS a symlink, so `leaked.md -> /outside/x.md` was
-        # admitted as a concept and then READ — and the health checks echo a
-        # memory's own `stale_check` into their evidence, so off-root content was
-        # disclosed in the report. Measured in BOTH runtimes: a sentinel string
-        # in an outside file appeared verbatim in a memory-stale row.
-        [ -L "$f" ] && continue
-        base="${f##*/}"
-        case "$base" in *[$'\n\t']*) continue ;; esac
+    while IFS= read -r base; do
+        [ -n "$base" ] || continue
         if is_index "$base" "$names"; then
             indexes="${indexes}${base}
 "
@@ -367,7 +379,9 @@ scan_bundle() {
             concepts="${concepts}${base}
 "
         fi
-    done
+    done <<EOF
+$(list_markdown "$root")
+EOF
 
     # named = "<target>\t<index>\t<line>" rows. bash-3.2 has no associative
     # arrays (tests/lint-shell-portability.sh bans `declare -A`), so the graph is
@@ -521,16 +535,13 @@ $sub_targets
 EOF
 
         sub_concepts=""
-        for sub_base in "$root/$sub"/*.md; do
-            [ -f "$sub_base" ] || continue
-            # A symlinked .md is skipped too: it would be read and reported under
-            # its in-bundle name while its bytes came from outside.
-            [ -L "$sub_base" ] && continue
-            sub_base="${sub_base##*/}"
-            case "$sub_base" in index.md | log.md | *[$'\n\t']*) continue ;; esac
+        while IFS= read -r sub_base; do
+            case "$sub_base" in '' | index.md | log.md) continue ;; esac
             sub_concepts="${sub_concepts}${sub_base}
 "
-        done
+        done <<EOF
+$(list_markdown "$root/$sub")
+EOF
 
         while IFS="$TAB" read -r target line_no; do
             [ -n "$target" ] || continue
