@@ -1,0 +1,14 @@
+# taplo configuration — TOML formatting (`just lint`, `just fmt`, lefthook).
+#
+# taplo ignores .gitignore, so every tree that is not this checkout's own source
+# needs an entry (#1856). `containers/` is the pinned submodule. The worktree
+# directories hold other branches: from the main checkout, `just fmt` would
+# rewrite files someone else is editing.
+# tests/validate-taplo-config.sh covers this list.
+exclude = [
+  "containers/**",
+  ".worktrees/**",
+  ".claude/worktrees/**",
+  "node_modules/**",
+  ".git/**",
+]
