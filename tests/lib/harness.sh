@@ -98,6 +98,8 @@ _suite_on_exit() {
     # `&&` list from failing `eval`. After a failure a subshell contains an `exit`, and
     # `&& :` gives the action `$?` while the suite's `set -e` stays on inside it. That subshell cannot
     # use its own EXIT trap: bash 3.2 does not run one from inside an EXIT trap.
+    # So in a failed suite the action can `kill` the suite's jobs but not `wait` for them:
+    # `wait` returns 127 there, and needs `|| :`.
     local _action="$_SUITE_EXIT_ACTION"$'\n:'
     if [ "$_st" -eq 0 ]; then
         eval "$_action"

@@ -206,6 +206,11 @@ test_subshell_leaves_the_cleanup_alone() {
     assert_contains "${OUT#*after-subshell}" "cleanup saw 0" "and only when the suite ends"
 }
 
+test_trap_set_inside_a_test() {
+    run_suite "$BASH" "" "$CLEANUP_TRAP" 'exit 0'
+    assert_aborted 'a trap set inside a test'
+}
+
 # A trap set later replaces the first, as in plain bash, and is taken over in turn.
 test_replaced_and_removed_traps() {
     run_suite "$BASH" "$CLEANUP_TRAP" "trap 'echo \"it'\\''s second\"' EXIT" \
@@ -231,6 +236,7 @@ run_test test_other_exit_codes_are_kept "a non-zero exit code is kept"
 run_test test_action_cannot_change_the_verdict "the suite's own action cannot change the verdict"
 run_test test_healthy_suite_passes "a healthy suite still passes"
 run_test test_subshell_leaves_the_cleanup_alone "a subshell does not run the suite's cleanup"
+run_test test_trap_set_inside_a_test "a trap set inside a test is taken over when it ends"
 run_test test_replaced_and_removed_traps "a replaced or removed EXIT trap is honored"
 
 generate_report
