@@ -31,21 +31,24 @@ message_scan() {
     command awk '
         { sub(/^[[:space:]]+/, ""); hit = 0 }
         /git (.* )?(commit|merge|tag) / && /[[:space:]](-[a-zA-Z]*m|--message)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
-        /(gh|glab) (pr|mr|issue) (create|new|edit|update|merge|accept|comment|note|review|close|reopen) / {
-            if ($0 ~ /[[:space:]](-[tbd]|--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
-            if ($0 ~ /[[:space:]]-[tbd][\047"{<$]/) hit = 1
+        /(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept|comment|note|review|close|reopen) / {
+            if ($0 ~ /[[:space:]](--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
+            # A short flag can end a bundle: `-ab` is --approve --body.
+            if ($0 ~ /[[:space:]]-[a-zA-Z]*[tb][[:space:]=\047"{<$]/) hit = 1
         }
-        # Text on stdin comes from a heredoc or a pipe in the same command.
-        /git (.* )?(commit|merge|tag) |(gh|glab) (pr|mr|issue) (create|new|edit|update|merge|accept|comment|note|review|close|reopen) |(gh|glab) api / {
-            if ($0 ~ /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)-([[:space:]`]|$)/) hit = 1
+        # On `gh pr close`, -d is --delete-branch.
+        /(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept) / && /[[:space:]]-d[[:space:]=\047"{<$]/ { hit = 1 }
+        # Text on stdin, or in `<(...)`, comes from a heredoc or a pipe in the same command.
+        /git (.* )?(commit|merge|tag) |(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept|comment|note|review|close|reopen) |(gh|glab) api / {
+            if ($0 ~ /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)-([[:space:]`]|$)|<\(/) hit = 1
         }
         # glab reads a note from stdin without a flag.
-        /glab (mr|issue) (note|comment) / && /<<|[|][[:space:]]*glab / { hit = 1 }
+        /glab (.* )?(mr|issue) (note|comment) / && /<<|[|][[:space:]]*glab / { hit = 1 }
         # On `gh pr review`, --comment takes no text.
-        /(gh|glab) (pr|mr|issue) (close|reopen) / && /[[:space:]](-c|--comment)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        /(gh|glab) (.* )?(pr|mr|issue) (close|reopen) / && /[[:space:]](-[a-zA-Z]*c|--comment)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
         # For gh, -m is --merge.
-        /glab (mr|issue) (merge|accept|note|comment) / && /[[:space:]]-m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
-        /(gh|glab) api .*\/(pulls|merge_requests|issues)/ && /[[:space:]=\047"](title|body|description|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
+        /glab (.* )?(mr|issue) (merge|accept|note|comment) / && /[[:space:]]-[a-zA-Z]*m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        /(gh|glab) api .*\/(pulls|merge_requests|issues|commits|comments|notes)/ && /[[:space:]=\047"](title|body|description|note|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
         /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
         hit { print }
     '
@@ -159,12 +162,28 @@ glab mr note {pr} -m'{text}'
 glab issue note {N} <<'END'
 glab mr note {pr} <<< "{text}"
 echo "{text}" | glab issue note {N}
+glab issue note {N} < <(echo "{text}")
+gh issue comment {N} --body-file <(echo "{text}")
+gh pr review {pr} -ab "{body}"
+gh pr review {pr} -rb"{body}"
+gh pr close {pr} -dc "{text}"
+glab -R o/r issue note {N} -m "{text}"
+glab -R o/r mr note {pr} <<'END'
+gh --repo o/r issue comment {N} --body "{body}"
+gh --repo o/r issue close {N} -c "{text}"
+gh api repos/o/r/issues/5/comments -f body="{body}"
+gh api repos/o/r/pulls/5/reviews -f body="{body}"
+gh api repos/o/r/commits/{sha}/comments -f body="{body}"
+gh api -X PATCH repos/o/r/comments/5 -f body="{body}"
+glab api projects/:id/issues/5/notes -f body="{body}"
+glab api projects/:id/repository/commits/{sha}/comments -f note="{body}"
 EOF
     command printf '%s\n' "git commit -F x" "git commit --amend -F x" "gh pr create --base '{base}' --fill-first --body-file x" \
         "gh pr merge 5 --squash --match-head-commit {head}" "gh pr merge 5 -m --match-head-commit {head}" "--ignore-check '{merge_gate_check}'" \
         "glab api projects/:id/merge_requests -F title=@x -F description=@y" \
         "gh issue comment {N} --body-file x" "gh pr comment {pr} -F x" "gh pr review {pr} --comment --body-file x" \
-        "gh pr review {pr} -c -F x" "gh issue close {N} --reason completed" "gh pr close {pr} --delete-branch" \
+        "gh pr review {pr} -c -F x" "gh issue close {N} --reason completed" "gh pr close {pr} --delete-branch" "gh pr close {pr} -d --repo o/r" \
+        "gh api repos/o/r/commits/{sha}/comments -F body=@x" \
         "glab issue note {N} < x" "glab mr close {pr}" 'use `gh issue close {N} --comment`' \
         'never with `-m`' >"$f"
     assert_equals "" "$(unknown_messages "$f")" "the from-file spellings pass"
