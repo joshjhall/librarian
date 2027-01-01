@@ -55,6 +55,8 @@ check_same_behavior() {
     assert_contains "$OUT" "x=set" "command printf -v sets the variable"
     run_form "$1" "$GUARD" 'command read -r x <<<"set"; echo "x=$x"'
     assert_contains "$OUT" "x=set" "command read sets the variable"
+    run_form "$1" "$GUARD" 'command -v sh; command -v no_such_tool || echo "rc=$?"'
+    assert_contains "$OUT" "/sh"$'\n'"rc=1" "command -v finds a tool, and fails for a missing one"
     run_form "$1" "$GUARD" 'command cd / && pwd'
     assert_contains "$OUT" "/"$'\n'"CARRIED-ON" "command cd changes directory"
     run_form "$1" "$GUARD" 'uname() { echo FUNCTION; }; command uname'
@@ -128,15 +130,24 @@ test_function_on_this_bash() {
 # for the watcher it signals to be gone. bounded_run must leave no sleep, and must return
 # to a `set -e` caller, in spite of both.
 test_bash32_bounded_run() {
-    local copy secs
+    local copy secs count
     need_bash32 || return 0
     secs="23.$$" # so that a sleep left by another run is not counted
+    count="ps -eo ppid,args | command grep '^ *[0-9]* sleep 23[.]$$\$' | command sed 's/.*/LEFT/' || true"
+    run_form "$BASH32" "$GUARD" "sleep $secs & sleep 0.2; $count; kill \$!"
+    assert_contains "$OUT" "LEFT" "a sleep that is left is found (control)"
     for copy in bin plugins/workflow/scripts; do
         run_form "$BASH32" "$GUARD" ". '$SCRIPT_DIR/../$copy/bounded-run.sh'
             for i in 1 2 3 4 5 6 7 8 9 10; do bounded_run $secs true; done
-            sleep 0.2; ps -eo ppid,args | command grep '^ *[0-9]* sleep 23[.]$$\$' | command sed 's/.*/LEFT/' || true"
+            sleep 0.2; $count"
         assert_contains "$OUT" "CARRIED-ON" "$copy: bounded_run returns"
         assert_not_contains "$OUT" "LEFT" "$copy: no sleep is left"
+        run_form "$BASH32" "$GUARD" ". '$SCRIPT_DIR/../$copy/bounded-run.sh'
+            bounded_run 0.3 sleep $secs || echo rc=\$?
+            bounded_run 0.3 sh -c 'trap \"\" TERM; exec sleep $secs' || echo rc=\$?
+            sleep 0.2; $count"
+        assert_equals "rc=124"$'\n'"rc=124"$'\n'"CARRIED-ON" "$OUT" \
+            "$copy: a tool past the bound is stopped, also one that ignores TERM"
     done
 }
 

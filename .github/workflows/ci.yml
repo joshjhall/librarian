@@ -1100,8 +1100,9 @@ jobs:
   # one signal this job exists to produce. Scope is the probe, the python
   # port parity gate (whose contract is bash<->python byte equality — worth
   # confirming under a second userland, and the gate self-skips cleanly when its
-  # runtime is absent), and validate-harness-exit.sh. This is the only job that must
-  # run that suite's bash 3.2 cases: on Linux they skip (#1942).
+  # runtime is absent), validate-harness-exit.sh and validate-command-errexit.sh. This
+  # is the only job that must run the bash 3.2 cases of those two suites: on Linux they
+  # skip (#1942, #1950).
   #
   # WHY IT NOW BLOCKS (#947). It was non-blocking for its first stretch of life,
   # on the reasoning that a first BSD exposure must not red unrelated PRs. Both
