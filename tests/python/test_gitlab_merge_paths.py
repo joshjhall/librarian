@@ -330,6 +330,17 @@ def test_closing_unreadable(closing, kw):
     assert (rc, line, data) == (3, "", None) and err
 
 
+def test_closing_cannot_write(tmp_path, capsys):
+    rc, line, err = run(
+        capsys,
+        *("closing", "--sha", SHA, *PAGES, "--out", str(tmp_path / "gone" / "out")),
+        *("--mr", write(tmp_path, "mr", mr_doc())),
+        *("--commits", write(tmp_path, "c", [commit(SHA)])),
+        *("--issues", write(tmp_path, "i", [])),
+    )
+    assert (rc, line) == (3, "") and "cannot write the texts" in err
+
+
 def test_text_digest(tmp_path, capsys):
     def digest(doc):
         rc, line, _ = run(capsys, "text", write(tmp_path, "m", doc))
