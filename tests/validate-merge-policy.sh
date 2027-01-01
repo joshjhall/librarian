@@ -475,13 +475,91 @@ test_cannot_tell() {
     done
 }
 
+# --- without a clone (#1898) ------------------------------------------------------
+
+# no_clone CMD [ARG…] — run it outside any repo, on $SANDBOX/list.toml.
+no_clone() {
+    local cmd="$1"
+    shift
+    RC=0
+    OUT="$(cd "$SANDBOX" && "$MP" "$cmd" --toml "$SANDBOX/list.toml" "$@" 2>"$SANDBOX/err")" || RC=$?
+    ERR="$(command cat "$SANDBOX/err")"
+}
+# match TOML PATH… — match those paths with that librarian.toml (printf %b).
+match() {
+    command printf '%b' "$1" >"$SANDBOX/list.toml"
+    shift
+    : >"$SANDBOX/paths"
+    [ "$#" -eq 0 ] || command printf '%s\0' "$@" >"$SANDBOX/paths"
+    no_clone match --paths "$SANDBOX/paths"
+}
+
+# The same list and the same change must get the same answer from both.
+test_match_agrees_with_check() {
+    local list want rc
+    for list in '"/gate.sh"' '"*.SH"' '"/lib/"' '"/none"' '"/lib/?.txt", "/gate.sh"' '"odd name"' ''; do
+        base "$(paths "$list")" gate.sh lib/a.txt other 'odd name'
+        put gate.sh 1
+        put lib/a.txt 1
+        put 'odd name' 1
+        put librarian.toml 'schema_version = 1'
+        commit
+        check
+        want="$OUT"
+        rc="$RC"
+        match "$(paths "$list")" gate.sh lib/a.txt 'odd name' librarian.toml gate.sh
+        assert_exit "$rc" "$RC" "match exits as check does: [$list]"
+        assert_equals "$want" "$OUT" "match answers as check does: [$list]"
+    done
+}
+
+test_match() {
+    match "$(paths '"/vendor/"')" vendor/
+    assert_equals "1 human_merge=true matched=1 path=vendor/" "$RC ${OUT//$'\n'/ }" "a submodule, as a directory"
+    match "$(paths '"/x"')"
+    assert_equals "0 human_merge=false matched=0" "$RC ${OUT//$'\n'/ }" "nothing changed"
+    match "$(paths '"/x"')" ':(top)x' $'a\nb'
+    assert_equals "0 human_merge=false matched=0" "$RC ${OUT//$'\n'/ }" "odd names"
+    match 'garbage\n' x
+    cannot_tell 4 "an unusable file" "unusable"
+    match "$(paths '"!x"')" x
+    cannot_tell 4 "a bad pattern" "not a usable pattern"
+    match "$(paths '"/x"')" a "" b
+    cannot_tell 4 "an empty path" "has an empty one"
+    command printf 'a\0x' >"$SANDBOX/paths"
+    no_clone match --paths "$SANDBOX/paths"
+    cannot_tell 4 "a list that was cut short" "does not end with a NUL"
+    no_clone match --paths "$SANDBOX/gone"
+    cannot_tell 4 "no list of paths" "cannot read"
+}
+
+test_patterns() {
+    local want list
+    for want in 0: '1:"/x"' '2:"/x", "y"'; do
+        list="${want#*:}"
+        command printf '%b' "$(paths "$list")" >"$SANDBOX/list.toml"
+        no_clone patterns
+        assert_equals "0 patterns=${want%%:*}" "$RC $OUT" "patterns: [$list]"
+    done
+    command printf 'schema_version = 1\n' >"$SANDBOX/list.toml"
+    no_clone patterns
+    assert_equals "0 patterns=0" "$RC $OUT" "patterns: no key"
+    command printf '%b' "$(paths '"/x", "#y"')" >"$SANDBOX/list.toml"
+    no_clone patterns
+    cannot_tell 4 "patterns: a bad one" "not a usable pattern"
+    command rm "$SANDBOX/list.toml"
+    no_clone patterns
+    cannot_tell 4 "patterns: no file" "cannot read"
+}
+
 test_usage() {
     local sha=0123456789abcdef0123456789abcdef01234567 args
     base ""
     for args in "" "chk" "check" "check --head $sha" "check --base origin/main" "check --head abc --base origin/main" \
         "check --head $sha --base -x" "check --head $sha --base main" "check --head $sha --base HEAD~1" \
         "check --head $sha --base $sha" "check --head $sha --base feature/x" "check --head $sha --base origin/" \
-        "check --head $sha --base origin/main --approved"; do
+        "check --head $sha --base origin/main --approved" "check --toml x" "match" "match --toml x" \
+        "match --paths x" "match --toml x --base origin/main" "patterns" "patterns --toml x --paths y"; do
         RC=0
         # shellcheck disable=SC2086
         (cd "$REPO" && "$MP" $args) >/dev/null 2>&1 || RC=$?
@@ -630,6 +708,9 @@ run_test test_letter_case_trial "letter case: every small pattern"
 run_test test_a_long_list_is_cut "a long list of paths"
 run_test test_hostile_settings "the host's git settings change nothing"
 run_test test_cannot_tell "what cannot be told is not 'free'"
+run_test test_match_agrees_with_check "match gives the answer of check"
+run_test test_match "match: what it reads and refuses"
+run_test test_patterns "patterns: how many entries the list has"
 run_test test_usage "usage errors"
 run_test test_drift "drift from GitHub's rules is a warning"
 run_test test_drift_usage "drift: usage errors"

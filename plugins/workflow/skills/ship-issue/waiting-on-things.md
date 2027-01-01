@@ -112,8 +112,12 @@ unless you run from a checkout on the same instance.
   **It merges**, so get the approval your level requires for every MR in the file
   before you run it.
   Each MR ends as `merged`, `skipped-red`, `skipped-blocked` (green, but it needs
-  a person or a new commit: a conflict, a rebase, an approval, CI that was skipped), `head-moved` or
-  `closed`. A `head-moved` line with `merge_sha=` was merged at a commit you did
+  a person or a new commit: a conflict, a rebase, an approval, CI that was skipped),
+  `human-merge`, `head-moved` or `closed`.
+  `human-merge` changes a path that its target branch reserves in
+  `review.human_merge_paths`: leave it open, and give the user its `paths=`. Do the same
+  for `detail=human-merge-unknown:…`, where nobody could tell. No flag overrides either.
+  A `head-moved` line with `merge_sha=` was merged at a commit you did
   not review: check it by hand. The merge is pinned to the expected sha, so GitLab refuses a head
   that moved. An MR that does not target the default branch is `skipped-blocked`
   unless you pass `--any-target`. Merged-results pipelines built from the expected

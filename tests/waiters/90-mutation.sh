@@ -12,7 +12,7 @@
 #
 # Sourced, not executed: dispatched by tests/validate-waiters.sh.
 
-WF_TOOL_ERROR_SETS="wait_merged_tool_error_cases wait_container_tool_error_cases wait_http_tool_error_cases wait_cmd_tool_error_cases merge_batch_tool_error_cases merged_batch_tool_error_cases"
+WF_TOOL_ERROR_SETS="wait_merged_tool_error_cases wait_container_tool_error_cases wait_http_tool_error_cases wait_cmd_tool_error_cases merge_batch_tool_error_cases human_merge_tool_error_cases merged_batch_tool_error_cases"
 WF_REDUCER_ERROR_SETS="wait_merged_reducer_error_cases wait_container_reducer_error_cases"
 WF_REDUCERS="github-runs.py container-health.py"
 
@@ -94,4 +94,21 @@ test_mutation_unpinned_merge() {
     assert_exit 99 "$RC" "an unpinned merge call is one the stub refuses"
     assert_contains "$(mg_calls)" "/merge --method PUT --field" "and it was the merge call that lost its pin"
     assert_not_contains "$OUT" "state=merged" "so the merged case cannot pass"
+}
+
+# #1898: a merge that skips the reserved-path check must fail the suite.
+test_mutation_no_human_merge_check() {
+    local m="$WF_SB/mutant-human"
+    mutant_copy "$m"
+    command sed 's/policy_mr "\$i" "\$target" || //' \
+        "$WF_SCRIPTS/merge-when-green.sh" >"$m/merge-when-green.sh"
+    ! command cmp -s "$WF_SCRIPTS/merge-when-green.sh" "$m/merge-when-green.sh" || {
+        _fail "the human-merge mutation did not apply — update the mutation"
+        return
+    }
+    # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
+    local WAITERS="$m"
+    mh_reserved
+    assert_exit 0 "$RC" "without the check the reserved MR merges"
+    assert_contains "$(mg_calls)" "--method PUT" "so the held case cannot pass"
 }

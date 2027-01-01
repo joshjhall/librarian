@@ -41,6 +41,20 @@ mg_open() {
     wfx "$(mg_shap "$2")" "[$(mg_pl "${1}1" "$2" "$3")]"
 }
 
+# mg_target BRANCH [ENTRY…] — the tip of a target branch (url-encoded) and its root
+# tree, which holds a README and each ENTRY (see mg_entry). Read before every merge (#1898).
+MG_TIP="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+MG_TREE_EP="glab api projects/grp%2Fapp/repository/tree?ref=$MG_TIP&per_page=100&page=1"
+mg_entry() { command printf '{"name":"%s","type":"blob","path":"%s","mode":"%s"}' "$1" "$1" "${2:-100644}"; }
+mg_target() {
+    local tree e
+    wfx "glab api projects/grp%2Fapp/repository/branches/$1" "{\"name\":\"x\",\"commit\":{\"id\":\"$MG_TIP\"}}"
+    shift
+    tree="$(mg_entry README)"
+    for e in "$@"; do tree="$tree,$e"; done
+    wfx "$MG_TREE_EP" "[$tree]"
+}
+
 # mg_file LINE… — the batch file.
 mg_file() { command printf '%s\n' "$@" >"$WF_FX/batch"; }
 
@@ -58,6 +72,7 @@ mg_ready() {
     mg_file "grp/app 7 $MG_SHA"
     # A default branch that needs url-encoding, on purpose.
     wfx "glab api projects/grp%2Fapp" '{"default_branch":"release/1"}'
+    mg_target release%2F1
     mg_open 7 "$MG_SHA" success
     wfx "$(mg_put 7 "$MG_SHA")" "$(mg_mr merged "$MG_SHA" not_open "$MG_LAND")"
 }
@@ -97,7 +112,7 @@ test_merge_batch_merged() {
     assert_contains "$OUT" "project=grp/app mr=7 sha=$MG_SHA state=merged merge_sha=$MG_LAND detail=merged-by-this-run" \
         "one line names the MR, the pin and the landed commit"
     assert_equals pass "$(val result)" "result=pass"
-    assert_equals "summary=batch total=1 waiting=0 merged=1 skipped_red=0 skipped_blocked=0 head_moved=0 closed=0" \
+    assert_equals "summary=batch total=1 waiting=0 merged=1 skipped_red=0 skipped_blocked=0 human_merge=0 head_moved=0 closed=0" \
         "$(command printf '%s\n' "$OUT" | command tail -n 1)" "the summary is the last line"
     assert_contains "$(mg_calls)" "sha=$MG_SHA --field should_remove_source_branch=false" \
         "the merge is pinned and keeps the source branch"
@@ -130,6 +145,7 @@ test_merge_batch_other_target() {
     assert_exit 1 "$RC" "the sha pin does not cover a retarget -> 1"
     assert_contains "$OUT" "state=skipped-blocked detail=target-branch:prod" "it names the target"
     assert_not_contains "$(mg_calls)" "--method PUT" "not merged"
+    mg_target prod
     run_mg --any-target
     assert_exit 0 "$RC" "--any-target merges it: $ERR"
 }
