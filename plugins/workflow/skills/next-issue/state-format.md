@@ -202,7 +202,8 @@ Follow commit conventions from the `git-workflow` skill:
 
 - Conventional commit prefix: `feat:`, `fix:`, `chore:`, `docs:`, `test:`,
   `refactor:`
-- Include `Closes #{N}` in the commit body
+- Include `Closes #{N}` in the commit body, or `Refs #{N}` where the repo forbids closing
+  keywords (`ship-issue/closing-keywords.md`)
 - Keep subject under 72 characters, imperative mood
 
 ### development-workflow
@@ -219,7 +220,8 @@ For `effort/trivial` and `effort/small` issues, a brief inline plan suffices.
 ### Commit Message for Issue Closure
 
 **CRITICAL**: Every commit MUST include `Closes #{N}` in the body. Without
-this, the issue will not auto-close when the PR is merged.
+this, the issue will not auto-close when the PR is merged. The exception is a repo that
+sets `merge.closing_keywords = "forbid"`: there it is `Refs #{N}`, and must not be `Closes`.
 
 ```text
 {type}({scope}): {description}
@@ -233,4 +235,4 @@ Where `{type}` matches the branch prefix (`fix` → `fix:`, `feature` → `feat:
 `refactor` → `refactor:`, etc.).
 
 **Verification**: After committing, run `git log -1 --format=%B` to confirm
-the `Closes #{N}` line is present. If missing, amend to add it.
+that trailer is present: `Closes #{N}`, or `Refs #{N}` in such a repo. If missing, amend to add it.

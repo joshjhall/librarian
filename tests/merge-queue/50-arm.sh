@@ -174,6 +174,80 @@ test_arm_refuses_a_human_merge_path() {
     assert_exit 2 "$rc" "--base is required"
 }
 
+# #1911: under merge.closing_keywords = "forbid", an arm that would close an issue stops
+# before the forge is asked to merge.
+test_arm_refuses_a_closing_keyword() {
+    local out rc head want
+    arm_repo 'schema_version = 1\n[merge]\nclosing_keywords = "forbid"\n'
+    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Closes #12'
+    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states armed
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+    assert_equals "1 closing-keywords" "$rc $(kv "$out" read_back)" "refused by name"
+    assert_contains "$out" "hit=commit ${head:0:12}: Closes #12" "names the commit"
+    assert_contains "$(command cat "$SB/arm.err")" "disarm it now" "reports an earlier arm"
+    assert_equals "true armed" "$(kv "$out" armed) $(kv "$out" state)" "and says that it is on"
+    assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "the forge is never asked to merge"
+
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states unarmed
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+    assert_equals "1 closing-keywords false unarmed" \
+        "$rc $(kv "$out" read_back) $(kv "$out" armed) $(kv "$out" state)" "refused when nothing was armed"
+    assert_not_contains "$(command cat "$SB/arm.err")" "disarm it now" "and there is nothing to disarm"
+
+    # It has merged, so there is nothing to refuse. A squash leaves the branch's commits
+    # off the base, so the keyword is still found.
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states merged
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+    assert_equals "0 true merged" "$rc $(kv "$out" armed) $(kv "$out" mode)" "a PR that has merged already is not refused"
+    assert_contains "$(command cat "$SB/arm.err")" "may have closed an issue" "but the caller is told"
+    assert_contains "$out" "hit=commit ${head:0:12}: Closes #12" "and by what"
+
+    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Refs #12'
+    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states armed
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head")" || rc=$?
+    assert_equals "0 true" "$rc $(kv "$out" armed)" "Refs arms"
+
+    # A PR that cannot be read is not one without keywords.
+    reset_logs
+    printf 'not json\n' >"$SB/gh_pr_json"
+    arm_states unarmed
+    rc=0
+    mq_arm 7 --platform github --head "$head" >/dev/null 2>"$SB/arm.err" || rc=$?
+    assert_exit 3 "$rc" "an unreadable PR"
+    assert_contains "$(command cat "$SB/arm.err")" "cannot tell whether merging #7 closes an issue" "and arm is what stops"
+    assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "nor is the forge asked to merge then"
+
+    # The base has all of the branch, so there is no commit to check. That is fine only
+    # when the PR has merged.
+    command git -C "$ARM_REPO" update-ref refs/remotes/origin/main HEAD
+    for want in "merged 0 merged" "unarmed 3 "; do
+        reset_logs
+        printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+        arm_states "${want%% *}"
+        rc=0
+        out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+        assert_equals "${want#* }" "$rc $(kv "$out" mode)" "nothing left to merge, and the PR is ${want%% *}"
+        assert_not_contains "$(command cat "$SB/arm.err")" "may have closed an issue" "no keyword was found (${want%% *})"
+        assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "and the forge is not asked to merge it"
+    done
+    command rm -f "$SB/gh_pr_json"
+    arm_repo
+}
+
 # #1603: asked before pushing to a PR the forge may merge on its own.
 test_armed_reads_queue_and_auto_merge() {
     local s out rc

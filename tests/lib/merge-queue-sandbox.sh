@@ -60,7 +60,7 @@ printf '%s\n' "$*" >>"$sb/gh.log"
 # gh >= 2.106 hints on stderr even on success; no parse may read it (#1302).
 printf 'hint: use this instead of polling:\n    gh event listen --resource x\n' >&2
 GH_PR_VIEW_FIELDS=" additions assignees author autoMergeRequest baseRefName baseRefOid body changedFiles closed closedAt closingIssuesReferences comments commits createdAt deletions files fullDatabaseId headRefName headRefOid headRepository headRepositoryOwner id isCrossRepository isDraft labels latestReviews maintainerCanModify mergeCommit mergeStateStatus mergeable mergedAt mergedBy milestone number potentialMergeCommit projectCards projectItems reactionGroups reviewDecision reviewRequests reviews state statusCheckRollup title updatedAt url "
-jqexpr=""
+jqexpr="."
 fields=""
 prev=""
 for a in "$@"; do
@@ -159,6 +159,8 @@ serve() {
     cat "$2"
 }
 case "$1 $2" in
+    # An empty list has no fields to check.
+    "api projects/:id/merge_requests/"*/closes_issues) echo '[]' ;;
     "api projects/:id/merge_requests/"*)
         "$sb/bin/_pop" "$sb/glab_mr" >"$sb/glab_mr.served" || exit 1
         serve "$2" "$sb/glab_mr.served"

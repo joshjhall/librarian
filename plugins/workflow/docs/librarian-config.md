@@ -86,6 +86,7 @@ as written for a newer librarian.
 | `merge.unknown_polls` | int:0-1000 | system | `MERGE_QUEUE_UNKNOWN_POLLS` | `3` | Extra reads while GitHub has not yet computed whether a PR can merge |
 | `merge.unknown_sleep` | int:0-86400 | system | `MERGE_QUEUE_UNKNOWN_SLEEP` | `3` | Seconds between those reads |
 | `merge.method` | enum:squash,merge,rebase | repo | none | none | How a PR is merged. Checked against what the forge allows, and a mismatch stops the merge. Unset means squash on GitHub and each MR's own setting on GitLab. Read from the PR's base branch |
+| `merge.closing_keywords` | enum:allow,forbid | repo | none | none | Whether a merge may close issues through a keyword such as `Closes #12`. `forbid` stops a merge that would. Unset means `allow`. Read from the PR's base branch |
 | `merge.timeout` | int:1-86400 | system | `LIBRARIAN_MERGE_TIMEOUT` | `120` | Limit in seconds on one merge call of `merge-when-green.sh` |
 | `ci_wait.timeout` | int:1-10080 | system | `LIBRARIAN_CI_WAIT_TIMEOUT` | `15` | Minutes to wait for CI before the wait is extended or put to a human |
 | `ci_wait.max_extensions` | int:0-1000 | system | `LIBRARIAN_CI_WAIT_MAX_EXTENSIONS` | `2` | Extra intervals of that length granted at L3 and L4 |
@@ -359,9 +360,10 @@ default_branch = "pr-only"
 
 [merge]
 method = "squash"
+closing_keywords = "forbid"
 ```
 
-`scripts/delivery-policy.sh` answers both questions, from the **base branch** as last
+`scripts/delivery-policy.sh` answers for the first two keys, from the **base branch** as last
 fetched, so a PR cannot loosen its own policy (#1386).
 
 | `commit.default_branch` | `/workflow:ship-issue` offers at L1-L2 | L3-L4 takes |
@@ -384,9 +386,32 @@ fetched, so a PR cannot loosen its own policy (#1386).
   checkout to read the keys from, and follows each MR's own setting. Nor do the keys stop
   a person who pushes by hand: a forge rule does that.
 - The branch prefix and the ref that branches fork from are `branch.prefix` and
-  `branch.base_ref`. No key says whether squash bodies may carry closing keywords (#1911).
+  `branch.base_ref`.
 
-This repo's own `bin/release.sh` obeys both keys too.
+This repo's own `bin/release.sh` obeys these two keys too.
+
+### Whether a merge closes issues
+
+`merge.closing_keywords` says whether words such as `Closes #12` may reach the default
+branch (#1911). `scripts/closing-keywords.sh` reads it from the base branch too.
+
+| Value | `/workflow:ship-issue` writes | A merge |
+| --- | --- | --- |
+| `allow`, or unset | `Closes #N` | is not checked, and closes the issue |
+| `forbid` | `Refs #N` | is refused while anything in it would close an issue, which stays open for a person to close |
+
+- Under `forbid` the check reads every commit of the branch, the PR's title and body, and
+  the forge's own list of issues that the merge closes. That covers every merge method,
+  a merge queue, an issue linked by hand, and a sentence that only mentions the keyword.
+- It runs before each push and each merge, and before auto-merge is turned on. The words
+  are those that GitHub or GitLab documents, so a GitLab project with its own closing
+  pattern is covered only through the forge's list for the MR.
+- A merged issue keeps `status/pr-pending`, so that `/workflow:next-issue` does not pick it
+  again. Whoever closes it removes the label.
+- **Not covered:** a person who merges by hand, `merge-when-green.sh` (#1931), this repo's
+  own `bin/release.sh`, whose commit and PR text name no issue, fixed text
+  in a GitLab squash template, a Jira key such as `Closes ABC-1` in a commit, and a PR whose
+  title, body or linked issues change after auto-merge is turned on.
 
 ## Moving from the YAML files
 

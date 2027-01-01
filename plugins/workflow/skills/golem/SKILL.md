@@ -284,8 +284,9 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
 - **No PR, because the repo allows only direct pushes (#1386):** two things are
   the evidence, here and for `--teardown N`: the issue is **closed** (the push closes it),
   and after `git fetch origin`, `git merge-base --is-ancestor feature/issue-N 'origin/{base}'`
-  exits `0`. A branch with no commits passes the second alone. Both hold: tear down as
-  above. Otherwise, such as after ship's commit-only fallback, `ExitWorktree` with `keep`,
+  exits `0`. Where `closing-keywords.sh policy` prints `trailer=Refs`, ship's comment naming
+  the pushed commit replaces the first. A branch with no commits passes the second alone.
+  Both hold: tear down as above. Otherwise, such as after ship's commit-only fallback, `ExitWorktree` with `keep`,
   remove nothing, and say so.
 
 - **L1–L2 (human merges later):** the PR is **not** merged, so do **not** remove
@@ -301,6 +302,9 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   > label** — the squash commit closes the issue, but nothing takes the label off
   > on its own (#654). If you finish by hand instead, that label removal is part
   > of the job.
+
+  Where the repo forbids closing keywords (#1911), say instead that the issue stays open,
+  and to close it and remove the label once the work is accepted.
 
 - **`--teardown N` re-entry:** verify the PR/branch actually **merged** before
   removing anything — key off the **merged PR / branch**, never the state file
@@ -330,6 +334,11 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   ```bash
   glab issue update {N} --unlabel "status/pr-pending"         # GitLab
   ```
+
+  **Where `closing-keywords.sh policy --base 'origin/{base}'` prints `trailer=Refs`**
+  (#1911), a merged issue is still open: keep its label, and do
+  `ship-issue/closing-keywords.md` § *After a merge under `Refs`* instead of this sweep.
+  On any exit but `0` the policy is unknown: keep the label, and report the message.
 
   **A batch golem** (`tracks.sh batch-scope N` names several members) needs the
   sweep on every member, then the check that each one closed:

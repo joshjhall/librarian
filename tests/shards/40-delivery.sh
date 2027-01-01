@@ -90,6 +90,9 @@ run_stage "human-merge paths" bash "$SCRIPT_DIR/validate-merge-policy.sh"
 # How work may reach the default branch, and how a PR is merged (#1386):
 # delivery-policy.sh, and that each delivery and merge site asks it. ~5s.
 run_stage "delivery routes and merge method" bash "$SCRIPT_DIR/validate-delivery-policy.sh"
+# Whether a merge may close an issue (#1911): closing-keywords.sh, and that each push
+# and merge site asks it. ~5s.
+run_stage "closing keywords policy" bash "$SCRIPT_DIR/validate-closing-keywords.sh"
 # The orchestrate train is the other merge path (#1616): review-scratch.sh evidence
 # finds the golem's last review cycle, and the protocol runs merge-ready.sh on the
 # exact head before every train merge. ~1s.

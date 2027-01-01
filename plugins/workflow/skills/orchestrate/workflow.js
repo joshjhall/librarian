@@ -59,7 +59,7 @@ export const meta = {
 //     prs: [{                 // the OPEN-PR set the orchestrator already enumerated
 //       number: number,       // PR / MR number
 //       branch: string,       // head branch (the golem's branch)
-//       issue:  number,       // linked issue number (from "Closes #N" in the PR body)
+//       issue:  number,       // linked issue number (from "Closes #N" or "Refs #N" in the PR body)
 //       golem?: string,       // golem id (agentNN / worktree label) — display + cache key only
 //       worktree?: string,    // poll+rebase only: the PR branch's resolved checkout path
 //                             //   (repo-relative or absolute), which the rebase-agent `cd`s into.

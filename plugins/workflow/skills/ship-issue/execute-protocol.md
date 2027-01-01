@@ -30,6 +30,11 @@ procedure in one file instead of breaking mid-sequence across two.
    fills it in), load `next-issue/batch-scope.md` first: each `Closes #{N}`, label
    change and issue comment below applies to **every** member.
 
+1. **Which trailer?** (#1911) Run
+   `<skill-base-dir>/../../scripts/closing-keywords.sh policy --base 'origin/{base}'`.
+   On `trailer=Refs`, load `closing-keywords.md`: write `Refs #{N}` wherever this file
+   says `Closes #{N}`, and run its check before each push. On any exit but `0`, do what that file says.
+
 1. **Stage and commit**. The commit message MUST include `Closes #{N}` in
    the body:
 
@@ -107,7 +112,8 @@ procedure in one file instead of breaking mid-sequence across two.
 
 ## Option 1 — Branch + PR: after the PR is open
 
-Continue here once `gh pr create` / `glab mr create` has opened the PR.
+Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
+`trailer=Refs`, first run `closing-keywords.md`'s check with `--pr`.
 
 1. **Monitor CI, run the multi-cycle review loop, and file deferred findings**
    — **Companion file**: `ci-review-protocol.md` in this skill directory carries
@@ -210,7 +216,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
      tree, so a failed local checkout can never strand the label swap (the exact
      half-finish issue #225 reports):
 
-     a. **Clear the in-flight status labels.** The merge has already landed by
+     a. **Clear the in-flight status labels.** Under `trailer=Refs` the issue stays
+     open: do `closing-keywords.md` § *After a merge under `Refs`* in place of a and b.
+     Otherwise the merge has already landed by
      the time this step runs, so the `Closes #{N}` in the PR body is closing the
      issue right now — do **NOT** add `status/pr-pending` here. That label means
      "a PR exists and is awaiting merge"; on this path the wait is already over,
@@ -339,6 +347,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR.
    does it for you on a golem run; finishing by hand means
    `gh issue edit {N} --remove-label "status/pr-pending"`
    (GitLab: `glab issue update {N} --unlabel "status/pr-pending"`).
+   {under `trailer=Refs`, say instead: the issue stays open; close it and remove the
+   label once you accept the work}
    {batch only: do that for every member, then run
    `tracks.sh check-closed {N} --wait 60`, which names any still open}
    ```
@@ -372,11 +382,11 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    that is not this issue's (or batch's): at L1–L2 confirm first, at L3–L4 do the
    fallback above
 
-1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
-   — for a batch, in the state file's `batch`, one such line and each label change
-   and comment below **per member** (`next-issue/batch-scope.md`)
+1. **Stage and commit** with the trailer in the body (do Option 1's *Which trailer?*
+   step first; same format) — for a batch, in the state file's `batch`, one such line and
+   each label change and comment below **per member** (`next-issue/batch-scope.md`)
 
-1. **Verify** the commit message includes `Closes #{N}`
+1. **Verify** the commit message includes that trailer: `Closes #{N}`, or `Refs #{N}`
 
 1. **Is this route still open?** `{base}` can have changed since Step 2.5. On any exit but
    `0`, or when `routes=` no longer lists `direct`, do the fallback above:
@@ -386,11 +396,17 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    <skill-base-dir>/../../scripts/delivery-policy.sh routes --base 'origin/{base}'
    ```
 
-1. **L3–L4: is a human needed?** (#1387) `{sha}` is the literal `git rev-parse HEAD`.
+1. **L3–L4: is a human needed?** (#1387) `{sha}`, here and below, is the literal `git rev-parse HEAD`.
    On any exit but `0`, do the fallback above with its message as the reason:
 
    ```bash
    <skill-base-dir>/../../scripts/merge-policy.sh check --head {sha} --base 'origin/{base}'
+   ```
+
+1. **May it close an issue?** (#1911) On any exit but `0`, do the fallback above:
+
+   ```bash
+   <skill-base-dir>/../../scripts/closing-keywords.sh check --head {sha} --base 'origin/{base}'
    ```
 
 1. **Push** the commit just checked, never with force. It must be the one that the clean
@@ -402,14 +418,16 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    ```
 
    Refused because `{base}` moved: `git fetch origin`, rebase onto `origin/{base}`, then
-   repeat Step 3.5 and both checks above with the new `{sha}`. Refused by a rule of the
+   repeat Step 3.5 and the checks above with the new `{sha}`. Refused by a rule of the
    forge: do the fallback.
 
    Same pre-push suite as Option 1's push, so the same rule: backgrounded, it is
    `golem-work.sh register bash "pre-push suite" --pid {pid}` then `finish {id}`
    (`golem/background-work.md`, #1203).
 
-1. **Remove `status/in-progress` label**:
+1. **Remove `status/in-progress` label**. Under `trailer=Refs` the push closes nothing:
+   do `closing-keywords.md` § *After a merge under `Refs`* here, then delete the state file
+   and skip the other steps:
 
    - GitHub: `gh issue edit {N} --remove-label "status/in-progress"`
    - GitLab: `glab issue update {N} --unlabel "status/in-progress"`
@@ -424,11 +442,11 @@ Proceed with the steps below only when the review ran and came back `clean`, and
 
 ## Option 3 — Commit only (no push)
 
-1. **Stage and commit** with `Closes #{N}` in the body (same format as Option 1)
-   — for a batch, in the state file's `batch`, one such line and each label change
-   and comment below **per member** (`next-issue/batch-scope.md`)
+1. **Stage and commit** with the trailer in the body (do Option 1's *Which trailer?*
+   step first; same format) — for a batch, in the state file's `batch`, one such line and
+   each label change and comment below **per member** (`next-issue/batch-scope.md`)
 
-1. **Verify** the commit message includes `Closes #{N}`
+1. **Verify** the commit message includes that trailer: `Closes #{N}`, or `Refs #{N}`
 
 1. **Do NOT push**
 

@@ -113,6 +113,26 @@ test_arm_gitlab_reads_merge_when_pipeline_succeeds() {
     assert_no_field_violations
 }
 
+# The remote is GitHub's, so only the platform that arm passes on makes "Implements" a
+# keyword and sends the read to glab (#1911).
+test_arm_gitlab_closing_keyword() {
+    glab_cases_runnable || return 0
+    local out rc=0 head
+    arm_repo 'schema_version = 1\n[merge]\nclosing_keywords = "forbid"\n'
+    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Implements #12'
+    command git -C "$ARM_REPO" remote add origin https://github.com/acme/widgets.git
+    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    reset_logs
+    printf '{"title":"t","description":"","state":"opened","merge_when_pipeline_succeeds":false}\n' >"$SB/glab_mr"
+    out="$(mq_arm 7 --platform gitlab --head "$head" 2>"$SB/arm.err")" || rc=$?
+    assert_equals "1 closing-keywords" "$rc $(kv "$out" read_back)" "refused by name"
+    assert_contains "$out" "hit=commit ${head:0:12}: Implements #12" "for a keyword that only GitLab has"
+    assert_equals 0 "$(command grep -c '^mr merge' "$SB/glab.log")" "GitLab is never asked to merge"
+    assert_equals "" "$(command cat "$SB/gh.log")" "and gh is never asked anything"
+    assert_no_field_violations
+    arm_repo
+}
+
 # #1386: squash is an option of the call; `merge` is refused for an MR that squashes.
 test_arm_gitlab_merge_method() {
     glab_cases_runnable || return 0

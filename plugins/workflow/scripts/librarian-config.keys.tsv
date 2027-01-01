@@ -47,6 +47,7 @@ merge.lock_wait	int:0-86400	system	MERGE_QUEUE_WAIT	300	Seconds one `merge-queue
 merge.unknown_polls	int:0-1000	system	MERGE_QUEUE_UNKNOWN_POLLS	3	Extra reads while GitHub has not yet computed whether a PR can merge
 merge.unknown_sleep	int:0-86400	system	MERGE_QUEUE_UNKNOWN_SLEEP	3	Seconds between those reads
 merge.method	enum:squash,merge,rebase	repo	-	-	How a PR is merged. Checked against what the forge allows, and a mismatch stops the merge. Unset means squash on GitHub and each MR's own setting on GitLab. Read from the PR's base branch
+merge.closing_keywords	enum:allow,forbid	repo	-	-	Whether a merge may close issues through a keyword such as `Closes #12`. `forbid` stops a merge that would. Unset means `allow`. Read from the PR's base branch
 merge.timeout	int:1-86400	system	LIBRARIAN_MERGE_TIMEOUT	120	Limit in seconds on one merge call of `merge-when-green.sh`
 ci_wait.timeout	int:1-10080	system	LIBRARIAN_CI_WAIT_TIMEOUT	15	Minutes to wait for CI before the wait is extended or put to a human
 ci_wait.max_extensions	int:0-1000	system	LIBRARIAN_CI_WAIT_MAX_EXTENSIONS	2	Extra intervals of that length granted at L3 and L4
