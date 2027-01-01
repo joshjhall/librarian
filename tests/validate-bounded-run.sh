@@ -123,6 +123,8 @@ run_fragment_test test_watcher_stopped_before_ready_is_bounded \
     "a watcher stopped before \$ready neither spins nor holds the caller (#1508)"
 run_fragment_test test_odd_bound_spellings_still_cap_the_wait \
     "fractional and zero-padded bounds still reach the poll budget (#1508)"
+run_fragment_test test_signalling_a_gone_watcher_does_not_end_the_caller \
+    "a watcher that is already gone does not end a set -e caller"
 run_fragment_test test_killed_watcher_is_not_announced \
     "a KILLed watcher is not announced on the caller's stderr (#1627)"
 run_fragment_test test_subject_wait_keeps_the_callers_stderr \

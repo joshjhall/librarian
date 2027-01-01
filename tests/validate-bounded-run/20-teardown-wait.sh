@@ -141,6 +141,55 @@ STUB
     command rm -rf "$stub"
 }
 
+# The watcher can be gone before any teardown signal is sent: the TERM ends it before the
+# CONT, its bound elapses before the TERM, or something else ends it before the KILL. That
+# `kill` then fails, and it used to
+# end a caller that runs under `set -e`: 33 of 36 loops of 40 calls died under load. A
+# DEBUG trap holds the caller at the signal until the watcher is gone.
+#
+# MUTATION-VERIFIED: dropping the `|| :` from any of the three fails that signal's row.
+test_signalling_a_gone_watcher_does_not_end_the_caller() {
+    if ! have_outer_bound; then
+        skip_test "timeout(1) unavailable to bound the TEST itself"
+        return 0
+    fi
+    local dir row sig bound want out
+    dir="$(command mktemp -d)" || return 1
+    command cat >"$dir/case.sh" <<'CASE'
+source "$1"
+SIGNAL="$2"
+SEEN="$3"
+set -eT
+trap 'if [[ "$BASH_COMMAND" == *"kill -$SIGNAL \"\$watcher\""* ]]; then
+    [ "$SIGNAL" != KILL ] || kill -KILL "$watcher" 2>/dev/null
+    seen=alive
+    for i in {1..200}; do
+        kill -0 "$watcher" 2>/dev/null || { seen=dead; break; }
+        sleep 0.05
+    done
+    echo "$seen" >"$SEEN"
+elif [ "$SIGNAL" = KILL ] && [ "$BASHPID" != "$$" ] && [ "$BASH_COMMAND" = "s=\$!" ]; then
+    kill -STOP "$BASHPID"
+fi' DEBUG
+trap 'echo "rc=$?"; exit 0' EXIT # outer_bound reads an exit of 124 as its own timeout
+bounded_run "$4" true
+CASE
+    # <signal>:<bound>:<status>. At the TERM only the bound can have ended the watcher,
+    # so that call reports a timeout. The KILL is sent only to a watcher that never got
+    # ready, so that row stops it first.
+    for row in CONT:5:0 TERM:1:124 KILL:0:0; do
+        IFS=: read -r sig bound want <<<"$row"
+        # Singling out the watcher needs BASHPID, which bash 3.2 lacks.
+        [ "$sig" != KILL ] || have_bashpid || continue
+        : >"$dir/seen"
+        out="$(outer_bound 30 "source '$dir/case.sh' '$BR' $sig '$dir/seen' $bound")"
+        assert_equals "dead" "$(command cat "$dir/seen")" \
+            "staging [$sig]: the watcher was gone before the signal (got: $out)"
+        assert_equals "rc=$want" "$out" "[$sig] the caller gets bounded_run's status"
+    done
+    command rm -rf "$dir"
+}
+
 # Bash announces a job killed by a signal ("line N: PID Killed ...") when it next
 # cleans up its job table. A functrace DEBUG trap makes it do that after every
 # command, so a watcher already dead when its `wait` started used to be announced
