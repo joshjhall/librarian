@@ -717,7 +717,7 @@ test_legacy_ownership_reads_only_the_named_repo() {
     assert_true "[ -d '$LEGACY/golem-104' ]" "the dir survives a partial clone's teardown"
     # Control: without the guard the same query does fetch the blob.
     new="$(g -C "${REPO_A:?}" rev-parse HEAD:f.txt)"
-    assert_true "g -C '$partial' cat-file -e '$new^{blob}'" "the fixture can lazy-fetch"
+    assert_true "g -C '${partial:?}' cat-file -e '$new^{blob}'" "the fixture can lazy-fetch"
 }
 
 test_an_unusable_repo_key_fails_loud() {

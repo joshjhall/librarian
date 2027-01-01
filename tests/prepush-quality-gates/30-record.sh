@@ -109,6 +109,7 @@ test_only_branches_are_recorded() {
     push_hook rec "$STUB" "refs/tags/v1 $C4 refs/tags/v1 $ZERO40
 "
     assert_equals "0" "$HOOK_RC" "a tag push passes"
+    : "${BARE:?}" # inside $(…) it would only empty the output, which is what the next line expects
     assert_equals "" "$(env "${GIT_SCRUB[@]/#/-u}" git -C "${BARE:?}" for-each-ref refs/prepush)" "and records nothing"
 }
 

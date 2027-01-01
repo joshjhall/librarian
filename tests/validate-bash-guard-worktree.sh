@@ -435,7 +435,7 @@ test_failopen_chain_poisoned_by_earlier_var() {
     # successful capture rather than merely be set by the last one), and an
     # off-by-one that only poisoned on the final operand would pass the sibling
     # test while failing this one (#662 review cycle 4).
-    run_guard "$MAIN_DIR" 'git -C "${var:?}" -C .worktrees/issue-1 reset --hard'
+    run_guard "$MAIN_DIR" 'git -C "$var" -C .worktrees/issue-1 reset --hard' # lint-allow-unguarded-sandbox: text for the guard to classify, never run
     assert_equals "allow" "$(decision "$GUARD_OUT")" \
         "an unresolvable EARLIER \`-C\` still poisons the chain (flag survives a later literal)"
 }
@@ -457,7 +457,7 @@ test_all_three_verbs_share_target_resolution() {
         run_guard "$MAIN_DIR" "git -C $WT_DIR $v"
         assert_equals "deny" "$(decision "$GUARD_OUT")" \
             "\`git $v\` into a peer worktree is DENIED (shares target resolution)"
-        run_guard "$MAIN_DIR" "git -C a/b -C \"\$var\" $v"
+        run_guard "$MAIN_DIR" "git -C a/b -C \"\$var\" $v" # lint-allow-unguarded-sandbox: text for the guard to classify, never run
         assert_equals "allow" "$(decision "$GUARD_OUT")" \
             "\`git $v\` honors the poisoned chain (shares target resolution)"
         run_guard "$WT_DIR" "git $v"
@@ -657,7 +657,8 @@ test_failopen_unresolvable_dashC_var() {
     # The `-C` side of the same gap — pinned separately because `-C` and `cd`
     # capture through DIFFERENT code paths (the git global-option scanner vs the
     # segment-head case), so a fix to one does not imply the other.
-    assert_decision "$MAIN_DIR" 'wt=/x; git -C "${wt:?}" reset --hard' allow \
+    local text='wt=/x; git -C "$wt" reset --hard' # lint-allow-unguarded-sandbox: text for the guard to classify, never run
+    assert_decision "$MAIN_DIR" "$text" allow \
         "an unresolvable \`-C \$var\` falls back to cwd (documented gap, allow)"
 }
 test_failopen_unresolvable_dashC_cmdsubst() {

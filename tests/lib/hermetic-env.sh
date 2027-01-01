@@ -43,8 +43,9 @@ export GIT_ALLOW_PROTOCOL=file
 
 # Refuse an empty `cd` (#1926). `cd ""` succeeds and stays where it is, so
 # `(cd "$sb" && release)` with an empty $sb runs in the real checkout; that is how
-# #1386 made two stray release commits. A bare `cd` is an unquoted empty path, and
-# would go to $HOME. Both stop the shell they run in, whatever follows.
+# #1386 made two stray release commits. A `cd` with no path, or with options only, is
+# an unquoted empty path, and would go to $HOME. Each stops the shell it runs in,
+# whatever follows.
 #
 # Callers often discard a subshell's status, so a refusal there is also written to
 # $CD_REFUSED, which run_test and generate_report turn into a failure. `$$` is the
@@ -56,12 +57,18 @@ export GIT_ALLOW_PROTOCOL=file
 CD_REFUSED="${TMPDIR:-/tmp}/librarian-cd-refused.$$"
 command rm -f "$CD_REFUSED"
 cd() {
-    local _arg _empty=""
-    [ "$#" -gt 0 ] || _empty=1
+    local _arg _path=""
     for _arg in "$@"; do
-        [ -n "$_arg" ] || _empty=1
+        case "$_arg" in
+            "")
+                _path=""
+                break
+                ;;
+            -?*) ;; # an option or `--`; a lone `-` is a path
+            *) _path="$_arg" ;;
+        esac
     done
-    if [ -n "$_empty" ]; then
+    if [ -z "$_path" ]; then
         _arg="refused cd to an empty path at ${BASH_SOURCE[1]:-?}:${BASH_LINENO[0]:-?}"
         printf '%s\n' "$_arg" >&2
         [ "$BASH_SUBSHELL" -eq 0 ] || printf '%s\n' "$_arg" >>"$CD_REFUSED"

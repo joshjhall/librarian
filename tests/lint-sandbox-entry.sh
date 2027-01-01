@@ -8,15 +8,16 @@
 #   - everything that function cannot reach spells the path `"${x:?}"`.
 #
 # The scan reports each site with neither guard:
-#   1. `-C "$x"`, for git and for any wrapper around it;
+#   1. `-C "$x"`, for git and for any wrapper around it. An unquoted empty one takes
+#      the next word as its path and fails, so it is not reported;
 #   2. `cd "$x"` or `cd $x` where the harness function is absent: a file that never
 #      loads the harness, a library or fragment such a file names, or the body of a
-#      `-c '…'` string, which another shell runs;
+#      `-c` string, which another shell runs;
 #   3. `command cd` or `builtin cd` on a path like that, which skips the function.
 #
-# Only a path that is nothing but the variable counts: an empty "$x/sub" is "/sub",
-# which is not the checkout. $REPO_ROOT, $PROJECT_ROOT and $SCRIPT_DIR are the
-# checkout by design.
+# Only a path that is nothing but one expansion counts, in any quotes and with any
+# operator but `:?`: an empty "$x/sub" is "/sub", which is not the checkout.
+# $REPO_ROOT, $PROJECT_ROOT and $SCRIPT_DIR are the checkout by design.
 #
 # Not seen: a script a test writes to a file and then runs, and a path from a
 # command substitution.
@@ -53,26 +54,36 @@ scan_files() {
     function report() {
         if ($0 !~ /# lint-allow-unguarded-sandbox: *[^ ]/) print "bad\t" FILENAME ":" FNR ": " $0
     }
-    # The variable at the start of TEXT when it is the whole path, else "".
-    function whole_variable(text,    name) {
-        if (match(text, /^"[$]([{][A-Za-z0-9_]+[}]|[A-Za-z0-9_]+)"/)) return substr(text, 1, RLENGTH)
-        if (match(text, /^[$]([{][A-Za-z0-9_]+[}]|[A-Za-z0-9_]+)/)) {
-            name = substr(text, 1, RLENGTH)
-            if (substr(text, RLENGTH + 1) ~ /^([ \t;&|)]|$)/) return name
-        }
-        return ""
+    # The opening quote of TEXT: a double or single one, an escaped double, or "".
+    function opening(text) {
+        return match(text, /^(\\"|"|\047)/) ? substr(text, 1, RLENGTH) : ""
+    }
+    function guarded(text) { return text ~ /^(\\"|"|\047)?\\?[$][{][A-Za-z0-9_]+(\[[^]]*\])?:[?]/ }
+    # The expansion at the start of TEXT when it is the whole path and can be empty,
+    # else "".
+    function whole_variable(text,    quote, name) {
+        if (guarded(text)) return ""
+        quote = opening(text)
+        text = substr(text, length(quote) + 1)
+        if (!match(text, /^\\?[$]([A-Za-z0-9_]+|[{][^{}"\047]*[}])/)) return ""
+        name = substr(text, 1, RLENGTH)
+        text = substr(text, RLENGTH + 1)
+        if (quote != "") return substr(text, 1, length(quote)) == quote ? name : ""
+        return text ~ /^([ \t;&|)"\047]|$)/ ? name : ""
     }
     function quotes(text) { return gsub(/\047/, "", text) }
-    FNR == 1 { in_string = 0 }
+    FNR == 1 { in_string = "" }
+    # The rest of the line is inside a double-quoted `-c` string.
+    BEGIN { open_double = "-[a-z]*c +\"([^\"\\\\]|\\\\.)*$" }
     /^[ \t]*#/ { next }
     {
         text = $0
-        while (match(text, /(^|[^A-Za-z0-9_-])-C +"[$][^"]*"/)) {
-            token = substr(text, RSTART, RLENGTH)
+        while (match(text, /(^|[^A-Za-z0-9_-])-C +/)) {
             text = substr(text, RSTART + RLENGTH)
-            sub(/^.*-C +/, "", token)
-            if (token ~ /^"[$][{][A-Za-z0-9_]+:[?][^}]*[}]"$/) print "ok"
-            else if (whole_variable(token) != "" && !fixed_root(token)) report()
+            if (opening(text) == "") continue
+            path = whole_variable(text)
+            if (guarded(text)) print "ok"
+            else if (path != "" && !fixed_root(path)) report()
         }
 
         text = $0
@@ -83,13 +94,15 @@ scan_files() {
             text = substr(text, RSTART + RLENGTH)
             path = whole_variable(text)
             if (path == "" || fixed_root(path)) continue
-            other_shell = in_string || (before ~ /-[a-z]*c +\047/ && quotes(before) % 2)
+            other_shell = in_string != "" || before ~ open_double || (before ~ /-[a-z]*c +\047/ && quotes(before) % 2)
             if (!harness || other_shell || before ~ /(command|builtin) *$/) report()
         }
 
         # A `-c` string that opens at the end of a line runs to the next quote.
-        if (in_string) { if ($0 ~ /\047/) in_string = 0 }
-        else if ($0 ~ /-[a-z]*c +\047[^\047]*$/) in_string = 1
+        if (in_string == "single") { if ($0 ~ /\047/) in_string = "" }
+        else if (in_string == "double") { if ($0 ~ /(^|[^\\])"/) in_string = "" }
+        else if ($0 ~ /-[a-z]*c +\047[^\047]*$/) in_string = "single"
+        else if ($0 ~ open_double) in_string = "double"
     }
     ' "$@"
 }
@@ -159,7 +172,7 @@ verdict() {
 
 # Fixtures write @ for $, so this file does not trip its own scan.
 test_scan_fires() {
-    local text
+    local text nl=$'\n'
     while IFS= read -r text; do
         text="${text//@/$}"
         assert_equals "bad" "$(verdict 1 "$text")" "flagged in a suite: $text"
@@ -174,9 +187,20 @@ git -C "@sb" log # lint-allow-unguarded-sandbox:
 (builtin cd -- "@sb" && run)
 bash -c 'cd "@1" && run' _ "@sb"
 env X=1 "@BASH" -ec 'true; cd @1; run' _ "@sb"
+assert_true "g -C '@sb' cat-file -e x"
+bash -c "git -C \"@sb\" log"
+bash -c "git -C \"\@1\" log" _ "@sb"
+git -C "@{sb:-}" log
+git -C "@{sb%/}" log
+git -C "@{dirs[0]}" log
+bash -c "cd '@sb' && run"
+bash -c "cd \"@sb\" && run"
+bash -c "true; cd @sb"
 EOT
-    text="bash -c '"$'\n'"    cd \"\$1\" && run"$'\n'"' _ x"
-    assert_equals "bad" "$(verdict 1 "$text")" "flagged on a later line of a -c string"
+    for text in "bash -c '|    cd \"@1\" && run|' _ x" "bash -c \"|    cd '@sb' && run|\""; do
+        text="${text//@/$}"
+        assert_equals "bad" "$(verdict 1 "${text//|/$nl}")" "flagged on a later line: $text"
+    done
     while IFS= read -r text; do
         text="${text//@/$}"
         assert_equals "bad" "$(verdict 0 "$text")" "flagged without the harness: $text"
@@ -184,6 +208,7 @@ EOT
 (cd "@sb" && run)
 cd @sb || exit 1
     cd "@{sb}" &&
+(cd "@{sb:-}" && run)
 EOT
 }
 
@@ -196,6 +221,11 @@ test_scan_stays_quiet() {
 (cd "@sb" && run)
 git -C "@{sb:?}" commit
 git -C "@{1:?no sandbox}" commit
+git -C "@{dirs[0]:?}" commit
+assert_true "g -C '@{sb:?}' log"
+bash -c "cd '@{sb:?}' && run"
+bash -c "run" && cd "@sb"
+assert_true "(cd \"@sb\" && run)"
 git -C "@sb/sub" commit
 git -C "@REPO_ROOT" log
 # git -C "@sb" commit
@@ -255,6 +285,8 @@ test_guard_stops_the_command() {
 (cd $sb; : >ran) 2>/dev/null || true
 out="$(cd "$sb" && : >ran)" || rc=$?
 if (cd -- "$sb" && : >ran); then :; fi
+(cd -- $sb; : >ran) || true
+(cd -P $sb; : >ran) || true
 cd "$sb" || true; : >ran
 EOT
     suite ':' '(cd "$sb" && : >ran) || true'
