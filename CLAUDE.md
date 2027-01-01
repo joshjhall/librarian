@@ -147,8 +147,8 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   status, so the sandbox var is never assigned and the suite dies far away with
   `sb: unbound variable` — naming neither `env` nor the platform. It sat in **46
   test files** undetected because `run-all.sh` runs only on `ubuntu-latest`; the
-  lone `macos-latest` job (`bsd-probe`) runs just `probe-bsd-regex.sh` and
-  `validate-python-ports.sh`. Mark a deliberate exception
+  lone `macos-latest` job (`bsd-probe`) runs just `probe-bsd-regex.sh`,
+  `validate-python-ports.sh` and `validate-harness-exit.sh`. Mark a deliberate exception
   `# lint-allow-gnu-env: <reason>`.
   (5) Two more BSD splits found by the same sweep (#932), both **silent**:
   **`grep -q` inverts a match under `pipefail`** — `-q` exits on the first match,

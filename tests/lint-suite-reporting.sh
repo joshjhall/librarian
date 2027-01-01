@@ -32,7 +32,9 @@
 # per shell, so a later `trap` silently OVERWRITES whatever test_suite installed
 # — the guard would be disarmed across 40% of the corpus without a word,
 # reproducing the very failure mode it was added to close. A static rule has no
-# such hole and no runtime risk.
+# such hole and no runtime risk. run_test now takes over a suite's own EXIT trap
+# (#1942), which catches an abort on bash 3.2. A suite that sets none still needs this
+# rule.
 #
 # THE RULE, in two parts. For every file carrying a real `source .../harness.sh`
 # statement:

@@ -1097,10 +1097,11 @@ jobs:
   # userland, and the test scripts themselves are not held to the portability
   # rules they enforce on plugins/ — so a full leg would fail broadly on its own
   # GNU-isms, plus missing shellcheck/ruff/typos, and the noise would bury the
-  # one signal this job exists to produce. Scope is the probe plus the python
+  # one signal this job exists to produce. Scope is the probe, the python
   # port parity gate (whose contract is bash<->python byte equality — worth
   # confirming under a second userland, and the gate self-skips cleanly when its
-  # runtime is absent).
+  # runtime is absent), and validate-harness-exit.sh. This is the only job that must
+  # run that suite's bash 3.2 cases: on Linux they skip (#1942).
   #
   # WHY IT NOW BLOCKS (#947). It was non-blocking for its first stretch of life,
   # on the reasoning that a first BSD exposure must not red unrelated PRs. Both
@@ -1194,6 +1195,12 @@ jobs:
 
       - name: Python-port contract + bash parity
         run: bash tests/validate-python-ports.sh
+
+      # /bin/bash here is 3.2, the version with the false exit 0 (#1942).
+      - name: Aborted-suite exit code on bash 3.2
+        env:
+          LIBRARIAN_BASH32_REQUIRED: "1"
+        run: bash tests/validate-harness-exit.sh
 
   # Aggregating gate (issue #53). A skipped step does not fail its job, and a
   # skipped JOB reports neither success nor failure — so without this, a fork PR
