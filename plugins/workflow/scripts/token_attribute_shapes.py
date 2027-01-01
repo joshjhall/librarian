@@ -5,9 +5,9 @@ counting only the work before the pull request is opened, which is when a golem'
 context window fills up (#1080).
 
 Scope: one worktree per project directory named `...issue-<N>`, and only if a
-session there ran `gh pr create` or `glab mr create`. Everything before the first
-such call counts, over all the worktree's sessions, since a handoff splits one issue
-across several.
+session there ran `gh pr create`, `glab mr create`, or the `glab api` call that opens
+an MR. Everything before the first such call counts, over all the worktree's sessions,
+since a handoff splits one issue across several.
 
 --since/--until select whole WORKTREES, by when they opened their PR. The other
 reports select turns, but half a worktree would lower its per-worktree figure and
@@ -164,6 +164,7 @@ _SCAN_SCRIPT = re.compile(
     r"(^|/)(pre-review-gates\.sh|patterns\.(sh|py)|plan-lens\.sh|split-verify\.\w+)$"
 )
 _SKILL_DOC = re.compile(r"(^|/)(skills|agents)/.*\.md$")
+_SOURCE_BRANCH = re.compile(r"(-[fF]|--(raw-)?field=)?source_branch=")
 _CAPTURED = re.compile(r"(^|/)tool-results/|\.(log|output)$")
 
 
@@ -190,7 +191,24 @@ def opens_pr(command: str) -> bool:
             verb = _skip_flags(rest[1:], _FORGE_VALUES)[:1]
             if verb in (["create"], ["new"]):
                 return True
+        if words[0] == "glab" and rest[:1] == ["api"] and _creates_mr(rest[1:]):
+            return True
     return False
+
+
+def _creates_mr(args: list[str]) -> bool:
+    """Whether `glab api` arguments create a merge request (#1954).
+
+    A list of MRs has the same path, but sends no `source_branch`, or sends it as a
+    filter with an explicit GET.
+    """
+    for index, arg in enumerate(args):
+        method = "".join(args[index : index + 2]) if arg in ("-X", "--method") else arg
+        if method.replace("=", "").upper() in ("-XGET", "--METHODGET"):
+            return False
+    return any(a.endswith("/merge_requests") for a in args) and any(
+        _SOURCE_BRANCH.match(a) for a in args
+    )
 
 
 def _strip_prefixes(words: list[str]) -> list[str]:

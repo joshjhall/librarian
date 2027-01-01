@@ -102,14 +102,14 @@ test_yaml_only() {
 check_toml() {
     assert_equals "0:" "$RC:$ERR" "$1: read, and no notice"
     assert_equals "# tiering: librarian.toml" "${OUT%%$'\n'*}" "$1: the source is named"
-    assert_equals "Gate #1 it's" "$(value merge_gate_check)" "$1: a value with a # and a quote"
+    assert_equals "Gate #1" "$(value merge_gate_check)" "$1: a value with a #"
     assert_equals 'a "b"' "$(value auto_retry_job)" "$1: a value with double quotes"
     assert_equals "2" "$(value auto_retry_max_attempts)" "$1: an integer"
     assert_equals "ABSENT" "$(value full_run_workflow)" "$1: a key that is not set"
 }
 test_toml_only() {
     fresh
-    toml "[ci_tiering]\nmerge_gate_check = \"Gate #1 it's\"\nauto_retry_job = 'a \"b\"'\nauto_retry_max_attempts = 2\n"
+    toml "[ci_tiering]\nmerge_gate_check = \"Gate #1\"\nauto_retry_job = 'a \"b\"'\nauto_retry_max_attempts = 2\n"
     both check_toml
 }
 
@@ -173,7 +173,11 @@ test_both_kinds_of_quote_are_refused() {
     fi
 }
 
-# The skills put the gate's name in a command line, inside double quotes.
+check_single_quote() {
+    check_unusable "$1"
+    assert_contains "$ERR" "must not contain a quote" "$1: for the quote"
+}
+# The skills put the gate's name in a command line. Single quotes are the first guard (#1954).
 test_a_gate_name_cannot_carry_a_command() {
     local bad
     # shellcheck disable=SC2016  # the text is the point
@@ -185,6 +189,17 @@ test_a_gate_name_cannot_carry_a_command() {
         toml "[ci_tiering]\nmerge_gate_check = '$bad'\n"
         both check_unusable
     done
+    # A single quote would end the string that the recipes put the name in.
+    fresh
+    yaml "merge_gate_check: x'; id; '\n"
+    both check_single_quote
+    fresh
+    toml "[ci_tiering]\nmerge_gate_check = \"it's\"\n"
+    both check_single_quote
+    fresh
+    toml "[ci_tiering]\nauto_retry_job = \"Job #1 it's\"\n"
+    run 1 --checkout "$R"
+    assert_equals "0:Job #1 it's" "$RC:$(value auto_retry_job)" "another key may hold one"
     fresh
     yaml 'merge_gate_check: Gate \033[2J\n'
     both check_unusable

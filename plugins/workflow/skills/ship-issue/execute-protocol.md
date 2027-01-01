@@ -36,8 +36,8 @@ procedure in one file instead of breaking mid-sequence across two.
    On `trailer=Refs`, load `closing-keywords.md`: write `Refs #{N}` wherever this file
    says `Closes #{N}`, and run its check before each push. On any exit but `0`, do what that file says.
 
-1. **Stage and commit**. The commit message MUST include `Closes #{N}` in
-   the body:
+1. **Stage and commit**. Load `message-files.md`: the message goes in a file, never in
+   the command (#1954). It MUST include `Closes #{N}` in the body:
 
    ```text
    {type}({scope}): {description}
@@ -66,7 +66,7 @@ procedure in one file instead of breaking mid-sequence across two.
    template that hardcodes one.
 
 1. **Verify** the commit message: run `git log -1 --format=%B` and confirm
-   `Closes #{N}` is present. If missing, amend to add it.
+   `Closes #{N}` is present. If missing, amend to add it (`message-files.md`).
 
 1. **Push** the branch:
 
@@ -89,31 +89,30 @@ procedure in one file instead of breaking mid-sequence across two.
 
 1. **Create a PR** against the base just reviewed, which need not be the forge's default:
 
-   - GitHub:
+   Write the body to its file first (`message-files.md` § *The PR body*).
+
+   - GitHub, where the title is the subject of the branch's first commit:
 
      ```bash
-     gh pr create --base '{base}' --title "{type}({scope}): {description}" --body "$(cat <<'EOF'
-     ## Summary
-     - {what changed and why}
-
-     ## Test plan
-     - {how this was tested}
-
-     Closes #{N}
-     EOF
-     )"
+     gh pr create --base '{base}' --fill-first --body-file .claude/tmp/ship-body-{N}.md
      ```
 
-   - GitLab:
+   - GitLab, where `glab mr create` takes the title only as an argument. Write the title
+     file too. `{branch}` is the current branch; the `'` rule for `{base}` holds for it.
+     The output's `iid` is the MR number and `web_url` its address:
 
      ```bash
-     glab mr create --target-branch '{base}' --title "{type}({scope}): {description}" \
-       --description "## Summary\n- {what changed and why}\n\n## Test plan\n- {how this was tested}\n\nCloses #{N}"
+     glab api projects/:id/merge_requests -F title=@.claude/tmp/ship-title-{N}.txt \
+       -F description=@.claude/tmp/ship-body-{N}.md \
+       -f source_branch='{branch}' -f target_branch='{base}'
      ```
+
+   **Check the title** in the PR. If it is not the one you want, such as in a batch,
+   change it as `message-files.md` says.
 
 ## Option 1 — Branch + PR: after the PR is open
 
-Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
+Continue here once the PR or MR is open. Under
 `trailer=Refs`, first run `closing-keywords.md`'s check with `--pr`.
 
 1. **Monitor CI, run the multi-cycle review loop, and file deferred findings**
@@ -386,8 +385,9 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    fallback above
 
 1. **Stage and commit** with the trailer in the body (do Option 1's *Which trailer?*
-   step first; same format) — for a batch, in the state file's `batch`, one such line and
-   each label change and comment below **per member** (`next-issue/batch-scope.md`)
+   step first; same format, from a file as `message-files.md` says) — for a
+   batch, in the state file's `batch`, one such line and each label change and comment
+   below **per member** (`next-issue/batch-scope.md`)
 
 1. **Verify** the commit message includes that trailer: `Closes #{N}`, or `Refs #{N}`
 
@@ -447,8 +447,9 @@ Proceed with the steps below only when the review ran and came back `clean`, and
 ## Option 3 — Commit only (no push)
 
 1. **Stage and commit** with the trailer in the body (do Option 1's *Which trailer?*
-   step first; same format) — for a batch, in the state file's `batch`, one such line and
-   each label change and comment below **per member** (`next-issue/batch-scope.md`)
+   step first; same format, from a file as `message-files.md` says) — for a
+   batch, in the state file's `batch`, one such line and each label change and comment
+   below **per member** (`next-issue/batch-scope.md`)
 
 1. **Verify** the commit message includes that trailer: `Closes #{N}`, or `Refs #{N}`
 

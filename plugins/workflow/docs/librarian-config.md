@@ -448,7 +448,7 @@ stdout_is_output = ["src/cli.py"]
 - While a YAML file is there, the scripts that read it print one line on stderr that
   names its table. `tracks.sh`, `merge-ready.sh` and `lane.sh watch` do not.
 - A repo tiers its CI if any `ci_tiering` key is set, or if the YAML file exists.
-- `merge_gate_check` must not contain `"`, `$`, a backtick or `\`, in either file: an
+- `merge_gate_check` must not contain `'`, `"`, `$`, a backtick or `\`, in either file: an
   agent passes it to `ci-wait.sh` on a command line.
 - Two forms of `.claude/ci-tiering.yml` that `lane.sh` and `tracks.sh` used to accept
   now stop every script that reads it: a symlink, and a `merge_gate_check` that is

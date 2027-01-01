@@ -224,6 +224,7 @@ For `effort/trivial` and `effort/small` issues, a brief inline plan suffices.
 **CRITICAL**: Every commit MUST include `Closes #{N}` in the body. Without
 this, the issue will not auto-close when the PR is merged. The exception is a repo that
 sets `merge.closing_keywords = "forbid"`: there it is `Refs #{N}`, and must not be `Closes`.
+Commit from a file, never with `-m`: `ship-issue/message-files.md`.
 
 ```text
 {type}({scope}): {description}
