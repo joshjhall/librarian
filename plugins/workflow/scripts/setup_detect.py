@@ -52,7 +52,7 @@ class Fact:
 
 @dataclass
 class Facts:
-    forge: str = "none"  # github | gitlab | none
+    forge: str = "none"  # github | gitlab | none | unknown
     default_branch: Fact = Fact(None, "not read")
     protected: Fact = Fact(None, "not read")
     merge_methods: Fact = Fact(None, "not read")
@@ -264,14 +264,19 @@ def covers(rule: str, branch: str) -> bool:
     return re.fullmatch(pattern, branch) is not None
 
 
-def forge_of(run: Runner) -> str:
+def forge_of(run: Runner) -> Fact:
     """github, gitlab, or none for a repo with no remote."""
     remotes = run(["git", "remote"])
-    if remotes.rc != 0 or not remotes.out.strip():
-        return "none"
+    if remotes.rc != 0:
+        return Fact(None, f"git cannot list the remotes: {why(remotes)}")
+    if not remotes.out.strip():
+        return Fact("none")
     helper = str(SCRIPTS / "forge-platform.sh")
     done = run(["bash", "-c", '. "$1" && fp_detect', "_", helper])
-    return {"gh": "github", "glab": "gitlab"}.get(done.out.strip(), "none")
+    name = {"gh": "github", "glab": "gitlab"}.get(done.out.strip())
+    if done.rc != 0 or name is None:
+        return Fact(None, f"forge-platform.sh names no forge: {why(done)}")
+    return Fact(name)
 
 
 def ignored(run: Runner, directory: str) -> Fact:
@@ -319,13 +324,14 @@ def named_scripts(root: Path, files: list[str]) -> list[str]:
 
 
 def detect(root: Path, run: Runner, worktree_dir: str) -> Facts:
-    facts = Facts(forge=forge_of(run))
+    forge = forge_of(run)
+    facts = Facts(forge=str(forge.value or "unknown"))
     if facts.forge == "github":
         read_github(run, facts)
     elif facts.forge == "gitlab":
         read_gitlab(run, facts)
     else:
-        unread = Fact(None, "the repo has no remote on a known forge")
+        unread = Fact(None, forge.unknown or "the repo has no remote")
         facts.protected = facts.merge_methods = facts.rules = unread
         facts.default_branch = local_default_branch(run, unread.unknown)
     facts.worktree_ignored = ignored(run, worktree_dir)

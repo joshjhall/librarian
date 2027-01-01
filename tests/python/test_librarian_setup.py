@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 
 import pytest
-from conftest import load_tool
+from conftest import REPO_ROOT, load_tool
 
 ls = load_tool("plugins/workflow/scripts/librarian-setup.py")
 REGISTRY = ls.lc.load_registry()
@@ -80,6 +81,50 @@ def test_parse_set_refuses(pair):
         ls.parse_set(pair, REGISTRY)
 
 
+@pytest.mark.parametrize(
+    ("item", "usable"),
+    [
+        ("/a/.github/", True),
+        ("*.sh", True),
+        ("a b#c!", True),
+        ("/a...b/..c", True),
+        ("/a[b", False),
+        ("/a]b", False),
+        ("/a\\b", False),
+        ("#a", False),
+        ("!a", False),
+        (" a", False),
+        ("a ", False),
+        ("", False),
+        ("/", False),
+        ("//a", False),
+        ("a//b", False),
+        ("a//", False),
+        ("./a", False),
+        ("a/.", False),
+        ("a/../b", False),
+        ("..", False),
+    ],
+)
+def test_a_pattern_is_refused_exactly_when_merge_policy_refuses_it(
+    tmp_path, item, usable
+):
+    line = json.dumps([item])
+    try:
+        ls.parse_set(f"review.human_merge_paths={line}", REGISTRY)
+        accepted = True
+    except ls.UsageError:
+        accepted = False
+    assert accepted is usable
+    toml = tmp_path / "librarian.toml"
+    toml.write_text(f"schema_version = 1\n[review]\nhuman_merge_paths = {line}\n")
+    (tmp_path / "paths").write_text("zzz\0")
+    script = REPO_ROOT / "plugins/workflow/scripts/merge-policy.sh"
+    argv = ["bash", script, "match", "--toml", toml, "--paths", tmp_path / "paths"]
+    done = subprocess.run(argv, capture_output=True, text=True, check=False)
+    assert done.returncode == (0 if usable else 4), done.stderr
+
+
 def test_a_key_is_given_once():
     with pytest.raises(ls.UsageError, match="twice"):
         ls.answers(["golem.level=3"], ["golem.level"], REGISTRY)
@@ -90,6 +135,16 @@ def test_each_key_goes_to_its_own_file(host):
     assert host.system.read_text() == "schema_version = 1\n\n[golem]\nlevel = 3\n"
     assert 'method = "squash"' in host.repo.read_text()
     assert "golem" not in host.repo.read_text()
+
+
+def test_a_new_file_gets_the_usual_mode(host):
+    old = os.umask(0o027)
+    try:
+        write(host)
+    finally:
+        os.umask(old)
+    for path in (host.system, host.repo):
+        assert path.stat().st_mode & 0o777 == 0o640
 
 
 def test_unset_goes_back_to_the_default(host):
@@ -304,7 +359,9 @@ def test_forge_commands(host, monkeypatch, forge, rules, expected):
         facts.default_branch = ls.setup_detect.Fact("main")
         facts.rules = ls.setup_detect.Fact(rules, "no answer")
 
-    monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: forge)
+    monkeypatch.setattr(
+        ls.setup_detect, "forge_of", lambda _: ls.setup_detect.Fact(forge)
+    )
     monkeypatch.setattr(ls.setup_detect, "read_github", read)
     write(host, "--set", "commit.default_branch=pr-only")
     if expected is None:
@@ -320,7 +377,9 @@ def test_forge_commands_on_gitlab(host, monkeypatch, protected):
         facts.default_branch = ls.setup_detect.Fact("main")
         facts.protected = ls.setup_detect.Fact(protected, "no answer")
 
-    monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: "gitlab")
+    monkeypatch.setattr(
+        ls.setup_detect, "forge_of", lambda _: ls.setup_detect.Fact("gitlab")
+    )
     monkeypatch.setattr(ls.setup_detect, "read_gitlab", read)
     write(host, "--set", "commit.default_branch=pr-only")
     if protected is None:
@@ -330,13 +389,26 @@ def test_forge_commands_on_gitlab(host, monkeypatch, protected):
         assert "glab api --method POST" in host("forge-commands")
 
 
+def test_forge_commands_do_not_call_an_empty_wish_fulfilled(host, monkeypatch):
+    fact = ls.setup_detect.Fact
+    monkeypatch.setattr(ls.setup_detect, "read_github", lambda *_: None)
+    monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: fact("github"))
+    monkeypatch.setattr(ls.setup_detect.Facts, "rules", fact([]))
+    assert "Nothing was compared" in host("forge-commands")
+    monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: fact(None, "no git"))
+    with pytest.raises(ls.Unknown, match="no git"):
+        host("forge-commands")
+
+
 def test_forge_commands_use_the_configured_check_names(host, monkeypatch):
     def read(_, facts):
         facts.default_branch = ls.setup_detect.Fact("main")
         facts.rules = ls.setup_detect.Fact(rules)
 
     rules = []
-    monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: "github")
+    monkeypatch.setattr(
+        ls.setup_detect, "forge_of", lambda _: ls.setup_detect.Fact("github")
+    )
     monkeypatch.setattr(ls.setup_detect, "read_github", read)
     write(
         host,

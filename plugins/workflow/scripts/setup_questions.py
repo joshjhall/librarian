@@ -119,6 +119,9 @@ def delivery(facts: Facts, _: Mapping[str, Value]) -> Question:
     if facts.forge == "none":
         reason = "No recommendation: a PR needs a remote, and this repo has none."
         return question("commit.default_branch", ask, DELIVERY, None, reason)
+    if facts.forge == "unknown":
+        reason = "No recommendation: the repo's forge could not be read."
+        return question("commit.default_branch", ask, DELIVERY, None, reason)
     reason = "CI and review then run before anything lands on the default branch."
     if any(rule.get("type") == "pull_request" for rule in facts.rule_list()):
         reason += " A ruleset on the branch already requires a PR."
@@ -300,13 +303,18 @@ def present_rules(facts: Facts) -> set[str]:
     return found
 
 
-def missing_rules(facts: Facts, current: Mapping[str, Value]) -> list[str]:
+def wanted_rules(current: Mapping[str, Value]) -> list[str]:
+    """The rules that the repo's file calls for."""
     expected = current.get("review.expected_rules")
     wanted = list(expected) if isinstance(expected, list) else []
     if current.get("commit.default_branch") == "pr-only":
         wanted.append("pull-request")
+    return list(dict.fromkeys(wanted))
+
+
+def missing_rules(facts: Facts, current: Mapping[str, Value]) -> list[str]:
     have = present_rules(facts)
-    return [name for name in dict.fromkeys(wanted) if name not in have]
+    return [name for name in wanted_rules(current) if name not in have]
 
 
 def ruleset(branch: str, missing: list[str], checks: list[str]) -> dict[str, object]:

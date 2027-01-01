@@ -155,15 +155,48 @@ def test_gitlab_protected(rules, expected):
 
 
 @pytest.mark.parametrize(
-    ("platform", "expected"), [("gh", "github"), ("glab", "gitlab"), ("", "none")]
+    ("remotes", "platform", "expected"),
+    [
+        (sd.Done(0, "origin\n"), sd.Done(0, "gh"), "github"),
+        (sd.Done(0, "origin\n"), sd.Done(0, "glab"), "gitlab"),
+        (sd.Done(0, ""), sd.Done(0, "gh"), "none"),
+        # A command that failed says nothing about the remotes.
+        (sd.Done(124, "", "no answer in 30s"), sd.Done(0, "gh"), None),
+        (sd.Done(0, "origin\n"), sd.Done(1, "", "no such file"), None),
+        (sd.Done(0, "origin\n"), sd.Done(0, ""), None),
+    ],
 )
-def test_forge_of(platform, expected):
-    answers = {"remote": sd.Done(0, "origin\n")}
+def test_forge_of(remotes, platform, expected):
+    fact = sd.forge_of(lambda argv: remotes if argv[0] == "git" else platform)
+    assert fact.value == expected
+    assert bool(fact.unknown) is (expected is None)
 
-    def run(argv):
-        return answers.get(argv[-1], sd.Done(0, f"{platform}\n"))
 
-    assert sd.forge_of(run) == expected
+def test_an_unknown_forge_leaves_its_cause_on_every_forge_fact(tmp_path):
+    facts = sd.detect(tmp_path, lambda _: sd.Done(124, "", "no answer"), ".worktrees")
+    assert facts.forge == "unknown"
+    for item in (facts.default_branch, facts.protected, facts.merge_methods):
+        assert item.unknown == "git cannot list the remotes: no answer"
+
+
+@pytest.mark.parametrize("head", [None, "origin/trunk"])
+def test_an_answer_without_its_field_is_unknown(head):
+    clone = sd.Done(0, f"{head}\n") if head else sd.Done(1, "")
+    for forge, reader, repo in (
+        ("github", sd.read_github, "repos/{owner}/{repo}"),
+        ("gitlab", sd.read_gitlab, "projects/:id"),
+    ):
+        answers = {
+            repo: {},
+            "refs/remotes/origin/HEAD": clone,
+            f"{repo}/branches/trunk": {},
+            f"{repo}/rules/branches/trunk": [],
+        }
+        facts = sd.Facts(forge=forge)
+        reader(fake(answers), facts)
+        assert facts.default_branch.value == (head and "trunk")
+        assert facts.protected.value is None
+        assert facts.protected.unknown
 
 
 def test_scripts_that_the_ci_files_name(tmp_path):
@@ -213,7 +246,7 @@ def test_local_files_of_a_repo_without_a_forge(tmp_path):
     (tmp_path / "CODEOWNERS").touch()
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "ci-wait.yml").touch()
-    facts = sd.detect(tmp_path, fake({}), ".worktrees")
+    facts = sd.detect(tmp_path, fake({"remote": sd.Done(0, "")}), ".worktrees")
     assert facts.forge == "none"
     assert facts.ci_files == [".github/workflows/ci.yml", ".gitlab-ci.yml"]
     assert facts.codeowners == ["CODEOWNERS"]

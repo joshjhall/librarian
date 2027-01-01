@@ -148,11 +148,11 @@ def set_key(text: str, key: str, value: str) -> str:
 
 
 def unset_key(text: str, key: str) -> str:
-    """TEXT without ``key``. A table left empty stays, and so do comment lines."""
+    """TEXT without ``key``. A table left empty stays, and so does every comment."""
     table, name = key.split(".")
     lines = text.replace("\r\n", "\n").split("\n")
     old = _find(statements(lines), table, name)
     if old is None:
         return text
-    del lines[old.start : old.end]
+    lines[old.start : old.end] = [item.strip() for item in _comments(lines, old)]
     return _join(lines, text)

@@ -387,15 +387,23 @@ def detect(
 
 def forge_commands(root: Path, current: dict[str, Value], checks: list[str]) -> str:
     run = setup_detect.runner(root)
-    forge = setup_detect.forge_of(run)
+    answer = setup_detect.forge_of(run)
+    if answer.value is None:
+        raise Unknown(answer.unknown)
+    forge = str(answer.value)
     facts = setup_detect.Facts(forge=forge)
     if forge == "none":
-        return "# Nothing to print: the repo has no remote on a known forge.\n"
+        return "# Nothing to print: the repo has no remote.\n"
     if forge == "gitlab":
         setup_detect.read_gitlab(run, facts)
         if facts.protected.value is None:
             raise Unknown(facts.protected.unknown)
         return setup_questions.gitlab_commands(facts, current)
+    if not setup_questions.wanted_rules(current):
+        return (
+            "# Nothing was compared: the repo's file has no review.expected_rules, and"
+            " its commit.default_branch is not pr-only.\n"
+        )
     setup_detect.read_github(run, facts)
     if facts.rules.value is None:
         raise Unknown(facts.rules.unknown)

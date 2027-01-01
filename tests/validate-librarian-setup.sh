@@ -195,6 +195,7 @@ test_a_silent_forge() {
     setup detect
     assert_exit 0 "$RC" "detect still answers"
     assert_contains "$OUT" "HTTP 503" "and says why a fact is unknown"
+    write --set commit.default_branch=pr-only
     setup forge-commands
     assert_exit 3 "$RC" "forge-commands cannot tell"
     assert_equals "" "$OUT" "and prints no command"

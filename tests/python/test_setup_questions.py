@@ -91,6 +91,22 @@ def test_review_rules_need_someone_else_to_approve(who, expected):
     assert item["review.expected_rules"]["recommended"] == expected
 
 
+@pytest.mark.parametrize(
+    ("forge", "rules", "expected", "ruled"),
+    [
+        ("none", [], None, False),
+        ("unknown", [], None, False),
+        ("gitlab", [], "pr-only", False),
+        ("github", [], "pr-only", False),
+        ("github", [{"type": "pull_request"}], "pr-only", True),
+    ],
+)
+def test_delivery(forge, rules, expected, ruled):
+    item = asked(facts(forge=forge, rules=fact(rules)))["commit.default_branch"]
+    assert item["recommended"] == expected
+    assert ("already requires a PR" in item["reason"]) is ruled
+
+
 def test_expected_rules_are_a_github_matter():
     assert "review.expected_rules" not in asked(facts(forge="gitlab"))
 

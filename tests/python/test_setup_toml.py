@@ -79,7 +79,9 @@ def test_comments_outlive_a_value_that_takes_several_lines():
 
 def test_unset_removes_only_its_key():
     text = st.unset_key(FILE, "review.human_merge_paths")
-    assert text.endswith("[review]\n")
+    assert text.endswith("[review]\n# [golem]\n")
+    text = st.unset_key(FILE, "golem.level")
+    assert "[golem]\n# full speed\n# model is unset" in text
     assert st.unset_key(FILE, "merge.method") == FILE
 
 
