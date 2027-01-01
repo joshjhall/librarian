@@ -56,16 +56,21 @@ ALLOWED='{dir}
 <label>
 <category-label>'
 
-# inline_text <file>: every command line, with `\` continuations joined, that takes
-# issue text as an argument. A short flag counts only on a gh/glab issue command,
-# because `mktemp -d` is fine.
-inline_text() {
+# join_continuations <file>: the file, with each `\` continuation on one line.
+join_continuations() {
     command awk '
         { line = line $0 }
         /\\$/ { sub(/\\$/, " ", line); next }
         { print line; line = "" }
         END { if (line != "") print line }
-    ' "$1" | command awk '
+    ' "$1"
+}
+
+# inline_text <file>: every command line, with `\` continuations joined, that takes
+# issue text as an argument. A short flag counts only on a gh/glab issue command,
+# because `mktemp -d` is fine.
+inline_text() {
+    join_continuations "$1" | command awk '
         /(^|[^[:alnum:]_-])--(title|body|description|message)([^[:alnum:]_-]|$)/ { print; next }
         /(^|[^[:alnum:]_])(title|body|description|message)=([^@]|$)/ { print; next }
         /(gh|glab) (issue|pr|mr) / && /[[:space:]]-[tbdm]([^[:alnum:]_-]|$)/ { print }
@@ -217,6 +222,190 @@ test_premise_titles_come_from_a_file() {
     done
 }
 
+# comment_commands <file>: every command that posts an issue comment, unindented, with
+# continuations joined so a split command is still seen.
+comment_commands() {
+    join_continuations "$1" | command awk '
+        /(gh|glab) issue (comment|note)/ || /(gh|glab) api .*\/(comments|notes)/ {
+            sub(/^[[:space:]]+/, ""); print
+        }
+    '
+}
+
+# notify_commands <file>: the same, for every command that runs the feed hook.
+notify_commands() {
+    join_continuations "$1" | command awk '
+        /hooks\/golem-notify\.sh/ { sub(/^[[:space:]]+/, ""); print }
+    '
+}
+
+# scratch_commands <file>: every line, continuations joined, that names a scratch file
+# other than as a bare code span in prose. Fences are not parsed, so none can hide one.
+scratch_commands() {
+    join_continuations "$1" | command sed -E 's/`[.]claude\/tmp\/[^` ]*`//g' | command awk '
+        /(plan-comment|escalation-comment|escalation-notify|premise-title)[-.]/ {
+            sub(/^[[:space:]]+/, ""); print
+        }
+    '
+}
+
+# comment_recipes <body-file>: the only comment commands a planning recipe may hold.
+comment_recipes() {
+    command printf '%s\n' "gh issue comment {N} --body-file $1" \
+        "glab api projects/:id/issues/{N}/notes -F body=@$1"
+}
+
+# A plan or an escalation can quote the issue, and often holds backticks (#1915).
+# Comparing whole lines also catches a heredoc or `$(cat ...)`, which inline_text misses.
+test_planning_comments_come_from_a_file() {
+    local f body write path
+    while IFS='|' read -r f body write; do
+        path="$PLUGINS/workflow/skills/next-issue/$f"
+        assert_equals "" "$(inline_text "$path")" "$f passes no comment text as an argument"
+        assert_equals "$(comment_recipes "$body")" "$(comment_commands "$path")" \
+            "$f posts its comment only from $body"
+        assert_equals "yes" "$(has_fixed "$path" "With the \`Write\` tool, $write to \`$body\`")" \
+            "$f writes $body with the Write tool"
+        assert_equals "yes" "$(has_fixed "$path" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
+            "$f ignores the scratch directory before writing to it"
+        # Joined onto one line, because the sentence wraps.
+        command tr -s ' \n' ' ' <"$path" >"$WORKDIR/joined.md"
+        assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+            'put `>` and a space before every line that starts with `/`')" \
+            "$f keeps GitLab quick actions out of the comment"
+    done <<'EOF'
+phase2-plan.md|.claude/tmp/plan-comment-{N}.md|write the plan
+escalation-protocol.md|.claude/tmp/escalation-comment-{N}.md|write it
+EOF
+}
+
+# The feed line carries the one-line decision, so it has the same risk (#1915).
+NOTIFY_RECIPE='<skill-base-dir>/../../hooks/golem-notify.sh < .claude/tmp/escalation-notify-{N}.json'
+test_escalation_feed_line_comes_from_a_file() {
+    local path="$PLUGINS/workflow/skills/next-issue/escalation-protocol.md" f="$WORKDIR/notify.md"
+    assert_equals "$NOTIFY_RECIPE" "$(notify_commands "$path")" \
+        "the feed hook reads its payload only from a file"
+    command tr -s ' \n' ' ' <"$path" >"$WORKDIR/joined.md"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        'Then `Write` this one line to `.claude/tmp/escalation-notify-{N}.json`')" \
+        "the recipe writes the payload with the Write tool"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'Put no `"` or `\` in the decision')" \
+        "the recipe bans the characters that would break the JSON"
+    assert_equals "yes" "$(has_fixed "$path" '{"message":"ESCALATION: [{GATE_ID}] ')" \
+        "the payload keeps the prefix and the gate id that its readers parse"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        "issue comment posted with step 3's from-file recipe")" "the L4 path uses the from-file recipe"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        'using the from-file recipes in steps 2 and 3 above')" "a dead-end uses the from-file recipes"
+    command printf '%s\n' "  printf '%s' '{\"message\":\"ESCALATION: <one-line decision>\"}' \\" \
+        '    | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
+    assert_contains "$(notify_commands "$f")" "<one-line decision>" \
+        "the check sees the old piped spelling"
+}
+
+# The pins above do not prove the template is valid JSON, and the hook reports broken JSON
+# as a plain permission gate. So fill it in and send it through the real hook.
+# send_feed_payload <json>: the feed line the hook writes for it. `env -i` keeps a live
+# golem's settings out.
+send_feed_payload() {
+    local dir
+    dir="$(command mktemp -d "$WORKDIR/feed.XXXXXX")"
+    command printf '%s\n' "$1" >"$dir/payload.json"
+    (
+        cd "$dir" || exit 1
+        command env -i PATH="$PATH" HOME="$dir" git init -q
+        command env -i PATH="$PATH" HOME="$dir" GOLEM_ID=golem-7 \
+            "$BASH" "$PLUGINS/workflow/hooks/golem-notify.sh" <payload.json
+    ) >/dev/null 2>&1
+    command cat "$dir/.worktrees/.status/feed.jsonl" 2>/dev/null
+}
+
+test_escalation_payload_reaches_the_feed() {
+    local path="$PLUGINS/workflow/skills/next-issue/escalation-protocol.md" payload quoted line
+    local decision="don't use \`x\` or \$(y)"
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (the hook only rejects broken JSON with jq)"
+        return 0
+    fi
+    payload="$(command grep '^ *{"message":' "$path" | command sed 's/^ *//')"
+    payload="${payload/"{GATE_ID}"/golem-7-gate}"
+    quoted="${payload/"<one-line decision>"/rename \"x\"}"
+    payload="${payload/"<one-line decision>"/$decision}"
+    line="$(send_feed_payload "$payload")"
+    assert_equals "escalation" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "the hook reads the template as an escalation"
+    assert_equals "ESCALATION: [golem-7-gate] $decision — see issue comment" \
+        "$(command printf '%s' "$line" | command jq -r .message)" "the id and the decision arrive unchanged"
+    line="$(send_feed_payload "${payload%?}")"
+    assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "a template without its closing brace is seen to fail"
+    assert_contains "$quoted" 'rename "x"' "the decision holds a quote"
+    line="$(send_feed_payload "$quoted")"
+    assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "a quote in the decision loses the escalation, which is why the recipe bans it"
+}
+
+# Posting from a file is no help if the shell built that file. The only commands that may
+# name one read it or remove it.
+test_scratch_files_are_not_written_by_the_shell() {
+    local dir="$PLUGINS/workflow/skills/next-issue" f="$WORKDIR/scratch.md" want line
+    local plan='.claude/tmp/plan-comment-{N}.md' esc='.claude/tmp/escalation-comment-{N}.md'
+    local title='<skill-base-dir>/../../scripts/premise-check.sh exists --title-file .claude/tmp/premise-title.txt'
+    want="$(comment_recipes "$plan" && echo "rm -f $plan")"
+    assert_equals "$want" "$(scratch_commands "$dir/phase2-plan.md")" \
+        "phase2-plan.md only posts and removes its scratch file"
+    assert_equals "$(
+        command printf '%s\n' "$title" 'rm -f .claude/tmp/premise-title.txt' \
+            "$NOTIFY_RECIPE" 'rm -f .claude/tmp/escalation-notify-{N}.json'
+        comment_recipes "$esc" && echo "rm -f $esc"
+    )" "$(scratch_commands "$dir/escalation-protocol.md")" \
+        "escalation-protocol.md only checks, sends, posts and removes its scratch files"
+    assert_equals "\`$title\`." "$(scratch_commands "$dir/plan-sizing.md")" \
+        "plan-sizing.md only checks its scratch file"
+    while IFS= read -r line; do
+        command printf '%s\n' "$line" >"$f"
+        assert_equals "$line" "$(scratch_commands "$f")" "fires on: $line"
+    done <<'EOF'
+printf '%s' '{"message":"<one-line decision>"}' > .claude/tmp/escalation-notify-{N}.json
+cat > .claude/tmp/plan-comment-{N}.md <<'END'
+echo "..." | tee .claude/tmp/escalation-comment-{N}.md
+printf '%s' '<title>' > .claude/tmp/premise-title.txt
+run `printf '%s' '...' > .claude/tmp/plan-comment-{N}.md` first
+EOF
+    command printf '%s\n' "printf '%s' '...' \\" '  > .claude/tmp/plan-comment-{N}.md' >"$f"
+    assert_contains "$(scratch_commands "$f")" "printf" "fires on a command split over two lines"
+}
+
+# Add each inline spelling to the recipe. The comparison must see it.
+test_planning_comment_check_fires() {
+    local f="$WORKDIR/comment.md" want line
+    want="$(comment_recipes x.md)"
+    comment_recipes x.md | command sed 's/^/     /' >"$f"
+    assert_equals "$want" "$(comment_commands "$f")" "the from-file recipes pass"
+    while IFS= read -r line; do
+        {
+            comment_recipes x.md
+            command printf '%s\n' "$line"
+        } >"$f"
+        assert_equals "differs" "$([ "$want" = "$(comment_commands "$f")" ] || echo differs)" \
+            "fires on: $line"
+    done <<'EOF'
+gh issue comment {N} --body "..."      # GitHub
+glab issue note {N} --message "..."    # GitLab
+reading the issue can match it to the feed line (`gh issue comment {N}
+gh issue comment {N} --body-file - <<'END'
+gh issue comment {N} --body-file x.md --body "$(cat x.md)"
+gh api repos/{owner}/{repo}/issues/{N}/comments -f body="..."
+glab api projects/:id/issues/{N}/notes -f body="..."
+EOF
+    {
+        comment_recipes x.md
+        command printf '%s\n' 'gh api \' '  repos/{owner}/{repo}/issues/{N}/comments -F body=@other.md'
+    } >"$f"
+    assert_equals "differs" "$([ "$want" = "$(comment_commands "$f")" ] || echo differs)" \
+        "fires on a command split over two lines"
+}
+
 # Without the Write tool the agent could only build the files through the shell.
 test_agents_can_write_the_files() {
     local f
@@ -331,6 +520,11 @@ test_unread_fence_scan_fires() {
 run_test test_live_files_take_no_inline_text "the four files take no inline title or body"
 run_test test_live_files_post_from_files "the four files create and edit issues from files"
 run_test test_premise_titles_come_from_a_file "the planning recipes check a title from a file"
+run_test test_planning_comments_come_from_a_file "the planning recipes post comments from a file"
+run_test test_escalation_feed_line_comes_from_a_file "the escalation feed line comes from a file"
+run_test test_escalation_payload_reaches_the_feed "the escalation payload reaches the feed"
+run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
+run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
 run_test test_guard_allows_the_agent_recipes "bash-guard allows both agents' recipes"
 run_test test_inline_text_scan_fires "the inline-text scan fires on each old spelling"

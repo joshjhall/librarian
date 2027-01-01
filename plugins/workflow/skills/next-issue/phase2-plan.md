@@ -144,16 +144,38 @@ call (see SKILL.md `## Autonomy Levels` and `autonomy.md`).
    - **L4 run (`plan_gated: false`, non-critical)** — do NOT enter plan mode.
      After exploring and forming the plan: (1) write the plan to the state file
      exactly as above, AND (2) post the plan as an issue comment for
-     traceability —
+     traceability. **Never put the plan in the command, even in quotes**: a
+     backtick or `$(...)` in it would run as shell (#1915).
+
+     If `.claude/tmp/.gitignore` does not exist, `Write` it with the one line `*`,
+     so a file left by a failed post is never committed.
+
+     With the `Write` tool, write the plan to `.claude/tmp/plan-comment-{N}.md`
+     (an absolute path, so put the current directory in front). If it refuses
+     because an earlier run left the file, `Read` it, then write again. On GitLab,
+     put `>` and a space before every line that starts with `/`, which GitLab
+     would run as a quick action. Post only after the write succeeds. On GitHub:
 
      ```bash
-     gh issue comment {N} --body "..."      # GitHub
-     glab issue note {N} --message "..."    # GitLab
+     gh issue comment {N} --body-file .claude/tmp/plan-comment-{N}.md
      ```
 
-     Capture the returned comment URL and record it in the state file as
-     `"plan_comment_url"`. **The comment must carry any plan-lens scope
-     expansion** — folded-in decomposition steps, and any swamp-gate resolution
+     On GitLab:
+
+     ```bash
+     glab api projects/:id/issues/{N}/notes -F body=@.claude/tmp/plan-comment-{N}.md
+     ```
+
+     Once that succeeds, remove the file, in a command of its own:
+
+     ```bash
+     rm -f .claude/tmp/plan-comment-{N}.md
+     ```
+
+     Record the comment URL in the state file as `"plan_comment_url"`. `gh`
+     prints it. `glab api` prints JSON instead: the URL is the issue's web URL
+     plus `#note_` and the JSON's `id`. **The comment must carry any
+     plan-lens scope expansion** — folded-in decomposition steps, and any swamp-gate resolution
      this level auto-selected, with its rationale (`plan-sizing.md`). L4 is the
      path with no human in the loop, so this comment is the only place that
      scope growth becomes visible. Then proceed DIRECTLY to implementation — no

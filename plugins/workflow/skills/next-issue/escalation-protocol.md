@@ -235,18 +235,58 @@ Read the run's level from `autonomy_level` in the state file (see
      from a routine permission `gate`). The message **must begin `ESCALATION:`**
      so `golem-notify.sh` classifies it, and **embed the `{GATE_ID}` in
      brackets** so the orchestrator can parse it off the feed line it already
-     reads — pipe a synthesized Notification payload to the hook (substituting
-     the id literally, as printed in step 1):
+     reads. **The decision never goes in the command, even in quotes**: an
+     apostrophe in it ends the string, and the rest runs as shell (#1915).
+
+     If `.claude/tmp/.gitignore` does not exist, `Write` it with the one line `*`,
+     so a file left by a failed step is never committed. Then `Write` this one line
+     to `.claude/tmp/escalation-notify-{N}.json`, with the id from step 1. Put no
+     `"` or `\` in the decision: the hook cannot read broken JSON, and would report
+     a plain permission gate instead.
+
+     ```json
+     {"message":"ESCALATION: [{GATE_ID}] <one-line decision> — see issue comment"}
+     ```
+
+     `Write` needs an absolute path, so put the current directory in front. If it
+     refuses because an earlier escalation left the file, `Read` it, then write
+     again. Send it only after the write succeeds:
 
      ```bash
-     printf '%s' '{"message":"ESCALATION: [{GATE_ID}] <one-line decision> — see issue comment"}' \
-       | <skill-base-dir>/../../hooks/golem-notify.sh
+     <skill-base-dir>/../../hooks/golem-notify.sh < .claude/tmp/escalation-notify-{N}.json
+     ```
+
+     Then remove it, in a command of its own:
+
+     ```bash
+     rm -f .claude/tmp/escalation-notify-{N}.json
      ```
 
   3. Post the full payload (decision + options + recommendation) as an **issue
      comment** for traceability, prefixing it with the `{GATE_ID}` so a human
-     reading the issue can match it to the feed line (`gh issue comment {N}
-     --body …` / `glab issue note {N} --message …`).
+     reading the issue can match it to the feed line. **Never put the payload in
+     the command either.**
+
+     With the `Write` tool, write it to `.claude/tmp/escalation-comment-{N}.md`,
+     in the same way as the file in step 2. On GitLab, put `>` and a space before
+     every line that starts with `/`, which GitLab would run as a quick action.
+     Post only after the write succeeds. On GitHub:
+
+     ```bash
+     gh issue comment {N} --body-file .claude/tmp/escalation-comment-{N}.md
+     ```
+
+     On GitLab:
+
+     ```bash
+     glab api projects/:id/issues/{N}/notes -F body=@.claude/tmp/escalation-comment-{N}.md
+     ```
+
+     Once that succeeds, remove the file, in a command of its own:
+
+     ```bash
+     rm -f .claude/tmp/escalation-comment-{N}.md
+     ```
 
   4. For a **lone `/workflow:next-issue`** with no orchestrator, also surface the payload
      **inline** and block the interactive session (there is no orchestrator to
@@ -293,8 +333,9 @@ Read the run's level from `autonomy_level` in the state file (see
      the human answers, not *whether* one must.
 
 - **L4 — auto-select the recommendation and continue.** Record the payload (an
-  issue comment / run summary for traceability), select the **recommended**
-  option, and proceed — **unless it is a dead-end.** An L4 escalation resolves
+  issue comment posted with step 3's from-file recipe but no gate-id prefix, or
+  the run summary), select the **recommended** option, and proceed — **unless it
+  is a dead-end.** An L4 escalation resolves
   `disposition=auto`, so it **never mints a gate-id and never calls `consume`**:
   there is no human to broker for, and the golem stays fully hands-off exactly as
   before. The inbox is reached only on the human-gated paths (L1–L3 escalation,
@@ -308,12 +349,12 @@ option is safe, or every path forward would ship an un-green or un-reviewed
 change. Per `orchestrate/autonomy-levels.md` and #181, a dead-end **defers to a
 human at every level, L4 included**: mint a gate-id, emit the structured payload
 (why it is a dead-end, what was attempted, what options remain) with the message
-beginning **`DEAD-END:`** and the `[$GATE_ID]` embedded, and then **poll the
-inbox with the same consume loop as an L1–L3 escalation** (a dead-end at L4 is a
-kept human gate, so it brokers identically). This is the one place a fully
-hands-off L4 run stops — and, with brokering, it stops waiting on a *central*
-answer rather than a per-golem attach. `golem-attach` remains the fallback here
-too.
+beginning **`DEAD-END:`** and the `[{GATE_ID}]` embedded, using the from-file
+recipes in steps 2 and 3 above, and then **poll the inbox with the same consume
+loop as an L1–L3 escalation** (a dead-end at L4 is a kept human gate, so it
+brokers identically). This is the one place a fully hands-off L4 run stops —
+and, with brokering, it stops waiting on a *central* answer rather than a
+per-golem attach. `golem-attach` remains the fallback here too.
 
 ## Never time out
 
