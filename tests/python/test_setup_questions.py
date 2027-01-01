@@ -282,3 +282,25 @@ def test_an_unnamed_check_is_looked_up_and_never_invented():
     text = sq.github_commands("main", ["required-checks"], [])
     assert "POST" not in text
     assert "check-runs" in text
+
+
+@pytest.mark.parametrize(
+    ("current", "strictest", "expected"),
+    [
+        (None, "", "3"),
+        ("1", "", "1"),
+        ("2", "", "2"),
+        ("3", "", "3"),
+        ("4", "", "3"),
+        ("4", "2", "2"),
+        (None, "1", "1"),
+    ],
+)
+def test_the_level_recommended_is_never_looser(current, strictest, expected):
+    values = {"golem.level": current} if current else {}
+    found = {q["key"]: q for q in sq.questions(facts(), values, strictest)}
+    item = found["golem.level"]
+    assert item["recommended"] == expected
+    assert item["current"] == current
+    if expected != "3":
+        assert f"already set to {expected}" in item["reason"]

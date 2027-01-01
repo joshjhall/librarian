@@ -472,20 +472,6 @@ def test_the_rules_are_those_of_the_branch_that_prs_merge_into(
         assert f"refs/heads/{branch}" in out
 
 
-@pytest.mark.parametrize(
-    ("url", "shown"),
-    [
-        ("https://h.example/hook/s3cret", "https://h.example/(hidden)"),
-        ("https://u:s3cret@h.example:8/", "https://h.example:8/(hidden)"),
-        ("http://h.example?k=s3cret", "http://h.example/(hidden)"),
-        ("http://h.example:8080/", "http://h.example:8080/"),
-        ("http://[s3cret", "(hidden)"),
-    ],
-)
-def test_only_the_host_of_a_sink_is_shown(url, shown):
-    assert ls.without_secrets(url) == shown
-
-
 def test_neither_detect_nor_plan_prints_a_sinks_token(host, offline):
     sinks = ["https://h.example/a", "https://h.example/a/s3cret"]
     host.system.parent.mkdir()
@@ -500,3 +486,75 @@ def test_neither_detect_nor_plan_prints_a_sinks_token(host, offline):
     assert f'sinks = ["{hidden}", "{hidden}"]' in out
     write(host, "--set", "golem.level=3")
     assert json.dumps(sinks) in host.system.read_text()
+
+
+@pytest.mark.parametrize(
+    "value",
+    ['["https://h.example/s3cret"]', "https://h.example/s3cret", "[]"],
+)
+@pytest.mark.parametrize("command", ["detect", "plan", "apply"])
+def test_set_refuses_event_sinks_without_repeating_the_url(host, command, value):
+    more = ["--digest", "x"] if command == "apply" else []
+    with pytest.raises(ls.UsageError, match="by hand") as caught:
+        host(command, "--set", f"events.sinks={value}", *more)
+    assert "h.example" not in str(caught.value)
+
+
+def test_event_sinks_can_be_unset_and_the_diff_hides_them(host):
+    host.system.parent.mkdir()
+    host.system.write_text(
+        'schema_version = 1\n[events]\nsinks = ["https://h.example/s3cret"]\n'
+    )
+    out = host("plan", "--unset", "events.sinks")
+    assert '-sinks = ["https://h.example/(hidden)"]' in out
+    assert "s3cret" not in out
+    write(host, "--unset", "events.sinks")
+    assert "sinks" not in host.system.read_text()
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_the_diff_hides_urls_in_comments_and_escaped_ones(host, end):
+    lines = [
+        "schema_version = 1",
+        "[events]",
+        '# sinks = ["https://old.example/s3cret"]',
+        r'sinks = ["https:\u002f\u002fnew.example\u002fs3cret"]',
+        "[golem]",
+        "level = 2",
+        "",
+    ]
+    host.system.parent.mkdir()
+    host.system.write_bytes(end.join(lines).encode())
+    out = host("plan", "--set", "golem.level=1")
+    assert ' # sinks = ["https://old.example/(hidden)\n' in out
+    assert ' sinks = ["https://new.example/(hidden)"]\n' in out
+    assert "-level = 2\n+level = 1\n" in out
+    assert "s3cret" not in out
+    write(host, "--set", "golem.level=1")
+    kept = host.system.read_bytes().decode()
+    assert kept == end.join(lines).replace("level = 2", "level = 1")
+
+
+@pytest.mark.parametrize(
+    ("file_level", "env_level", "expected"),
+    [
+        (None, None, "3"),
+        (None, "2", "2"),
+        ("1", "2", "1"),
+        ("4", "1", "1"),
+        ("2", "4", "2"),
+        ("2", "0", "2"),
+        ("4", "4", "3"),
+    ],
+)
+def test_the_level_recommended_is_never_looser_than_the_hosts(
+    host, offline, file_level, env_level, expected
+):
+    if file_level:
+        host.system.parent.mkdir()
+        host.system.write_text(f"schema_version = 1\n[golem]\nlevel = {file_level}\n")
+    env = {"GOLEM_LEVEL": env_level} if env_level else {}
+    report = json.loads(host("detect", **env))
+    item = next(q for q in report["questions"] if q["key"] == "golem.level")
+    assert item["recommended"] == expected
+    assert item["current"] == file_level

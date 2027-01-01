@@ -20,7 +20,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from urllib.parse import urlsplit
 
 # Run with `python3 -I`, which leaves this file's directory off sys.path.
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +28,7 @@ if _HERE not in sys.path:
 
 import setup_detect  # noqa: E402
 import setup_questions  # noqa: E402
+import setup_redact  # noqa: E402
 import setup_toml  # noqa: E402
 
 
@@ -61,6 +61,10 @@ VALUE is the plain text of a string, number or true/false. A list is a JSON arra
   --set 'review.human_merge_paths=["/.github/workflows/"]'
 A key goes in the file it belongs to. golem.level and golem.model go in the
 system-level one. Keys: docs/librarian-config.md.
+
+--set refuses events.sinks: its URLs can hold a token, and other users can see a command
+line. Edit that key in the system-level file by hand. The diff shows only the scheme and
+host of any URL.
 
 Exit: 0 done  1 the files changed since `plan`  2 usage
   3 unknown: the forge did not answer  4 a config this cannot use or edit"""
@@ -167,6 +171,12 @@ def parse_set(pair: str, registry: Mapping[str, object]) -> tuple[str, Value]:
     key = registry.get(name)
     if key is None:
         raise UsageError(f"no such key: {lc.printable(name)}")
+    if name == "events.sinks":
+        raise UsageError(
+            "--set events.sinks: not accepted, because a sink's URL can hold a token"
+            " and other users can see a command line. Edit the system-level"
+            f" {lc.FILE_NAME} by hand"
+        )
     try:
         if key.type == "list":  # type: ignore[attr-defined]
             try:
@@ -279,37 +289,30 @@ def digest(edits: list[Edit]) -> str:
     return hashlib.sha256(whole.encode("utf-8")).hexdigest()[:16]
 
 
-def without_secrets(url: str) -> str:
-    """A webhook's URL often holds its token, so only the scheme and host are shown."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return "(hidden)"
-    shown = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
-    return url if url.rstrip("/") == shown else f"{shown}/(hidden)"
-
-
-def sinks_of(values: Mapping[str, Value]) -> list[str]:
-    """The event sinks, longest first: one may be the start of another."""
-    return sorted(values.get("events.sinks", []), key=len, reverse=True)
-
-
 def shown_values(values: Mapping[str, Value]) -> dict[str, Value]:
     if "events.sinks" not in values:
         return dict(values)
-    sinks = [without_secrets(url) for url in values["events.sinks"]]
+    sinks = [setup_redact.url(url) for url in values["events.sinks"]]
     return {**values, "events.sinks": sinks}
 
 
 def show(edit: Edit) -> str:
-    """The diff, with hidden characters made visible."""
+    """The diff, with URLs cut to their host and hidden characters made visible."""
 
     def lines_of(text: str | None) -> list[str]:
         return text.removesuffix("\n").split("\n") if text else []
 
+    # By line, so that the diff compares what the files really hold.
+    safe: dict[str, str] = {}
+    for text in (edit.file.text, edit.text):
+        hidden = setup_redact.toml(text) if text else None
+        for raw, shown in zip(lines_of(text), lines_of(hidden), strict=True):
+            if raw != shown:
+                safe[raw] = shown
+
     def visible(line: str) -> str:
-        for url in sinks_of(edit.file.values):
-            line = line.replace(url, without_secrets(url))
+        # A CRLF file's line ends in \r, which is not news.
+        line = (line[:1] + safe.get(line[1:], line[1:])).rstrip("\r")
         return "\t".join(lc.printable(part) for part in line.split("\t"))
 
     name = str(edit.file.path)
@@ -317,8 +320,7 @@ def show(edit: Edit) -> str:
     lines = difflib.unified_diff(
         lines_of(edit.file.text), lines_of(edit.text), before, name, lineterm=""
     )
-    # A CRLF file's line ends in \r, which is not news.
-    return "".join(visible(line.rstrip("\r")) + "\n" for line in lines)
+    return "".join(visible(line) + "\n" for line in lines)
 
 
 def overridden(
@@ -397,7 +399,9 @@ def detect(
     folder = env.get(key.env) or current.get(key.name) or key.default
     run = setup_detect.runner(root)
     facts = setup_detect.detect(root, run, str(folder), base_ref(current, env))
-    asked = setup_questions.questions(facts, current)
+    levels = [env.get(registry["golem.level"].env), current.get("golem.level")]
+    strictest = min((str(n) for n in levels if n in ("1", "2", "3", "4")), default="")
+    asked = setup_questions.questions(facts, current, strictest)
     for item in asked:
         row = registry[str(item["key"])]
         item["file"] = level_of(row)

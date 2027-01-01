@@ -86,6 +86,10 @@ write each `'` of a value as `'\''`, so that the shell never runs part of it.
 Other keys exist for timeouts, caches, event sinks and CI. Don't ask about them. Tell the
 user that `docs/librarian-config.md` lists them, and pass any they want as flags too.
 
+`events.sinks` is the exception: `--set` refuses it, because a sink's URL can hold a token
+and other users can see a command line. Ask the user to edit the system-level file by hand,
+and not to paste the URL into the chat. `--unset events.sinks` works.
+
 ## 3. Show the diff, then write
 
 ```bash
@@ -93,8 +97,9 @@ SETUP plan --set 'golem.level=3' --set 'merge.method=squash'
 ```
 
 - `changes=0`: both files already say this. Tell the user and go to step 4.
-- Otherwise show the whole diff and any `note:` line, and ask whether to write it. On a
-  new host or repo a file is created even with no answers in it.
+- Otherwise show the whole diff and any `note:` line, and ask whether to write it. The
+  diff shows only the scheme and host of a URL. On a new host or repo a file is created
+  even with no answers in it.
 
 After a yes, run `apply` with the same flags and the digest that `plan` printed:
 

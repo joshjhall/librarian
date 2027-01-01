@@ -81,10 +81,21 @@ def worktree_dir(facts: Facts, _: Mapping[str, Value]) -> Question:
     )
 
 
-def level(facts: Facts, _: Mapping[str, Value]) -> Question:
+def level(facts: Facts, current: Mapping[str, Value]) -> Question:
+    ask = "How much may a golem do on this host without asking you?"
+    had = current.get("golem.level")
+    if had in ("1", "2"):
+        return question(
+            "golem.level",
+            ask,
+            LEVELS,
+            had,
+            f"This host is already set to {had}. At 3, which setup recommends"
+            " otherwise, push, PR and merge would no longer ask you.",
+        )
     return question(
         "golem.level",
-        "How much may a golem do on this host without asking you?",
+        ask,
         LEVELS,
         "3",
         "You approve each plan before any code is written. Unset, the level is 4,"
@@ -266,11 +277,18 @@ ASKED: tuple[Callable[[Facts, Mapping[str, Value]], Question | None], ...] = (
 )
 
 
-def questions(facts: Facts, current: Mapping[str, Value]) -> list[Question]:
-    """Every question that applies. ``current`` holds the files' values, by key."""
+def questions(
+    facts: Facts, current: Mapping[str, Value], strictest: str = ""
+) -> list[Question]:
+    """Every question that applies. ``current`` holds the files' values, by key.
+
+    ``strictest`` is the lowest golem.level set on the host, by the file or the
+    environment. The recommendation never goes above it.
+    """
+    basis = {**current, "golem.level": strictest} if strictest else current
     found = []
     for build in ASKED:
-        item = build(facts, current)
+        item = build(facts, basis)
         if item is not None:
             found.append(item | {"current": current.get(str(item["key"]))})
     return found
