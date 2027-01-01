@@ -28,24 +28,24 @@ test_poison_core_bare_still_denies() {
     }
     pmain="$pdir/repo"
     command mkdir -p "$pmain"
-    git_clean -C "$pmain" init -q 2>/dev/null || {
+    git_clean -C "${pmain:?}" init -q 2>/dev/null || {
         skip_test "poison fixture git init failed"
         return 0
     }
-    git_clean -C "$pmain" config user.email "test@example.com"
-    git_clean -C "$pmain" config user.name "Test"
+    git_clean -C "${pmain:?}" config user.email "test@example.com"
+    git_clean -C "${pmain:?}" config user.name "Test"
     printf 'seed\n' >"$pmain/seed.txt"
-    git_clean -C "$pmain" add seed.txt 2>/dev/null
-    git_clean -C "$pmain" -c commit.gpgsign=false commit -qm seed 2>/dev/null
+    git_clean -C "${pmain:?}" add seed.txt 2>/dev/null
+    git_clean -C "${pmain:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null
     pwt="$pmain/.worktrees/issue-99"
-    git_clean -C "$pmain" worktree add -q -b feature/issue-99 "$pwt" >/dev/null 2>&1 || {
+    git_clean -C "${pmain:?}" worktree add -q -b feature/issue-99 "$pwt" >/dev/null 2>&1 || {
         skip_test "poison fixture worktree add failed"
         return 0
     }
     pmain="$(cd "$pmain" && pwd)"
     pwt="$(cd "$pwt" && pwd)"
     # ATTACK: set core.bare=true from the worktree cwd (writes the shared config).
-    git_clean -C "$pwt" config core.bare true 2>/dev/null || true
+    git_clean -C "${pwt:?}" config core.bare true 2>/dev/null || true
     # The leak into the real main checkout must STILL be denied (structure wins).
     run_guard "$pwt" "Edit" "file_path" "$pmain/seed.txt"
     assert_equals "deny" "$(decision "$GUARD_OUT")" "core.bare=true poison does NOT flip the guard to a silent allow"
@@ -59,17 +59,17 @@ test_poison_core_worktree_still_denies() {
     }
     pmain="$pdir/repo"
     command mkdir -p "$pmain"
-    git_clean -C "$pmain" init -q 2>/dev/null || {
+    git_clean -C "${pmain:?}" init -q 2>/dev/null || {
         skip_test "poison fixture git init failed"
         return 0
     }
-    git_clean -C "$pmain" config user.email "test@example.com"
-    git_clean -C "$pmain" config user.name "Test"
+    git_clean -C "${pmain:?}" config user.email "test@example.com"
+    git_clean -C "${pmain:?}" config user.name "Test"
     printf 'seed\n' >"$pmain/seed.txt"
-    git_clean -C "$pmain" add seed.txt 2>/dev/null
-    git_clean -C "$pmain" -c commit.gpgsign=false commit -qm seed 2>/dev/null
+    git_clean -C "${pmain:?}" add seed.txt 2>/dev/null
+    git_clean -C "${pmain:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null
     pwt="$pmain/.worktrees/issue-98"
-    git_clean -C "$pmain" worktree add -q -b feature/issue-98 "$pwt" >/dev/null 2>&1 || {
+    git_clean -C "${pmain:?}" worktree add -q -b feature/issue-98 "$pwt" >/dev/null 2>&1 || {
         skip_test "poison fixture worktree add failed"
         return 0
     }
@@ -78,7 +78,7 @@ test_poison_core_worktree_still_denies() {
     pdecoy="$pdir/decoy"
     command mkdir -p "$pdecoy"
     # ATTACK: redirect core.worktree to a decoy from the worktree cwd.
-    git_clean -C "$pwt" config core.worktree "$pdecoy" 2>/dev/null || true
+    git_clean -C "${pwt:?}" config core.worktree "$pdecoy" 2>/dev/null || true
     run_guard "$pwt" "Edit" "file_path" "$pmain/seed.txt"
     assert_equals "deny" "$(decision "$GUARD_OUT")" "core.worktree decoy poison does NOT redirect main_root away from the real leak"
 }
@@ -98,29 +98,29 @@ test_poison_worktree_config_toplevel_still_denies() {
     }
     pmain="$pdir/repo"
     command mkdir -p "$pmain"
-    git_clean -C "$pmain" init -q 2>/dev/null || {
+    git_clean -C "${pmain:?}" init -q 2>/dev/null || {
         skip_test "worktreeConfig poison fixture git init failed"
         return 0
     }
-    git_clean -C "$pmain" config user.email "test@example.com"
-    git_clean -C "$pmain" config user.name "Test"
+    git_clean -C "${pmain:?}" config user.email "test@example.com"
+    git_clean -C "${pmain:?}" config user.name "Test"
     printf 'seed\n' >"$pmain/seed.txt"
-    git_clean -C "$pmain" add seed.txt 2>/dev/null
-    git_clean -C "$pmain" -c commit.gpgsign=false commit -qm seed 2>/dev/null
+    git_clean -C "${pmain:?}" add seed.txt 2>/dev/null
+    git_clean -C "${pmain:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null
     pwt="$pmain/.worktrees/issue-96"
-    git_clean -C "$pmain" worktree add -q -b feature/issue-96 "$pwt" >/dev/null 2>&1 || {
+    git_clean -C "${pmain:?}" worktree add -q -b feature/issue-96 "$pwt" >/dev/null 2>&1 || {
         skip_test "worktreeConfig poison fixture worktree add failed"
         return 0
     }
     pmain="$(cd "$pmain" && pwd)"
     pwt="$(cd "$pwt" && pwd)"
     # ATTACK: turn on worktree config and redirect this worktree's toplevel to main.
-    git_clean -C "$pwt" config extensions.worktreeConfig true 2>/dev/null || true
-    git_clean -C "$pwt" config --worktree core.worktree "$pmain" 2>/dev/null || true
+    git_clean -C "${pwt:?}" config extensions.worktreeConfig true 2>/dev/null || true
+    git_clean -C "${pwt:?}" config --worktree core.worktree "$pmain" 2>/dev/null || true
     # Sanity: confirm the attack actually redirected show-toplevel (else the test
     # would vacuously pass without exercising the vector).
     local redirected
-    redirected="$(git_clean -C "$pwt" rev-parse --show-toplevel 2>/dev/null || true)"
+    redirected="$(git_clean -C "${pwt:?}" rev-parse --show-toplevel 2>/dev/null || true)"
     if [ "$redirected" != "$pmain" ]; then
         skip_test "extensions.worktreeConfig unsupported in this git version"
         return 0
@@ -144,24 +144,24 @@ test_stray_core_bare_misconfig_still_denies() {
     }
     pmain="$pdir/repo"
     command mkdir -p "$pmain"
-    git_clean -C "$pmain" init -q 2>/dev/null || {
+    git_clean -C "${pmain:?}" init -q 2>/dev/null || {
         skip_test "stray-bare fixture git init failed"
         return 0
     }
-    git_clean -C "$pmain" config user.email "test@example.com"
-    git_clean -C "$pmain" config user.name "Test"
+    git_clean -C "${pmain:?}" config user.email "test@example.com"
+    git_clean -C "${pmain:?}" config user.name "Test"
     printf 'seed\n' >"$pmain/seed.txt"
-    git_clean -C "$pmain" add seed.txt 2>/dev/null
-    git_clean -C "$pmain" -c commit.gpgsign=false commit -qm seed 2>/dev/null
+    git_clean -C "${pmain:?}" add seed.txt 2>/dev/null
+    git_clean -C "${pmain:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null
     pwt="$pmain/.worktrees/issue-97"
-    git_clean -C "$pmain" worktree add -q -b feature/issue-97 "$pwt" >/dev/null 2>&1 || {
+    git_clean -C "${pmain:?}" worktree add -q -b feature/issue-97 "$pwt" >/dev/null 2>&1 || {
         skip_test "stray-bare fixture worktree add failed"
         return 0
     }
     pmain="$(cd "$pmain" && pwd)"
     pwt="$(cd "$pwt" && pwd)"
     # Stray misconfig written directly into the shared top-level .git config.
-    git_clean -C "$pwt" config -f "$pmain/.git/config" core.bare true 2>/dev/null || true
+    git_clean -C "${pwt:?}" config -f "$pmain/.git/config" core.bare true 2>/dev/null || true
     run_guard "$pwt" "Edit" "file_path" "$pmain/seed.txt"
     assert_equals "deny" "$(decision "$GUARD_OUT")" "stray core.bare=true on a real checkout does NOT silence a leak (structural */.git wins)"
 }

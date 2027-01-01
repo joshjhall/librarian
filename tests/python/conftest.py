@@ -15,6 +15,7 @@ held to the same assertions.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -23,6 +24,11 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLUGINS_DIR = REPO_ROOT / "plugins"
+
+# Git in a fixture reaches local repositories only (#1926), as in
+# tests/lib/hermetic-env.sh. A helper that drops GIT_* from the environment sets
+# it again.
+os.environ["GIT_ALLOW_PROTOCOL"] = "file"
 
 
 def load_tool(relpath: str) -> ModuleType:

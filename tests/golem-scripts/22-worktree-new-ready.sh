@@ -109,8 +109,8 @@ test_worktree_new_unfinished_setup_has_no_marker() {
 
 # snapshot_repo <sandbox> — every worktree and branch, with its commit.
 snapshot_repo() {
-    command git -C "$1" worktree list --porcelain
-    command git -C "$1" for-each-ref --format='%(refname) %(objectname)' refs/heads
+    command git -C "${1:?}" worktree list --porcelain
+    command git -C "${1:?}" for-each-ref --format='%(refname) %(objectname)' refs/heads
 }
 
 # No path may delete a worktree or branch this run did not create. The bystander's
@@ -127,10 +127,10 @@ test_worktree_new_never_deletes() {
                 command ln -s "$sb/store" "$sb/.worktrees"
             fi
             other="$sb/elsewhere/.worktrees/issue-36"
-            command git -C "$sb" worktree add -q "$other" -b bystander 2>/dev/null
-            command git -C "$sb" branch lone
+            command git -C "${sb:?}" worktree add -q "$other" -b bystander 2>/dev/null
+            command git -C "${sb:?}" branch lone
             command touch "$other/uncommitted"
-            before="$(command git -C "$sb" branch --list bystander lone)"
+            before="$(command git -C "${sb:?}" branch --list bystander lone)"
             assert_contains "$before" "lone" "control: the other branches exist"
 
             fail_36 "$sb" "$how"
@@ -138,10 +138,10 @@ test_worktree_new_never_deletes() {
             assert_file_exists "$other/uncommitted" "$dir/$how keeps the other worktree's files"
             assert_contains "$(snapshot_repo "$sb")" "elsewhere/.worktrees/issue-36" \
                 "$dir/$how keeps the other worktree registered"
-            assert_equals "$before" "$(command git -C "$sb" branch --list bystander lone)" \
+            assert_equals "$before" "$(command git -C "${sb:?}" branch --list bystander lone)" \
                 "$dir/$how keeps the other branches"
             assert_file_exists "$sb/.worktrees/issue-36/.git" "$dir/$how keeps its own worktree"
-            assert_contains "$(command git -C "$sb" branch --list feature/issue-36)" \
+            assert_contains "$(command git -C "${sb:?}" branch --list feature/issue-36)" \
                 "feature/issue-36" "$dir/$how keeps its own branch"
 
             before="$(snapshot_repo "$sb")"
@@ -198,29 +198,29 @@ test_worktree_new_refusal_messages() {
     assert_refusal "$sb" "$at" "(its setup finished)" "a finished worktree"
     command rm -f "$(marker_36 "$sb")"
     assert_refusal "$sb" "$at" "($unmarked)" "an unmarked worktree"
-    command git -C "$wt" checkout -q --detach
+    command git -C "${wt:?}" checkout -q --detach
     assert_refusal "$sb" "$at" "($unmarked)" "a detached worktree"
-    command git -C "$wt" checkout -q feature/issue-36
+    command git -C "${wt:?}" checkout -q feature/issue-36
     command mv "$wt" "$sb/moved"
     assert_refusal "$sb" "$at" "($missing)" "a missing directory"
     command mv "$sb/moved" "$wt"
 
-    command git -C "$sb" worktree remove "$wt"
+    command git -C "${sb:?}" worktree remove "$wt"
     assert_refusal "$sb" "$branch, $loose" "" "a leftover branch"
-    command git -C "$sb" worktree add -q "$sb/other place" feature/issue-36 2>/dev/null
+    command git -C "${sb:?}" worktree add -q "$sb/other place" feature/issue-36 2>/dev/null
     assert_refusal "$sb" "$branch, checked out at $sb/other place " "($unmarked)" "a branch in another worktree"
-    command git -C "$sb" worktree remove "$sb/other place"
-    command git -C "$sb" checkout -q feature/issue-36
+    command git -C "${sb:?}" worktree remove "$sb/other place"
+    command git -C "${sb:?}" checkout -q feature/issue-36
     assert_refusal "$sb" "$branch, checked out at $sb " "(it is the main checkout)" "a branch in the main checkout"
 
     # Stopped mid-rebase in another worktree: git lists that one as detached.
     new_sandbox sb
-    command git -C "$sb" worktree add -q "$sb/other" -b feature/issue-36 2>/dev/null
+    command git -C "${sb:?}" worktree add -q "$sb/other" -b feature/issue-36 2>/dev/null
     command printf 'theirs\n' >"$sb/other/seed.txt"
     command git -C "$sb/other" -c commit.gpgsign=false commit -qam theirs
     command printf 'ours\n' >"$sb/seed.txt"
-    command git -C "$sb" -c commit.gpgsign=false commit -qam ours
-    command git -C "$sb/other" rebase "$(command git -C "$sb" rev-parse HEAD)" >/dev/null 2>&1
+    command git -C "${sb:?}" -c commit.gpgsign=false commit -qam ours
+    command git -C "$sb/other" rebase "$(command git -C "${sb:?}" rev-parse HEAD)" >/dev/null 2>&1
     assert_true "[ -d '$(command git -C "$sb/other" rev-parse --absolute-git-dir)/rebase-merge' ]" \
         "control: the rebase is in progress"
     assert_refusal "$sb" "$branch, $loose" "" "a branch being rebased in another worktree"

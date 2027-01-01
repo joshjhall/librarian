@@ -11,10 +11,10 @@ g remote add rec "$BARE"
 
 # push_hook <args as hook_run> — hook_run (the sandbox) from a fresh record namespace.
 push_hook() {
-    env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" update-ref -d refs/prepush/feature
+    env "${GIT_SCRUB[@]/#/-u}" git -C "${BARE:?}" update-ref -d refs/prepush/feature
     hook_run "$@"
 }
-record() { env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" log -1 --format=%B refs/prepush/feature 2>/dev/null || :; }
+record() { env "${GIT_SCRUB[@]/#/-u}" git -C "${BARE:?}" log -1 --format=%B refs/prepush/feature 2>/dev/null || :; }
 
 NEW_REF="refs/heads/feature $C4 refs/heads/feature $ZERO40
 "
@@ -109,7 +109,8 @@ test_only_branches_are_recorded() {
     push_hook rec "$STUB" "refs/tags/v1 $C4 refs/tags/v1 $ZERO40
 "
     assert_equals "0" "$HOOK_RC" "a tag push passes"
-    assert_equals "" "$(env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" for-each-ref refs/prepush)" "and records nothing"
+    : "${BARE:?}" # inside $(…) it would only empty the output, which is what the next line expects
+    assert_equals "" "$(env "${GIT_SCRUB[@]/#/-u}" git -C "${BARE:?}" for-each-ref refs/prepush)" "and records nothing"
 }
 
 test_two_new_branches_keep_both_records() {
@@ -119,10 +120,10 @@ refs/heads/feature $C4 refs/heads/second $ZERO40
 "
     assert_equals "0" "$HOOK_RC" "the hook passes"
     for b in feature second; do
-        assert_contains "$(env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" for-each-ref refs/prepush)" "refs/prepush/$b" \
+        assert_contains "$(env "${GIT_SCRUB[@]/#/-u}" git -C "${BARE:?}" for-each-ref refs/prepush)" "refs/prepush/$b" \
             "one push of two new branches keeps the record of $b"
     done
-    env "${GIT_SCRUB[@]/#/-u}" git -C "$BARE" update-ref -d refs/prepush/second
+    env "${GIT_SCRUB[@]/#/-u}" git -C "${BARE:?}" update-ref -d refs/prepush/second
 }
 
 test_a_forced_smoke_run_is_not_recorded() {

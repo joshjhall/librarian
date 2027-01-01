@@ -171,8 +171,8 @@ test_runbook_paste_stops_without_a_worktree() {
     assert_no_lossy_advice "$RUN_OUT" "a half-finished setup"
 
     # A leftover directory that is not a worktree.
-    command git -C "$sb" worktree remove --force .worktrees/issue-77
-    command git -C "$sb" branch -q -D feature/issue-77
+    command git -C "${sb:?}" worktree remove --force .worktrees/issue-77
+    command git -C "${sb:?}" branch -q -D feature/issue-77
     command mkdir -p "$sb/.worktrees/issue-77/target"
     command touch "$sb/.worktrees/issue-77/target/leftover"
     GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
@@ -199,15 +199,15 @@ test_runbook_paste_keeps_a_pre_marker_worktree() {
     GOLEM_BASE_REF=HEAD render_lane_77 "$sb"
     paste_lines "$sb" "$LANE_LINES"
     assert_exit 0 "$RUN_RC" "control: the first paste succeeds"
-    command rm -f "$sb/tmux-args.log" "$(command git -C "$wt" rev-parse --absolute-git-dir)/golem-ready"
-    command git -C "$wt" -c commit.gpgsign=false commit -q --allow-empty -m work
-    tip="$(command git -C "$wt" rev-parse HEAD)"
+    command rm -f "$sb/tmux-args.log" "$(command git -C "${wt:?}" rev-parse --absolute-git-dir)/golem-ready"
+    command git -C "${wt:?}" -c commit.gpgsign=false commit -q --allow-empty -m work
+    tip="$(command git -C "${wt:?}" rev-parse HEAD)"
 
     paste_lines "$sb" "$LANE_LINES"
     assert_exit 1 "$RUN_RC" "the paste stops"
     assert_contains "$RUN_OUT" "or an older version made it" "and says the worktree may be an older one"
     assert_no_lossy_advice "$RUN_OUT" "a pre-marker worktree"
-    assert_equals "$tip" "$(command git -C "$wt" rev-parse HEAD)" "the worktree and its commit are kept"
+    assert_equals "$tip" "$(command git -C "${wt:?}" rev-parse HEAD)" "the worktree and its commit are kept"
     assert_true "[ ! -e '$sb/tmux-args.log' ]" "tmux was never reached"
 }
 

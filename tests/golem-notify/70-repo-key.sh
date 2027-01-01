@@ -18,7 +18,7 @@
 _repo_sandbox() {
     local __out="$1" dir="$WORKDIR/$2/proj"
     command mkdir -p "$dir/.worktrees/.status" || return 1
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" init -q 2>/dev/null || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${dir:?}" init -q 2>/dev/null || return 1
     printf -v "$__out" '%s' "$dir"
 }
 
@@ -109,7 +109,7 @@ test_repo_key_derived_matches_config() {
     for parent in plain "odd.é"; do
         dir="$WORKDIR/repo-parity-$parent/my.repo-é"
         command mkdir -p "$dir/.worktrees/.status"
-        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" init -q 2>/dev/null
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${dir:?}" init -q 2>/dev/null
         want="$(_config_repo_id "$dir")"
         assert_not_empty "$want" "control: config.sh golem_repo_id resolved ($parent)"
         for mode in jq nojq; do
@@ -160,7 +160,7 @@ test_repo_key_env_wins_and_is_sanitized() {
 _repo_git() {
     local dir="$1"
     shift
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" \
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${dir:?}" \
         -c user.name=T -c user.email=t@example.com -c commit.gpgsign=false \
         -c protocol.file.allow=always "$@" >/dev/null 2>&1
 }

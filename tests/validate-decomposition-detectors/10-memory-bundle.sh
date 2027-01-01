@@ -328,7 +328,7 @@ test_memory_gitignored_reachability() {
     command mkdir -p "$d/.claude/memory"
 
     # A real git repo whose .gitignore excludes the whole bundle.
-    command git -C "$d" init -q 2>/dev/null || skip_test "git unavailable"
+    command git -C "${d:?}" init -q 2>/dev/null || skip_test "git unavailable"
     command printf '%s\n' ".claude/memory/" >"$d/.gitignore"
 
     f="$d/.claude/memory/ignored-lesson.md"
@@ -337,7 +337,7 @@ test_memory_gitignored_reachability() {
     # Precondition — the fixture is genuinely gitignored. Without this the case
     # would pass vacuously on a tree where the ignore never applied.
     local rc=0
-    command git -C "$d" check-ignore -q ".claude/memory/ignored-lesson.md" || rc=$?
+    command git -C "${d:?}" check-ignore -q ".claude/memory/ignored-lesson.md" || rc=$?
     assert_exit 0 "$rc" "reachability: the fixture bundle really is gitignored"
 
     list="$(list_of "$f")"

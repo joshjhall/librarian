@@ -27,14 +27,14 @@ _gitlink_fixture() {
     command mkdir -p "$pdir" || return 1
     pmain="$pdir/repo"
     command mkdir -p "$pmain"
-    git_clean -C "$pmain" init -q 2>/dev/null || return 1
-    git_clean -C "$pmain" config user.email "test@example.com"
-    git_clean -C "$pmain" config user.name "Test"
+    git_clean -C "${pmain:?}" init -q 2>/dev/null || return 1
+    git_clean -C "${pmain:?}" config user.email "test@example.com"
+    git_clean -C "${pmain:?}" config user.name "Test"
     printf 'seed\n' >"$pmain/seed.txt"
-    git_clean -C "$pmain" add seed.txt 2>/dev/null || return 1
-    git_clean -C "$pmain" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
+    git_clean -C "${pmain:?}" add seed.txt 2>/dev/null || return 1
+    git_clean -C "${pmain:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
     pwt="$pmain/.worktrees/issue-$1"
-    git_clean -C "$pmain" worktree add -q -b "feature/issue-$1" "$pwt" >/dev/null 2>&1 || return 1
+    git_clean -C "${pmain:?}" worktree add -q -b "feature/issue-$1" "$pwt" >/dev/null 2>&1 || return 1
     GL_MAIN="$(cd "$pmain" && pwd)"
     GL_WT="$(cd "$pwt" && pwd)"
     return 0
@@ -43,11 +43,11 @@ _gitlink_fixture() {
 # disarm. Confirm the poison actually forged the identity (git-dir == common-dir)
 # so a test can't vacuously pass.
 _gitlink_poison() {
-    git_clean -C "$GL_WT" init -q decoy 2>/dev/null || return 1
+    git_clean -C "${GL_WT:?}" init -q decoy 2>/dev/null || return 1
     printf 'gitdir: %s/decoy/.git\n' "$GL_WT" >"$GL_WT/.git" || return 1
     local gd cm
-    gd="$(git_clean -C "$GL_WT" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
-    cm="$(git_clean -C "$GL_WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    gd="$(git_clean -C "${GL_WT:?}" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    cm="$(git_clean -C "${GL_WT:?}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     [ -n "$gd" ] && [ "$gd" = "$cm" ] # poison succeeded iff the identity is forged
 }
 test_gitlink_poison_denies_leak() {
@@ -88,7 +88,7 @@ test_gitlink_poison_core_worktree_still_denies() {
     command mkdir -p "$decoy" 2>/dev/null || true
     # Redirect the REAL main's toplevel via the shared config (the exact signal the
     # structural anchor must NOT consult).
-    git_clean -C "$GL_WT" config core.worktree "$decoy" 2>/dev/null || true
+    git_clean -C "${GL_WT:?}" config core.worktree "$decoy" 2>/dev/null || true
     run_guard "$GL_WT" "Edit" "file_path" "$GL_MAIN/seed.txt"
     assert_equals "deny" "$(decision "$GUARD_OUT")" "gitlink + core.worktree redirect does NOT disarm (structural -d <a>/.git anchor ignores core.worktree)"
 }
@@ -100,7 +100,7 @@ test_gitlink_poison_core_bare_still_denies() {
     fi
     # core.bare=true blanks the real main's `--show-toplevel` ("must be run in a
     # work tree"); the structural anchor is immune.
-    git_clean -C "$GL_WT" config core.bare true 2>/dev/null || true
+    git_clean -C "${GL_WT:?}" config core.bare true 2>/dev/null || true
     run_guard "$GL_WT" "Edit" "file_path" "$GL_MAIN/seed.txt"
     assert_equals "deny" "$(decision "$GUARD_OUT")" "gitlink + core.bare=true poison does NOT disarm (structural anchor ignores core.bare)"
 }
@@ -115,13 +115,13 @@ test_gitlink_initdir_variant_denies() {
         return 0
     fi
     command rm -rf "$GL_WT/.git" 2>/dev/null || true
-    git_clean -C "$GL_WT" init -q 2>/dev/null || {
+    git_clean -C "${GL_WT:?}" init -q 2>/dev/null || {
         skip_test "could not re-init worktree as a standalone repo"
         return 0
     }
     local gd cm
-    gd="$(git_clean -C "$GL_WT" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
-    cm="$(git_clean -C "$GL_WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    gd="$(git_clean -C "${GL_WT:?}" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    cm="$(git_clean -C "${GL_WT:?}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     if [ -z "$gd" ] || [ "$gd" != "$cm" ]; then
         skip_test "git init did not forge the identity in this git version"
         return 0

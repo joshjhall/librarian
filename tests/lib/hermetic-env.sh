@@ -35,3 +35,53 @@ _hermetic_env_scrub() {
 }
 _hermetic_env_scrub
 unset -f _hermetic_env_scrub
+
+# Git in a test sandbox reaches local repositories only (#1926). A command that
+# needs another transport sets its own value, as validate-prepush-record.sh does
+# with `GIT_ALLOW_PROTOCOL=ext`. This outranks every `protocol.*.allow` setting.
+export GIT_ALLOW_PROTOCOL=file
+
+# Refuse an empty `cd` (#1926). `cd ""` succeeds and stays where it is, so
+# `(cd "$sb" && release)` with an empty $sb runs in the real checkout; that is how
+# #1386 made two stray release commits. From bash 5.3 on it fails, but still goes
+# nowhere, so `cd "$sb"; release` does the same. A `cd` with no path, or with options
+# only, is an unquoted empty path, and would go to $HOME. Each stops the shell it runs
+# in, whatever follows.
+#
+# Callers often discard a subshell's status, so a refusal also leaves $CD_REFUSED,
+# which run_test and generate_report turn into a failure. It does so at the top level
+# too, because BASH_SUBSHELL is 0 inside `<(...)` in bash 3.2. `$$` is the suite's own
+# PID even in a subshell, so the two agree on the name. The name can be guessed, so the
+# record is a symlink whose target is the message: making or reading one never opens
+# what someone else put there, and anything there fails the test. The path is absolute
+# because a test may change directory first.
+#
+# Not exported: a script under test keeps the real `cd`. What this cannot reach
+# (`git -C`, `bash -c`, a file with no harness) spells the path `${x:?}`, and
+# tests/lint-sandbox-entry.sh checks that.
+CD_REFUSED="$(builtin cd -- "${TMPDIR:-/tmp}" >/dev/null 2>&1 && pwd || echo /tmp)/librarian-cd-refused.$$"
+# If it cannot be removed, every test fails. In a subshell, here and below: in bash 3.2
+# a failing `command x || true` still ends a `set -e` shell.
+(command rm -f "$CD_REFUSED") 2>/dev/null || true
+cd() {
+    local _arg _path=""
+    for _arg in "$@"; do
+        case "$_arg" in
+            "")
+                _path=""
+                break
+                ;;
+            -?*) ;; # an option or `--`; a lone `-` is a path
+            *) _path="$_arg" ;;
+        esac
+    done
+    if [ -z "$_path" ]; then
+        _arg="refused cd to an empty path at ${BASH_SOURCE[1]:-?}:${BASH_LINENO[0]:-?}"
+        printf '%s\n' "$_arg" >&2
+        # -p: a test may have cut PATH or stubbed ln. Given a directory, ln would write in it.
+        [ -d "$CD_REFUSED" ] || (command -p ln -s "$_arg" "$CD_REFUSED") 2>/dev/null || true
+        exit 97
+    fi
+    # shellcheck disable=SC2164 # the caller handles the status, as with the builtin
+    builtin cd "$@"
+}

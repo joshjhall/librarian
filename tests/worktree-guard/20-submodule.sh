@@ -51,13 +51,13 @@ test_submodule_poison_still_denies() {
         return 0
     fi
     local sm_common
-    sm_common="$(git_clean -C "$SM_WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    sm_common="$(git_clean -C "${SM_WT:?}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     if [ -z "$sm_common" ]; then
         skip_test "could not resolve submodule common-dir"
         return 0
     fi
-    git_clean -C "$SM_WT" config -f "$sm_common/config" core.bare true 2>/dev/null || true
-    git_clean -C "$SM_WT" config -f "$sm_common/config" core.worktree "$FIXTURE" 2>/dev/null || true
+    git_clean -C "${SM_WT:?}" config -f "$sm_common/config" core.bare true 2>/dev/null || true
+    git_clean -C "${SM_WT:?}" config -f "$sm_common/config" core.worktree "$FIXTURE" 2>/dev/null || true
     run_guard "$SM_WT" "Edit" "file_path" "$SM_SUB/f"
     assert_equals "deny" "$(decision "$GUARD_OUT")" "submodule core.bare/core.worktree poison does NOT disarm the guard (structural */.git/modules/* wins)"
 }

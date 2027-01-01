@@ -464,16 +464,16 @@ EOF
 test_untracked_files_are_out_of_scope() {
     local bundle baseline
     make_bundle bundle
-    command git -C "$bundle" init -q 2>/dev/null || {
+    command git -C "${bundle:?}" init -q 2>/dev/null || {
         skip_test "git unavailable — cannot test tracked-only scoping"
         return 0
     }
-    command git -C "$bundle" config user.email t@example.com
-    command git -C "$bundle" config user.name Test
+    command git -C "${bundle:?}" config user.email t@example.com
+    command git -C "${bundle:?}" config user.name Test
 
     nonconformant "$bundle/tracked.md"
-    command git -C "$bundle" add tracked.md
-    command git -C "$bundle" commit -qm "add tracked" 2>/dev/null
+    command git -C "${bundle:?}" add tracked.md
+    command git -C "${bundle:?}" commit -qm "add tracked" 2>/dev/null
 
     # Untracked, and non-conformant: it would push okf-missing-type to 2.
     nonconformant "$bundle/untracked-scratch.md"
@@ -509,16 +509,16 @@ test_bundle_root_with_sed_metacharacter_is_still_scanned() {
     parent="$(command mktemp -d "$WORKDIR/meta.XXXXXX")"
     bundle="$parent/a&b"
     command mkdir -p "$bundle"
-    command git -C "$bundle" init -q 2>/dev/null || {
+    command git -C "${bundle:?}" init -q 2>/dev/null || {
         skip_test "git unavailable — cannot test metacharacter bundle roots"
         return 0
     }
-    command git -C "$bundle" config user.email t@example.com
-    command git -C "$bundle" config user.name Test
+    command git -C "${bundle:?}" config user.email t@example.com
+    command git -C "${bundle:?}" config user.name Test
 
     nonconformant "$bundle/drifted.md"
-    command git -C "$bundle" add drifted.md
-    command git -C "$bundle" commit -qm "add" 2>/dev/null
+    command git -C "${bundle:?}" add drifted.md
+    command git -C "${bundle:?}" commit -qm "add" 2>/dev/null
 
     baseline="$WORKDIR/meta.baseline"
     write_baseline "$baseline"
@@ -587,12 +587,12 @@ test_baseline_entry_with_trailing_comment_still_parses() {
 test_non_ascii_filename_is_still_scanned() {
     local bundle baseline
     make_bundle bundle
-    command git -C "$bundle" init -q 2>/dev/null || {
+    command git -C "${bundle:?}" init -q 2>/dev/null || {
         skip_test "git unavailable — cannot test non-ASCII filenames"
         return 0
     }
-    command git -C "$bundle" config user.email t@example.com
-    command git -C "$bundle" config user.name Test
+    command git -C "${bundle:?}" config user.email t@example.com
+    command git -C "${bundle:?}" config user.name Test
 
     # ALL THREE ARMS of the C-quoting rule, not just the non-ASCII one. The
     # comment on the fix names a quote, a tab, AND a non-ASCII byte as triggers;
@@ -608,8 +608,8 @@ test_non_ascii_filename_is_still_scanned() {
         nonconformant "$bundle/$fname" 2>/dev/null || continue
         n=$((n + 1))
     done
-    command git -C "$bundle" add -A
-    command git -C "$bundle" commit -qm "add" 2>/dev/null
+    command git -C "${bundle:?}" add -A
+    command git -C "${bundle:?}" commit -qm "add" 2>/dev/null
 
     baseline="$WORKDIR/nonascii.baseline"
     write_baseline "$baseline"
@@ -635,20 +635,20 @@ test_non_ascii_filename_is_still_scanned() {
 test_newline_in_filename_fails_loud_rather_than_silently_skipping() {
     local bundle baseline fname
     make_bundle bundle
-    command git -C "$bundle" init -q 2>/dev/null || {
+    command git -C "${bundle:?}" init -q 2>/dev/null || {
         skip_test "git unavailable — cannot test newline filenames"
         return 0
     }
-    command git -C "$bundle" config user.email t@example.com
-    command git -C "$bundle" config user.name Test
+    command git -C "${bundle:?}" config user.email t@example.com
+    command git -C "${bundle:?}" config user.name Test
 
     fname="$(command printf 'new\nline.md')"
     nonconformant "$bundle/$fname" 2>/dev/null || {
         skip_test "filesystem rejects a newline in a filename"
         return 0
     }
-    command git -C "$bundle" add -A
-    command git -C "$bundle" commit -qm "add" 2>/dev/null
+    command git -C "${bundle:?}" add -A
+    command git -C "${bundle:?}" commit -qm "add" 2>/dev/null
 
     baseline="$WORKDIR/newline.baseline"
     write_baseline "$baseline"

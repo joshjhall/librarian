@@ -58,9 +58,9 @@ _seed_local_settings() {
 # break teardown), so a sandbox without this covers only the refusal path.
 _commit_gitignore() {
     command printf '.claude/settings.local.json\n.worktrees/\n' >"$1/.gitignore"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$1" add .gitignore 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${1:?}" add .gitignore 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$1" -c commit.gpgsign=false commit -qm gitignore 2>/dev/null
+        git -C "${1:?}" -c commit.gpgsign=false commit -qm gitignore 2>/dev/null
 }
 
 # _cargo_target_of <sandbox> <issue-N> — echo the seeded CARGO_TARGET_DIR from

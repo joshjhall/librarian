@@ -57,12 +57,12 @@ command mkdir -p "$HOME"
 new_repo() {
     local r="$FIXTURE/$1"
     command mkdir -p "$r"
-    git -C "$r" init -q
-    git -C "$r" config user.email t@example.invalid
-    git -C "$r" config user.name t
+    git -C "${r:?}" init -q
+    git -C "${r:?}" config user.email t@example.invalid
+    git -C "${r:?}" config user.name t
     command printf 'x\n' >"$r/README"
-    git -C "$r" add README
-    git -C "$r" commit -q -m init
+    git -C "${r:?}" add README
+    git -C "${r:?}" commit -q -m init
     command printf '%s' "$r"
 }
 
@@ -79,7 +79,7 @@ run_stage() {
 
 # porcelain <dir> — untracked files included; `|| true` keeps a git error from
 # aborting the suite (it then shows up as a non-empty mismatch instead).
-porcelain() { git -C "$1" status --porcelain 2>&1 || true; }
+porcelain() { git -C "${1:?}" status --porcelain 2>&1 || true; }
 
 count_rule() { command grep -c '^\*\*/\.claude/tmp/$' "$1" 2>/dev/null || true; }
 
@@ -95,7 +95,7 @@ test_consumer_repo_status_stays_clean() {
     local r
     r="$(new_repo consumer)"
     local ci_rc=0
-    git -C "$r" check-ignore -q .claude/tmp/x || ci_rc=$?
+    git -C "${r:?}" check-ignore -q .claude/tmp/x || ci_rc=$?
     assert_equals "1" "$ci_rc" "control: the fresh repo does NOT ignore .claude/tmp (exit 1, not an error)"
     run_stage "$r"
     assert_staged
@@ -111,7 +111,7 @@ test_linked_worktree_status_stays_clean() {
     local r wt
     r="$(new_repo main-checkout)"
     wt="$FIXTURE/wt-issue-1"
-    git -C "$r" worktree add -q -b feature/issue-1 "$wt"
+    git -C "${r:?}" worktree add -q -b feature/issue-1 "$wt"
     run_stage "$wt"
     assert_staged
     assert_equals "" "$(porcelain "$wt")" "the linked worktree's porcelain is empty"
@@ -133,8 +133,8 @@ test_already_ignored_leaves_exclude_untouched() {
     local r before
     r="$(new_repo ignored)"
     command printf 'tmp/\n' >"$r/.gitignore"
-    git -C "$r" add .gitignore
-    git -C "$r" commit -q -m ignore
+    git -C "${r:?}" add .gitignore
+    git -C "${r:?}" commit -q -m ignore
     before="$(command cat "$r/.git/info/exclude" 2>/dev/null || true)"
     run_stage "$r"
     assert_staged
@@ -146,7 +146,7 @@ test_already_ignored_leaves_exclude_untouched() {
 test_non_git_dir_is_a_quiet_noop() {
     local d="$FIXTURE/plain" in_repo=0
     command mkdir -p "$d"
-    git -C "$d" rev-parse --git-dir >/dev/null 2>&1 && in_repo=1
+    git -C "${d:?}" rev-parse --git-dir >/dev/null 2>&1 && in_repo=1
     assert_equals "0" "$in_repo" "precondition: the dir is NOT inside any git repository"
     run_stage "$d"
     assert_staged
@@ -237,8 +237,8 @@ test_relative_dir_is_judged_at_the_real_path() {
     local r before
     r="$(new_repo relative)"
     command printf '/.claude/tmp/\n' >"$r/.gitignore"
-    git -C "$r" add .gitignore
-    git -C "$r" commit -q -m anchored
+    git -C "${r:?}" add .gitignore
+    git -C "${r:?}" commit -q -m anchored
     before="$(command cat "$r/.git/info/exclude")"
     (cd "$FIXTURE" && run_stage relative &&
         command printf '%s\n' "$LAST_ERR" >"$FIXTURE/rel.err" &&

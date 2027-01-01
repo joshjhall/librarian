@@ -31,7 +31,7 @@ test_worktree_new_creates_worktree() {
         "the worktree checkout contains the repo's files"
     local branches
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-31")"
+        git -C "${sb:?}" branch --list "feature/issue-31")"
     assert_not_empty "$branches" "the feature/issue-31 branch was created"
 }
 
@@ -79,7 +79,7 @@ test_worktree_new_existing_branch_exits_1() {
     assert_exit 0 "$RUN_RC" "first worktree-new succeeds"
     # Drop the worktree only (the branch lingers).
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" worktree remove .worktrees/issue-33 2>/dev/null
+        git -C "${sb:?}" worktree remove .worktrees/issue-33 2>/dev/null
     run_in "$sb" "$WT_NEW" 33
     assert_exit 1 "$RUN_RC" "worktree-new with a lingering branch exits 1"
     assert_contains "$RUN_OUT" "branch" "explains the branch already exists"
@@ -212,13 +212,13 @@ test_worktree_new_scrubs_tainted_git_env_for_mutations() {
     new_sandbox sb
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.email "test@example.com"
+        git -C "${outer:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.name "Test"
+        git -C "${outer:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
+        git -C "${outer:?}" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
 
     # Run worktree-new from the sandbox with the git env TAINTED toward outer.
     # No GIT_SCRUB on this invocation — the taint is the whole point; the script's
@@ -237,9 +237,9 @@ test_worktree_new_scrubs_tainted_git_env_for_mutations() {
 
     local sb_branch outer_branch
     sb_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-78")"
+        git -C "${sb:?}" branch --list "feature/issue-78")"
     outer_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" branch --list "feature/issue-78")"
+        git -C "${outer:?}" branch --list "feature/issue-78")"
     assert_not_empty "$sb_branch" \
         "the branch ref lands in the SANDBOX repo, not the tainted GIT_DIR target"
     assert_output_empty "$outer_branch" \
@@ -281,7 +281,7 @@ test_worktree_new_scrubs_git_config_injection_for_mutations() {
         "the worktree is created in the sandbox despite the config injection"
     local sb_branch
     sb_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-76")"
+        git -C "${sb:?}" branch --list "feature/issue-76")"
     assert_not_empty "$sb_branch" \
         "the branch ref lands in the sandbox despite the GIT_CONFIG_* injection (scrub clears the dynamic pairs)"
 }
@@ -322,13 +322,13 @@ test_worktree_new_from_submodule_placement_under_taint() {
     local outer
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.email "test@example.com"
+        git -C "${outer:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.name "Test"
+        git -C "${outer:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
+        git -C "${outer:?}" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
 
     # Invoke worktree-new from INSIDE the submodule working tree (<super>/mod) with
     # the git env TAINTED toward outer. No GIT_SCRUB on this invocation — the
@@ -357,9 +357,9 @@ test_worktree_new_from_submodule_placement_under_taint() {
     # itself tainted.
     local super_branch outer_branch
     super_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" branch --list "feature/issue-45")"
+        git -C "${super:?}" branch --list "feature/issue-45")"
     outer_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" branch --list "feature/issue-45")"
+        git -C "${outer:?}" branch --list "feature/issue-45")"
     assert_not_empty "$super_branch" \
         "the branch ref lands in the superproject, not the tainted GIT_DIR target"
     assert_output_empty "$outer_branch" \
@@ -390,13 +390,13 @@ test_worktree_new_readonly_tainted_git_env_fails_loud() {
     new_sandbox sb
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.email "test@example.com"
+        git -C "${outer:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.name "Test"
+        git -C "${outer:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
+        git -C "${outer:?}" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
 
     # Source worktree-new inside a child bash that makes GIT_DIR/GIT_COMMON_DIR
     # `declare -rx` (readonly + exported) BEFORE the script's `unset` runs, so the
@@ -425,9 +425,9 @@ test_worktree_new_readonly_tainted_git_env_fails_loud() {
     # No mutation: no branch in the sandbox OR the outer repo, and no worktree dir.
     local sb_branch outer_branch
     sb_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-78")"
+        git -C "${sb:?}" branch --list "feature/issue-78")"
     outer_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" branch --list "feature/issue-78")"
+        git -C "${outer:?}" branch --list "feature/issue-78")"
     assert_output_empty "$sb_branch" \
         "no branch ref created in the sandbox (aborted before the mutation)"
     assert_output_empty "$outer_branch" \
@@ -521,7 +521,7 @@ _cred_run() {
 # _cred_helper_remote_url <sandbox> [remote-name] — that remote's URL, or empty.
 _cred_helper_remote_url() {
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$1" remote get-url "${2:-origin}" 2>/dev/null || true
+        git -C "${1:?}" remote get-url "${2:-origin}" 2>/dev/null || true
 }
 
 # _cred_set_remote <sandbox> <url> [remote-name]
@@ -532,9 +532,9 @@ _cred_helper_remote_url() {
 _cred_set_remote() {
     local sb="$1" url="$2" name="${3:-origin}"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" remote add "$name" "$url"
+        git -C "${sb:?}" remote add "$name" "$url"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" update-ref "refs/remotes/$name/main" HEAD
+        git -C "${sb:?}" update-ref "refs/remotes/$name/main" HEAD
     # Keep the fixture OFF the network (#1341). worktree-new.sh's best-effort
     # `git fetch <remote> <branch> || true` otherwise dials the real host: the
     # github.com:8443 fixture sat in curl's 75 s connect timeout (75 of the
@@ -544,7 +544,7 @@ _cred_set_remote() {
     # script's env scrub cannot drop it, and `git remote get-url`, the input the
     # credential-host derivation reads, is unaffected.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config --local protocol.allow never
+        git -C "${sb:?}" config --local protocol.allow never
 }
 
 # --local ON BOTH READS, matching the scope worktree-new.sh writes (#932).
@@ -560,7 +560,7 @@ _cred_set_remote() {
 # _cred_helper_of <sandbox> <host> — the configured helper for <host>, or empty.
 _cred_helper_of() {
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$1" config --local --get "credential.$2.helper" 2>/dev/null || true
+        git -C "${1:?}" config --local --get "credential.$2.helper" 2>/dev/null || true
 }
 
 # _cred_any_helper <sandbox> — EVERY credential.*.helper key set anywhere in the
@@ -568,7 +568,7 @@ _cred_helper_of() {
 # one host the test happened to think of.
 _cred_any_helper() {
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$1" config --local --get-regexp '^credential\..*\.helper$' 2>/dev/null || true
+        git -C "${1:?}" config --local --get-regexp '^credential\..*\.helper$' 2>/dev/null || true
 }
 
 # AC1/AC2: an https GitHub remote with `gh` present gets the gh helper, keyed on
@@ -957,11 +957,11 @@ _cred_preset_helper() {
     for _cp_v in "$@"; do
         if [ "$_cp_first" -eq 1 ]; then
             /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-                git -C "$sb" config --local "credential.$host.helper" "$_cp_v"
+                git -C "${sb:?}" config --local "credential.$host.helper" "$_cp_v"
             _cp_first=0
         else
             /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-                git -C "$sb" config --local --add "credential.$host.helper" "$_cp_v"
+                git -C "${sb:?}" config --local --add "credential.$host.helper" "$_cp_v"
         fi
     done
 }
@@ -976,7 +976,7 @@ _cred_preset_helper() {
 # has run `gh auth login`.
 _cred_all_helpers_of() {
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$1" config --local --get-all "credential.$2.helper" 2>/dev/null || true
+        git -C "${1:?}" config --local --get-all "credential.$2.helper" 2>/dev/null || true
 }
 
 # AC1: a DIFFERENT existing helper is the operator's choice and must survive.

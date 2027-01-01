@@ -444,9 +444,9 @@ test_hook_ignores_a_broken_file_on_the_golems_branch() {
     feed="$main/.worktrees/.status/feed.jsonl"
     command rm -r "$R/.git"
     command env -uGIT_DIR -uGIT_WORK_TREE git init -q "$R"
-    command env -uGIT_DIR -uGIT_WORK_TREE git -C "$R" -c user.name=t -c user.email=t@example.invalid \
+    command env -uGIT_DIR -uGIT_WORK_TREE git -C "${R:?}" -c user.name=t -c user.email=t@example.invalid \
         -c commit.gpgsign=false commit -q --allow-empty -m init
-    command env -uGIT_DIR -uGIT_WORK_TREE git -C "$R" worktree add -q "$WORK/golem" -b golem
+    command env -uGIT_DIR -uGIT_WORK_TREE git -C "${R:?}" worktree add -q "$WORK/golem" -b golem
     toml "$WORK/golem/librarian.toml" '[golem]\nlvl = 2\n'
     local R="$WORK/golem"
     notify

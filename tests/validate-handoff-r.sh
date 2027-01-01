@@ -33,7 +33,7 @@ g() {
     local repo="$1"
     shift
     command env "${GIT_SCRUB[@]/#/-u}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
-        git -C "$repo" -c user.name=t -c user.email=t@example.invalid \
+        git -C "${repo:?}" -c user.name=t -c user.email=t@example.invalid \
         -c commit.gpgsign=false "$@"
 }
 

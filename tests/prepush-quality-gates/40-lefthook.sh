@@ -135,7 +135,7 @@ test_real_lefthook_push() {
     require_tool node || return 0
     local L="$SANDBOX/lh" url="$SANDBOX/r;true&x=\$HOME'.git" out rc
     l() { env "${GIT_SCRUB[@]/#/-u}" -uLEFTHOOK \
-        LEFTHOOK_EXCLUDE=validate-manifests,typos,dprint-check,taplo-check git -C "$L" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+        LEFTHOOK_EXCLUDE=validate-manifests,typos,dprint-check,taplo-check git -C "${L:?}" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
     env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$url"
     env "${GIT_SCRUB[@]/#/-u}" git init -q "$L"
     l checkout -q -B main

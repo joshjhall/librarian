@@ -29,7 +29,7 @@
 sb_git() {
     local dir="$1"
     shift
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" "$@"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${dir:?}" "$@"
 }
 
 # make_named_worktree <sandbox> <name> <branch>

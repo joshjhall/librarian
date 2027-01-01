@@ -45,7 +45,7 @@ trap 'command rm -rf "$SANDBOX"' EXIT
 # --- Fixture repo --------------------------------------------------------------
 R="$SANDBOX/repo"
 g() {
-    env "${GIT_SCRUB[@]/#/-u}" git -C "$R" -c user.name=t -c user.email=t@example.invalid \
+    env "${GIT_SCRUB[@]/#/-u}" git -C "${R:?}" -c user.name=t -c user.email=t@example.invalid \
         -c commit.gpgsign=false "$@"
 }
 command mkdir -p "$R/tests/lib" "$R/tests/shards" "$R/plugins/p/scripts" "$R/docs"
@@ -177,7 +177,7 @@ test_undecidable_shas_are_full() {
 
 test_unrelated_histories_are_full() {
     local orphan
-    orphan="$(env "${GIT_SCRUB[@]/#/-u}" git -C "$R" -c user.name=t -c user.email=t@example.invalid \
+    orphan="$(env "${GIT_SCRUB[@]/#/-u}" git -C "${R:?}" -c user.name=t -c user.email=t@example.invalid \
         commit-tree -m orphan "$(g rev-parse "$PR^{tree}")")"
     expect_full "no merge-base" "no merge-base" "$(pr_sel "$orphan" "$PR")"
 }
@@ -349,13 +349,13 @@ leg_step() {
     command rm -rf "$fake" "$tmp"
     command mkdir -p "$tmp"
     env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" -c '
-        git init -q "$1" && cd "$1" && git remote add origin "file://$2" &&
+        git init -q "${1:?}" && cd "${1:?}" && git remote add origin "file://$2" &&
             git fetch -q --no-tags --depth=1 origin "$3" && git checkout -q --detach FETCH_HEAD
     ' _ "$fake" "$R" "$sha" 2>/dev/null || {
         command printf 'leg_step: cannot check out %s\n' "$sha"
         return 0
     }
-    [ -z "${LEG_NO_ORIGIN:-}" ] || env "${GIT_SCRUB[@]/#/-u}" git -C "$fake" remote remove origin
+    [ -z "${LEG_NO_ORIGIN:-}" ] || env "${GIT_SCRUB[@]/#/-u}" git -C "${fake:?}" remote remove origin
     command printf '#!/usr/bin/env bash\necho "ARGS: $*"\nfor a in "$@"; do [ -f "$a" ] && { echo "LIST:"; cat "$a"; }; done\n' \
         >"$fake/tests/run-all.sh"
     body="$(step_body "$CI_YML" 'Run test suite (shard ${{ matrix.shard }})')"

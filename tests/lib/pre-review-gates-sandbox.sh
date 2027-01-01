@@ -68,16 +68,16 @@ new_git_sandbox() {
     local __out="$1" dir
     dir="$(command mktemp -d "$WORKDIR/sandbox.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" init -q 2>/dev/null || return 1
+        git -C "${dir:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" config user.email "test@example.com"
+        git -C "${dir:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" config user.name "Test"
+        git -C "${dir:?}" config user.name "Test"
     command printf 'seed\n' >"$dir/seed.txt"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" add seed.txt 2>/dev/null
+        git -C "${dir:?}" add seed.txt 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
+        git -C "${dir:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
     printf -v "$__out" '%s' "$dir"
 }
 

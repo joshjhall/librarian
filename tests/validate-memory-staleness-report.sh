@@ -183,8 +183,8 @@ test_untracked_memory_is_out_of_scope() {
     local b
     make_bundle b
     memory "$b" tracked 'stale_after: 2026-10-31\n'
-    /usr/bin/env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "$b" init -q
-    /usr/bin/env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "$b" add MEMORY.md tracked.md
+    /usr/bin/env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "${b:?}" init -q
+    /usr/bin/env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "${b:?}" add MEMORY.md tracked.md
     memory "$b" scratch 'stale_after: 2026-10-31\n'
     run_report "$b" 2026-11-09
     assert_contains "$OUT" "tracked.md" "a tracked expired memory is reported"

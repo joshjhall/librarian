@@ -182,10 +182,10 @@ test_config_repo_root_rejects_git_without_path_format() {
     new_sandbox sub
     write_old_git_stub "$sb/bin" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" -c user.name=T -c user.email=t@example.com \
+        git -C "${sub:?}" -c user.name=T -c user.email=t@example.com \
         -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" -c protocol.file.allow=always \
+        git -C "${sb:?}" -c protocol.file.allow=always \
         submodule add -q "$sub" mod 2>/dev/null; then
         have_sub=0
     fi
@@ -416,7 +416,7 @@ test_config_repo_root_scrubs_tainted_git_env() {
     new_sandbox sb
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
 
     local out rc=0
     out="$(cd "$sb" &&
@@ -459,7 +459,7 @@ _assert_config_injection_scrubbed() {
     new_sandbox sb
     # Seed a known real value the injection tries to override.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config user.name "REALNAME"
+        git -C "${sb:?}" config user.name "REALNAME"
 
     # (a) Bare git under the taint reads the INJECTED value — proves the vector is
     # live and reaches this repo (guards against a test that passes vacuously). The
@@ -608,7 +608,7 @@ _assert_bool_var_scrubbed() {
     local sb
     new_sandbox sb
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config inject.marker "REALNAME"
+        git -C "${sb:?}" config inject.marker "REALNAME"
 
     # (a0) Baseline: the SAME bare call with NO taint exits 0. Proves the fixture
     # is sound, so the fatal in (a) is attributable to the taint — not a broken
@@ -682,7 +682,7 @@ test_config_repo_root_scrubs_readonly_tainted_git_env() {
     new_sandbox sb
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
 
     # declare -rx makes GIT_DIR/GIT_COMMON_DIR readonly AND exported inside the
     # child bash before sourcing config.sh, so a bare `unset` in repo_root's
@@ -714,29 +714,29 @@ test_config_repo_root_submodule_superproject() {
     name="mod"
     # Inner submodule repo with one commit so it can be added.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" init -q 2>/dev/null || return 1
+        git -C "${sub:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" config user.email "test@example.com"
+        git -C "${sub:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" config user.name "Test"
+        git -C "${sub:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
+        git -C "${sub:?}" -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
     # Superproject that embeds it as a submodule. `protocol.file.allow=always`
     # is required for a local-path submodule add on modern git.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" init -q 2>/dev/null || return 1
+        git -C "${super:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" config user.email "test@example.com"
+        git -C "${super:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" config user.name "Test"
+        git -C "${super:?}" config user.name "Test"
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" -c protocol.file.allow=always -c commit.gpgsign=false \
+        git -C "${super:?}" -c protocol.file.allow=always -c commit.gpgsign=false \
         submodule add -q "$sub" "$name" 2>/dev/null; then
         skip_test "git submodule add unavailable — cannot build the fixture"
         return 0
     fi
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" -c commit.gpgsign=false commit -qm "add $name" 2>/dev/null || return 1
+        git -C "${super:?}" -c commit.gpgsign=false commit -qm "add $name" 2>/dev/null || return 1
 
     # Invoke repo_root from INSIDE the submodule working tree.
     local out
@@ -785,31 +785,31 @@ test_config_repo_root_submodule_superproject_scrubs_tainted_git_env() {
     name="mod"
     # Inner submodule repo with one commit so it can be added.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" init -q 2>/dev/null || return 1
+        git -C "${sub:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" config user.email "test@example.com"
+        git -C "${sub:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" config user.name "Test"
+        git -C "${sub:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
+        git -C "${sub:?}" -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
     # Superproject that embeds it as a submodule.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" init -q 2>/dev/null || return 1
+        git -C "${super:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" config user.email "test@example.com"
+        git -C "${super:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" config user.name "Test"
+        git -C "${super:?}" config user.name "Test"
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" -c protocol.file.allow=always -c commit.gpgsign=false \
+        git -C "${super:?}" -c protocol.file.allow=always -c commit.gpgsign=false \
         submodule add -q "$sub" "$name" 2>/dev/null; then
         skip_test "git submodule add unavailable — cannot build the fixture"
         return 0
     fi
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" -c commit.gpgsign=false commit -qm "add $name" 2>/dev/null || return 1
+        git -C "${super:?}" -c commit.gpgsign=false commit -qm "add $name" 2>/dev/null || return 1
     # Third, unrelated outer repo whose .git the taint points at.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
 
     # Invoke repo_root from INSIDE the submodule working tree UNDER TAINT: the
     # invocation is NOT scrubbed (no `env --unset`), and GIT_DIR/GIT_WORK_TREE/
@@ -868,31 +868,31 @@ test_config_repo_root_submodule_superproject_scrubs_readonly_tainted_git_env() {
     name="mod"
     # Inner submodule repo with one commit so it can be added.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" init -q 2>/dev/null || return 1
+        git -C "${sub:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" config user.email "test@example.com"
+        git -C "${sub:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" config user.name "Test"
+        git -C "${sub:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sub" -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
+        git -C "${sub:?}" -c commit.gpgsign=false commit -q --allow-empty -m seed 2>/dev/null || return 1
     # Superproject that embeds it as a submodule.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" init -q 2>/dev/null || return 1
+        git -C "${super:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" config user.email "test@example.com"
+        git -C "${super:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" config user.name "Test"
+        git -C "${super:?}" config user.name "Test"
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" -c protocol.file.allow=always -c commit.gpgsign=false \
+        git -C "${super:?}" -c protocol.file.allow=always -c commit.gpgsign=false \
         submodule add -q "$sub" "$name" 2>/dev/null; then
         skip_test "git submodule add unavailable — cannot build the fixture"
         return 0
     fi
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$super" -c commit.gpgsign=false commit -qm "add $name" 2>/dev/null || return 1
+        git -C "${super:?}" -c commit.gpgsign=false commit -qm "add $name" 2>/dev/null || return 1
     # Third, unrelated outer repo whose .git the taint points at.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
 
     # Invoke repo_root from INSIDE the submodule working tree UNDER a READONLY
     # taint: GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR are `declare -rx` (readonly +

@@ -341,9 +341,9 @@ reg_reset() {
 }
 reg_reset
 git init -q "$FX" 2>/dev/null
-git -C "$FX" add -A
-git -C "$FX" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm base
-REG_BASE="$(git -C "$FX" rev-parse HEAD)"
+git -C "${FX:?}" add -A
+git -C "${FX:?}" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm base
+REG_BASE="$(git -C "${FX:?}" rev-parse HEAD)"
 
 # reg_edit <awk program> — rewrite the entry point from its committed text.
 reg_edit() {
@@ -409,7 +409,7 @@ test_any_other_entry_edit_forces_all() {
     reg_all "an indented registration" '{ print } /test_b /{ print "    run_fragment_test test_d \"d\"" }'
     reg_all "no edit at all" '{ print }'
     reg_edit "{ print } $add"
-    git -C "$FX" config core.fileMode true
+    git -C "${FX:?}" config core.fileMode true
     command chmod +x "$REG_ENTRY"
     assert_all "$(reg_select)" "the edit does more than register tests" "a mode change beside a registration"
     command chmod -x "$REG_ENTRY"
@@ -483,15 +483,15 @@ test_diff_ignores_user_config() {
     local out
     # Two hunks a few lines apart, which diff.interHunkContext would fuse.
     reg_edit '{ print } /20-b/{ print "    30-c.sh \\" } /test_b /{ print "run_fragment_test test_d \"d\"" }'
-    git -C "$FX" config diff.interHunkContext 10
-    git -C "$FX" config diff.context 5
-    git -C "$FX" config color.ui always
-    git -C "$FX" config diff.external false
+    git -C "${FX:?}" config diff.interHunkContext 10
+    git -C "${FX:?}" config diff.context 5
+    git -C "${FX:?}" config color.ui always
+    git -C "${FX:?}" config diff.external false
     out="$(reg_select)"
-    git -C "$FX" config --unset color.ui
-    git -C "$FX" config --unset diff.external
-    git -C "$FX" config --unset diff.interHunkContext
-    git -C "$FX" config --unset diff.context
+    git -C "${FX:?}" config --unset color.ui
+    git -C "${FX:?}" config --unset diff.external
+    git -C "${FX:?}" config --unset diff.interHunkContext
+    git -C "${FX:?}" config --unset diff.context
     assert_contains "$out" "SEL:30-c.sh 40-d.sh|" "forced colour, an external diff tool and wider context change nothing"
 }
 

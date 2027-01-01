@@ -57,9 +57,9 @@ _crg_entry() {
 # settings file; without it the seed refuses (it would dirty the worktree).
 _crg_ignore() {
     command printf '.claude/settings.local.json\n.worktrees/\n' >"$1/.gitignore"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$1" add .gitignore 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${1:?}" add .gitignore 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$1" -c commit.gpgsign=false commit -qm gitignore 2>/dev/null
+        git -C "${1:?}" -c commit.gpgsign=false commit -qm gitignore 2>/dev/null
 }
 
 # _crg_populate <entry> — what `cargo build` leaves: nested incremental objects.
@@ -268,7 +268,7 @@ test_worktree_rm_name_mode_leaves_cargo_cache_alone() {
     key_dir="${key_dir%/*}"
     command mkdir -p "$key_dir/issue-scratch" "$key_dir/scratch"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" worktree add -q .worktrees/scratch -b scratch 2>/dev/null
+        git -C "${sb:?}" worktree add -q .worktrees/scratch -b scratch 2>/dev/null
 
     _crg_run "$WT_RM" "$sb" "$cache" scratch
     assert_exit 0 "$RUN_RC" "name-mode teardown exits 0"

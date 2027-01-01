@@ -42,7 +42,7 @@ test_arm_refusal_reads_gitlab_auto_merge() {
     glab_cases_runnable || return 0
     local out rc head on
     arm_repo 'schema_version = 1\n[review]\nhuman_merge_paths = ["/gate.sh"]\n'
-    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    head="$(command git -C "${ARM_REPO:?}" rev-parse HEAD)"
     for on in true false; do
         reset_logs
         printf '{"state":"opened","merge_when_pipeline_succeeds":%s}\n' "$on" >"$SB/glab_mr"
@@ -119,9 +119,9 @@ test_arm_gitlab_closing_keyword() {
     glab_cases_runnable || return 0
     local out rc=0 head
     arm_repo 'schema_version = 1\n[merge]\nclosing_keywords = "forbid"\n'
-    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Implements #12'
-    command git -C "$ARM_REPO" remote add origin https://github.com/acme/widgets.git
-    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    command git -C "${ARM_REPO:?}" commit -q --amend -m 'change' -m 'Implements #12'
+    command git -C "${ARM_REPO:?}" remote add origin https://github.com/acme/widgets.git
+    head="$(command git -C "${ARM_REPO:?}" rev-parse HEAD)"
     reset_logs
     printf '{"title":"t","description":"","state":"opened","merge_when_pipeline_succeeds":false}\n' >"$SB/glab_mr"
     out="$(mq_arm 7 --platform gitlab --head "$head" 2>"$SB/arm.err")" || rc=$?

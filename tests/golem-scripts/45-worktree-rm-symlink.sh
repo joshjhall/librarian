@@ -82,10 +82,10 @@ _plant_git_raw_stub() {
     quoted="$(
         probe="$(command mktemp -d "$WORKDIR/quote.XXXXXX")" || exit 1
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" HOME="$probe" \
-            git -C "$probe" init -q 2>/dev/null
+            git -C "${probe:?}" init -q 2>/dev/null
         command touch "$probe/$path" 2>/dev/null
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" HOME="$probe" \
-            git -C "$probe" -c core.quotePath=true status --porcelain 2>/dev/null |
+            git -C "${probe:?}" -c core.quotePath=true status --porcelain 2>/dev/null |
             command sed -n '1s/^...//p'
     )"
     # FAIL LOUD on an empty probe — never fall back to the bare path. The probe
@@ -220,9 +220,9 @@ _sandbox_with_symlink() {
     command printf 'other contents\n' >"$box/OTHER.md"
     (cd "$box" && command ln -s "$target" "$link") || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$box" add -A 2>/dev/null || return 1
+        git -C "${box:?}" add -A 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$box" -c commit.gpgsign=false commit -qm "add symlink" 2>/dev/null || return 1
+        git -C "${box:?}" -c commit.gpgsign=false commit -qm "add symlink" 2>/dev/null || return 1
     eval "$__out=\$box"
 }
 
@@ -383,9 +383,9 @@ test_worktree_rm_counts_multiple_stale_symlinks() {
     _sandbox_with_symlink sb AGENTS.md CLAUDE.md || return 1
     # A second committed symlink, mirroring .codegraph in the real fixture.
     (cd "$sb" && command ln -s CLAUDE.md SECOND.md)
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" add -A 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" add -A 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" -c commit.gpgsign=false commit -qm "second symlink" 2>/dev/null
+        git -C "${sb:?}" -c commit.gpgsign=false commit -qm "second symlink" 2>/dev/null
     run_in "$sb" "$WT_NEW" 67
     assert_exit 0 "$RUN_RC" "worktree-new succeeds with two committed symlinks"
     blob_a="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \

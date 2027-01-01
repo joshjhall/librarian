@@ -218,12 +218,12 @@ arm_repo() {
     command git init -q "$ARM_REPO"
     printf 'x\n' >"$ARM_REPO/README"
     [ $# -eq 0 ] || printf '%b' "$1" >"$ARM_REPO/librarian.toml"
-    command git -C "$ARM_REPO" add -A
-    command git -C "$ARM_REPO" commit -q -m base
-    command git -C "$ARM_REPO" update-ref refs/remotes/origin/main HEAD
+    command git -C "${ARM_REPO:?}" add -A
+    command git -C "${ARM_REPO:?}" commit -q -m base
+    command git -C "${ARM_REPO:?}" update-ref refs/remotes/origin/main HEAD
     printf 'x\n' >"$ARM_REPO/gate.sh"
-    command git -C "$ARM_REPO" add -A
-    command git -C "$ARM_REPO" commit -q -m change
+    command git -C "${ARM_REPO:?}" add -A
+    command git -C "${ARM_REPO:?}" commit -q -m change
 }
 arm_repo
 

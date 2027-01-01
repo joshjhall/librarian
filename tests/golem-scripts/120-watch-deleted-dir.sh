@@ -21,8 +21,8 @@ _ddw_run() {
     [ -n "$sb" ] && sb="$(cd "$sb" && command pwd -P)" || return 1
     [ "$sb" != "$(cd "$REPO_ROOT" && command pwd -P)" ] || return 1
     stub="$(command mktemp -d "$WORKDIR/ddw.XXXXXX")" || return 1
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" worktree add -q "$sb/.worktrees/issue-7" -b feature/issue-7 2>/dev/null
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" worktree add -q "$sb/.worktrees/issue-8" -b feature/issue-8 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" worktree add -q "$sb/.worktrees/issue-7" -b feature/issue-7 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" worktree add -q "$sb/.worktrees/issue-8" -b feature/issue-8 2>/dev/null
     # Past planning, so golem-7's plan-mode footer is drift.
     command mkdir -p "$sb/.worktrees/issue-7/.claude/memory/tmp"
     command printf '{"phase":"implement"}\n' >"$sb/.worktrees/issue-7/.claude/memory/tmp/next-issue-7.json"
@@ -180,7 +180,7 @@ test_enter_root_stays_put_in_a_submodule() {
     new_sandbox sb || return 1
     sb="$(cd "$sb" && command pwd -P)"
     new_sandbox sub || return 1
-    if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c protocol.file.allow=always \
+    if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" -c protocol.file.allow=always \
         submodule add -q "$sub" mod 2>/dev/null; then
         skip_test "git submodule add unavailable"
         return

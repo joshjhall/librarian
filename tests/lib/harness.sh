@@ -24,8 +24,9 @@ set -euo pipefail
 
 # Make a local run as hermetic as CI: drop BASH_ENV and env-injected git config
 # before any test spawns a child (#1274). See the file for the why.
+# builtin: that file defines `cd`, so shellcheck 0.11 reports a plain one here (SC2218).
 # shellcheck source=tests/lib/hermetic-env.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-env.sh"
+. "$(builtin cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-env.sh"
 
 # --- Counters / state -------------------------------------------------------
 
@@ -81,6 +82,8 @@ run_test() {
         fi
     fi
 
+    _fail_on_refused_cd
+
     if [ "$TEST_STATUS" = "skipped" ]; then
         : # already reported by skip_test
     elif [ "$TEST_STATUS" = "failed" ]; then
@@ -89,6 +92,18 @@ run_test() {
         TESTS_PASSED=$((TESTS_PASSED + 1))
         printf '%s\n' "${_C_GREEN}PASS${_C_RESET}"
     fi
+}
+
+# Internal: the guard leaves a dangling link (-L). -e is for anything else put there.
+_cd_was_refused() { [ -e "$CD_REFUSED" ] || [ -L "$CD_REFUSED" ]; }
+
+# Internal: fail the current test if the `cd` guard refused an empty path, even
+# when the caller discarded the status (#1926, hermetic-env.sh).
+_fail_on_refused_cd() {
+    _cd_was_refused || return 0
+    _fail "a command was about to run outside its sandbox" \
+        "$(command readlink "$CD_REFUSED" || printf 'something else is at %s' "$CD_REFUSED")"
+    (command rm -f "$CD_REFUSED") 2>/dev/null || true # a subshell, as in hermetic-env.sh
 }
 
 # Internal: record a failing assertion. Prints details; flips TEST_STATUS.
@@ -663,6 +678,12 @@ assert_contract_carries() {
 
 # generate_report prints a summary and exits non-zero if any test failed.
 generate_report() {
+    # A refusal after the last test: run_test has reported any earlier one.
+    if _cd_was_refused; then
+        TEST_STATUS=""
+        _fail_on_refused_cd
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
     printf '\n%s\n' "${_C_BOLD}Summary${_C_RESET}"
     printf '  Total:   %d\n' "$TESTS_RUN"
     printf '  Passed:  %s%d%s\n' "${_C_GREEN}" "$TESTS_PASSED" "${_C_RESET}"

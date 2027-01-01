@@ -16,8 +16,8 @@ toml() {
 
 # pr_commit — commit whatever the PR's checkout holds now, as a PR would.
 pr_commit() {
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$CFG_WT" add -A &&
-        command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$CFG_WT" \
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "${CFG_WT:?}" add -A &&
+        command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "${CFG_WT:?}" \
             -c user.name=t -c user.email=t@t commit -q -m pr
 }
 
@@ -237,7 +237,7 @@ test_base_same_named_refs_are_not_read() {
     need_jq || return 0
     local empty rc=0
     mk_base_repo || return 0
-    empty="$(command git -C "$CFG_MAIN" rev-parse HEAD)"
+    empty="$(command git -C "${CFG_MAIN:?}" rev-parse HEAD)"
     cfg_base librarian.toml "$GATE_TOML"
     { cfg_git tag origin/main "$empty" && cfg_git branch origin/main "$empty"; } || rc=$?
     assert_exit 0 "$rc" "a tag and a branch named like the base were made"
@@ -297,7 +297,7 @@ test_base_missing_is_fetched() {
     run_cfg "$CFG_WT" -- 7 --level 2
     assert_exit 8 "$RC" "the base was fetched, and its declaration applies"
     assert_contains "$OUT" "librarian.toml requires: Merge gate" "and is announced"
-    assert_equals "false" "$(command git -C "$CFG_MAIN" rev-parse --is-shallow-repository)" "the clone is still a full one"
+    assert_equals "false" "$(command git -C "${CFG_MAIN:?}" rev-parse --is-shallow-repository)" "the clone is still a full one"
     # It is there now, so the next wait needs no remote.
     cfg_git remote set-url origin "$SB/no-such-remote"
     reset "$ONLY_BUILD"
@@ -425,7 +425,7 @@ test_base_git_failures_fail_closed() {
     assert_exit 3 "$RC" "git cannot list the remotes"
     assert_contains "$OUT" "cannot list the repo's remotes" "says so"
     # A damaged or partial clone: the tree is there, the file is not.
-    blob="$(command git -C "$CFG_MAIN" rev-parse HEAD:librarian.toml)"
+    blob="$(command git -C "${CFG_MAIN:?}" rev-parse HEAD:librarian.toml)"
     command rm -f "${CFG_MAIN:?}/.git/objects/${blob:0:2}/${blob:2}"
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3
@@ -433,7 +433,7 @@ test_base_git_failures_fail_closed() {
     assert_contains "$OUT" "cannot read librarian.toml at origin/main" "says so"
     assert_equals "0" "$(polls)" "and stops before polling"
     mk_base_repo "$YML" 'required_checks: Merge gate' || return 0
-    blob="$(command git -C "$CFG_MAIN" rev-parse HEAD:.claude)"
+    blob="$(command git -C "${CFG_MAIN:?}" rev-parse HEAD:.claude)"
     command rm -f "${CFG_MAIN:?}/.git/objects/${blob:0:2}/${blob:2}"
     reset "$ONLY_BUILD"
     run_cfg "$CFG_WT" -- 7 --level 3

@@ -287,7 +287,7 @@ _frag_registered() {
             ;;
     esac
     # The flags pin the format against the user's own git config.
-    diff="$(git -C "$root" diff -U0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv --no-renames \
+    diff="$(git -C "${root:?}" diff -U0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv --no-renames \
         "$base" -- "$erel" 2>/dev/null)" || {
         command printf 'its diff from %s is unreadable' "$base"
         return 1

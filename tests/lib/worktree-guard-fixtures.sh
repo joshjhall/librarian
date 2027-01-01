@@ -38,15 +38,15 @@ FIXTURE="$(cd "$FIXTURE" && command pwd -P)"
 trap 'command rm -rf "$FIXTURE"' EXIT
 MAIN_DIR="$FIXTURE/repo"
 command mkdir -p "$MAIN_DIR"
-git_clean -C "$MAIN_DIR" init -q
-git_clean -C "$MAIN_DIR" config user.email "test@example.com"
-git_clean -C "$MAIN_DIR" config user.name "Test"
+git_clean -C "${MAIN_DIR:?}" init -q
+git_clean -C "${MAIN_DIR:?}" config user.email "test@example.com"
+git_clean -C "${MAIN_DIR:?}" config user.name "Test"
 printf 'seed\n' >"$MAIN_DIR/seed.txt"
-git_clean -C "$MAIN_DIR" add seed.txt
-git_clean -C "$MAIN_DIR" -c commit.gpgsign=false commit -qm seed
+git_clean -C "${MAIN_DIR:?}" add seed.txt
+git_clean -C "${MAIN_DIR:?}" -c commit.gpgsign=false commit -qm seed
 # Linked worktree at repo/.worktrees/issue-1 on a new branch.
 WT_DIR="$MAIN_DIR/.worktrees/issue-1"
-git_clean -C "$MAIN_DIR" worktree add -q -b feature/issue-1 "$WT_DIR" >/dev/null 2>&1
+git_clean -C "${MAIN_DIR:?}" worktree add -q -b feature/issue-1 "$WT_DIR" >/dev/null 2>&1
 
 # Canonicalize (mktemp under /tmp may be a symlink to /private/tmp on macOS); the
 # hook resolves roots with `cd … && pwd`, so compare against the same.
@@ -64,20 +64,20 @@ SM_SUPER=""
 SM_WT=""
 SM_SUB=""
 if _sub_src="$FIXTURE/sub_src" && command mkdir -p "$_sub_src" &&
-    git_clean -C "$_sub_src" init -q 2>/dev/null &&
-    git_clean -C "$_sub_src" config user.email "test@example.com" &&
-    git_clean -C "$_sub_src" config user.name "Test" &&
+    git_clean -C "${_sub_src:?}" init -q 2>/dev/null &&
+    git_clean -C "${_sub_src:?}" config user.email "test@example.com" &&
+    git_clean -C "${_sub_src:?}" config user.name "Test" &&
     { printf 'x\n' >"$_sub_src/f"; } &&
-    git_clean -C "$_sub_src" add f 2>/dev/null &&
-    git_clean -C "$_sub_src" -c commit.gpgsign=false commit -qm s 2>/dev/null; then
+    git_clean -C "${_sub_src:?}" add f 2>/dev/null &&
+    git_clean -C "${_sub_src:?}" -c commit.gpgsign=false commit -qm s 2>/dev/null; then
     SM_SUPER="$FIXTURE/outer"
     command mkdir -p "$SM_SUPER"
-    if git_clean -C "$SM_SUPER" init -q 2>/dev/null &&
-        git_clean -C "$SM_SUPER" config user.email "test@example.com" &&
-        git_clean -C "$SM_SUPER" config user.name "Test" &&
-        git_clean -C "$SM_SUPER" -c protocol.file.allow=always \
+    if git_clean -C "${SM_SUPER:?}" init -q 2>/dev/null &&
+        git_clean -C "${SM_SUPER:?}" config user.email "test@example.com" &&
+        git_clean -C "${SM_SUPER:?}" config user.name "Test" &&
+        git_clean -C "${SM_SUPER:?}" -c protocol.file.allow=always \
             -c commit.gpgsign=false submodule add -q "$_sub_src" sub 2>/dev/null &&
-        git_clean -C "$SM_SUPER" -c commit.gpgsign=false commit -qm add-sub 2>/dev/null &&
+        git_clean -C "${SM_SUPER:?}" -c commit.gpgsign=false commit -qm add-sub 2>/dev/null &&
         git_clean -C "$SM_SUPER/sub" worktree add -q -b feature/issue-20 \
             "$SM_SUPER/sub_wt20" >/dev/null 2>&1; then
         SM_SUPER="$(cd "$SM_SUPER" && pwd)"
@@ -98,12 +98,12 @@ BARE_OK=0
 BARE_GITDIR=""
 BARE_WT=""
 if _bseed="$FIXTURE/bare_seed" && command mkdir -p "$_bseed" &&
-    git_clean -C "$_bseed" init -q 2>/dev/null &&
-    git_clean -C "$_bseed" config user.email "test@example.com" &&
-    git_clean -C "$_bseed" config user.name "Test" &&
+    git_clean -C "${_bseed:?}" init -q 2>/dev/null &&
+    git_clean -C "${_bseed:?}" config user.email "test@example.com" &&
+    git_clean -C "${_bseed:?}" config user.name "Test" &&
     { printf 'a\n' >"$_bseed/a"; } &&
-    git_clean -C "$_bseed" add a 2>/dev/null &&
-    git_clean -C "$_bseed" -c commit.gpgsign=false commit -qm a 2>/dev/null &&
+    git_clean -C "${_bseed:?}" add a 2>/dev/null &&
+    git_clean -C "${_bseed:?}" -c commit.gpgsign=false commit -qm a 2>/dev/null &&
     git_clean clone -q --bare "$_bseed" "$FIXTURE/bare.git" 2>/dev/null &&
     git_clean -C "$FIXTURE/bare.git" worktree add -q -b feature/issue-30 \
         "$FIXTURE/bare_wt30" >/dev/null 2>&1; then
@@ -170,18 +170,18 @@ _exotic_sgd_fixture() {
     EX_MAIN="$EX_ROOT/work"
     EX_STORE="$EX_ROOT/store"
     command mkdir -p "$EX_MAIN" || return 1
-    git_clean -C "$EX_MAIN" init -q --separate-git-dir="$EX_STORE" 2>/dev/null || return 1
-    git_clean -C "$EX_MAIN" config user.email "test@example.com"
-    git_clean -C "$EX_MAIN" config user.name "Test"
+    git_clean -C "${EX_MAIN:?}" init -q --separate-git-dir="$EX_STORE" 2>/dev/null || return 1
+    git_clean -C "${EX_MAIN:?}" config user.email "test@example.com"
+    git_clean -C "${EX_MAIN:?}" config user.name "Test"
     { printf 'x\n' >"$EX_MAIN/seed.txt"; } || return 1
-    git_clean -C "$EX_MAIN" add seed.txt 2>/dev/null || return 1
-    git_clean -C "$EX_MAIN" -c commit.gpgsign=false commit -qm s 2>/dev/null || return 1
-    git_clean -C "$EX_MAIN" worktree add -q -b "feature/issue-$1" "$EX_ROOT/wt" >/dev/null 2>&1 || return 1
+    git_clean -C "${EX_MAIN:?}" add seed.txt 2>/dev/null || return 1
+    git_clean -C "${EX_MAIN:?}" -c commit.gpgsign=false commit -qm s 2>/dev/null || return 1
+    git_clean -C "${EX_MAIN:?}" worktree add -q -b "feature/issue-$1" "$EX_ROOT/wt" >/dev/null 2>&1 || return 1
     EX_MAIN="$(cd "$EX_MAIN" && pwd)"
     EX_WT="$(cd "$EX_ROOT/wt" && pwd)"
     # Confirm the common-dir really landed in the residual (non-.git, non-module) shape.
     local cd
-    cd="$(git_clean -C "$EX_WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    cd="$(git_clean -C "${EX_WT:?}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     case "$cd" in
         "" | */.git | */.git/modules/*) return 1 ;;
     esac

@@ -310,8 +310,8 @@ test_librarian_selector_is_silent() {
     command mkdir "$broken"
     command git -C "$REPO_ROOT" checkout-index -a --prefix="$broken/"
     command rm "$broken/bin/lefthook/pre-push/quality-gates.sh"
-    command git -C "$broken" init -q .
-    command git -C "$broken" add -A
+    command git -C "${broken:?}" init -q .
+    command git -C "${broken:?}" add -A
     for impl in $IMPLS; do
         cmd="env PATTERNS_FORCE_BASH=1 bash $SK/patterns.sh"
         [ "$impl" = sh ] || cmd="python3 $SK/patterns.py"

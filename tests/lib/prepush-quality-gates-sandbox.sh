@@ -28,7 +28,7 @@ trap '[ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null; command rm -rf "$SANDBOX"'
 
 R="$SANDBOX/repo"
 g() {
-    env "${GIT_SCRUB[@]/#/-u}" git -C "$R" -c user.name=t -c user.email=t@example.invalid \
+    env "${GIT_SCRUB[@]/#/-u}" git -C "${R:?}" -c user.name=t -c user.email=t@example.invalid \
         -c commit.gpgsign=false "$@"
 }
 

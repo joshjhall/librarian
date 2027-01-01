@@ -81,7 +81,7 @@ test_bare_root_beside_a_git_entry() {
     done
     command printf 'gitdir: ./.bare\r\n' >"$hub/.git"
     assert_equals "$hub" "$(_bare_eval "$hub/.bare" repo_root)" "a CRLF .git file, which git accepts, counts too"
-    _bare_git -C "$hub" worktree add -q "$hub/main-wt" -b main-wt
+    _bare_git -C "${hub:?}" worktree add -q "$hub/main-wt" -b main-wt
     assert_equals "$hub" "$(_bare_eval "$hub/main-wt" repo_root)" "a hub worktree answers the hub"
 
     command cp -R "$srv/b.git" "$hub/other.git"
@@ -186,7 +186,7 @@ _bare_teardown_case() {
     seed="${srv%/srv}"
     plant_tmux_stub "$srv"
     if [ "$layout" = outer ]; then
-        _bare_git -C "$seed" worktree add -q "$seed/.worktrees/issue-9" -b feature/issue-9
+        _bare_git -C "${seed:?}" worktree add -q "$seed/.worktrees/issue-9" -b feature/issue-9
         assert_true "[ -e '$seed/.worktrees/issue-9/.git' ]" "$layout control: the outer repo has its own issue-9"
         command mkdir -p "$seed/.worktrees/.status"
         command printf '{}\n' >"$seed/.worktrees/.status/golem-9.json"
@@ -223,7 +223,7 @@ _bare_teardown_case() {
     if [ "$layout" = outer ]; then
         assert_true "[ -e '$seed/.worktrees/issue-9/.git' ]" "the outer repo's worktree survives"
         assert_true "[ -e '$seed/.worktrees/.status/golem-9.json' ]" "the outer repo's status file survives"
-        head="$(command git -C "$seed" branch --list feature/issue-9)"
+        head="$(command git -C "${seed:?}" branch --list feature/issue-9)"
         assert_contains "$head" "feature/issue-9" "the outer repo's branch survives"
     fi
 }
@@ -273,7 +273,7 @@ test_misplaced_refusal_checkouts_and_stale_entries() {
     seed="${srv%/srv}"
     plant_tmux_stub "$srv"
     plant_tmux_stub "$seed"
-    _bare_git -C "$seed" worktree add -q "$seed/elsewhere-9" -b feature/issue-9
+    _bare_git -C "${seed:?}" worktree add -q "$seed/elsewhere-9" -b feature/issue-9
     assert_true "[ -e '$seed/elsewhere-9/.git' ]" "control: the checkout has issue 9 elsewhere"
     _bare_run "$seed" . "$WT_RM" 9
     assert_not_contains "$RUN_OUT" "Nothing was removed" "an ordinary checkout is not refused"
@@ -338,17 +338,17 @@ test_misplaced_refusal_with_submodules_prints_no_removal() {
         _bare_git -C "$srv/a.git" worktree add -q "$wt" -b feature/issue-9 "$base" || return 1
         case "$state" in
             populated | deinit | removed)
-                _bare_git -C "$wt" -c protocol.file.allow=always submodule --quiet update --init || return 1
+                _bare_git -C "${wt:?}" -c protocol.file.allow=always submodule --quiet update --init || return 1
                 ;;
             embedded)
                 # A clone added as a gitlink: its repository is not in modules/.
-                _bare_git clone -q "$srv/lib" "$wt/lib" && _bare_git -C "$wt" add lib &&
-                    _bare_git -C "$wt" commit -qm "embed lib" || return 1
+                _bare_git clone -q "$srv/lib" "$wt/lib" && _bare_git -C "${wt:?}" add lib &&
+                    _bare_git -C "${wt:?}" commit -qm "embed lib" || return 1
                 ;;
         esac
-        [ "$state" != deinit ] || _bare_git -C "$wt" submodule --quiet deinit --all
+        [ "$state" != deinit ] || _bare_git -C "${wt:?}" submodule --quiet deinit --all
         # No gitlink left in the index: only the worktree's modules/ dir remains.
-        [ "$state" != removed ] || { _bare_git -C "$wt" rm -qf lib && _bare_git -C "$wt" commit -qm "drop lib"; }
+        [ "$state" != removed ] || { _bare_git -C "${wt:?}" rm -qf lib && _bare_git -C "${wt:?}" commit -qm "drop lib"; }
         refused=yes
         if _bare_git -C "$srv/a.git" worktree move "$wt" "$srv/moved"; then
             refused=no
@@ -398,8 +398,8 @@ test_teardown_knows_a_symlinked_worktree_dir() {
             command mkdir -p "$real"
             command rm -rf "$dir/.worktrees"
             command ln -s "$real" "$dir/.worktrees"
-            _bare_git -C "$dir" worktree add -q "$dir/.worktrees/issue-9" -b feature/issue-9
-            assert_contains "$(command git -C "$dir" worktree list)" "$real/issue-9" \
+            _bare_git -C "${dir:?}" worktree add -q "$dir/.worktrees/issue-9" -b feature/issue-9
+            assert_contains "$(command git -C "${dir:?}" worktree list)" "$real/issue-9" \
                 "$label: control: git records the resolved path"
 
             command printf 'work\n' >"$real/issue-9/uncommitted.txt"
@@ -411,24 +411,24 @@ test_teardown_knows_a_symlinked_worktree_dir() {
             # Git refuses to remove a locked one even with --force, and it stays
             # registered, so the re-read after that failure must recognize it too.
             command rm -f "$real/issue-9/uncommitted.txt"
-            _bare_git -C "$dir" worktree lock "$real/issue-9"
+            _bare_git -C "${dir:?}" worktree lock "$real/issue-9"
             _bare_run "$srv" "$rel" "$WT_RM" 9
             assert_exit 1 "$RUN_RC" "$label: a locked worktree is refused"
             assert_true "[ -e '$real/issue-9/.git' ]" "$label: the locked worktree survives"
-            _bare_git -C "$dir" worktree unlock "$real/issue-9"
+            _bare_git -C "${dir:?}" worktree unlock "$real/issue-9"
 
             _bare_run "$srv" "$rel" "$WT_RM" 9
             assert_exit 0 "$RUN_RC" "$label: a clean one is torn down"
             assert_contains "$RUN_OUT" "removed worktree" "$label: by git, not as a leftover"
             assert_true "[ ! -e '$real/issue-9' ]" "$label: the worktree is gone"
-            assert_equals "" "$(command git -C "$dir" branch --list feature/issue-9)" "$label: and its branch"
+            assert_equals "" "$(command git -C "${dir:?}" branch --list feature/issue-9)" "$label: and its branch"
 
             # Teardown by name reads the branch from the registration.
-            _bare_git -C "$dir" worktree add -q "$dir/.worktrees/probe-x" -b scratch/probe
+            _bare_git -C "${dir:?}" worktree add -q "$dir/.worktrees/probe-x" -b scratch/probe
             _bare_run "$srv" "$rel" "$WT_RM" probe-x
             assert_exit 0 "$RUN_RC" "$label: teardown by name succeeds"
             assert_true "[ ! -e '$real/probe-x' ]" "$label: the named worktree is gone"
-            assert_equals "" "$(command git -C "$dir" branch --list scratch/probe)" "$label: and its branch"
+            assert_equals "" "$(command git -C "${dir:?}" branch --list scratch/probe)" "$label: and its branch"
         done
     done
 }

@@ -29,7 +29,7 @@ command chmod +x "$DISP_DIR/ci-wait-gitlab.sh"
 mk_forge_repo() {
     local d g
     d="$(command mktemp -d "$SB/forge.XXXXXX")"
-    g=(command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" -c user.name=t -c user.email=t@t)
+    g=(command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "${d:?}" -c user.name=t -c user.email=t@t)
     "${g[@]}" init -q &&
         "${g[@]}" remote add origin "$1" &&
         "${g[@]}" commit -q --allow-empty -m base &&
@@ -140,7 +140,7 @@ test_zero_remotes_stays_on_github() {
     need_jq || return 0
     local d
     d="$(command mktemp -d "$SB/noremote.XXXXXX")"
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$d" init -q
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "${d:?}" init -q
     reset "$GREEN"
     run_disp "$d" -- 7 --level 3
     assert_exit 0 "$RC" "zero remotes: GitHub path"
@@ -358,7 +358,7 @@ test_flag_shaped_value_is_not_a_flag() {
 test_no_origin_falls_back_to_first_remote() {
     local repo
     repo="$(mk_forge_repo "git@gitlab.example.com:o/r.git")"
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$repo" remote rename origin lab
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "${repo:?}" remote rename origin lab
     run_disp "$repo" -- 7 --level 3
     assert_exit 0 "$RC" "no origin: the first 'git remote -v' line decides"
     assert_equals "7 --level 3 " "$(waiter_argv)" "no origin + a GitLab remote: dispatched to the GitLab waiter"
@@ -435,14 +435,14 @@ test_repo_config_bare_and_separate_gitdir_on_gitlab() {
     local g=(command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git)
     local bare="$SB/gl-bare.git" wt="$SB/gl-sep-wt" gd="$SB/gl-sep-gd"
     "${g[@]}" init -q --bare "$bare" >/dev/null 2>&1
-    "${g[@]}" -C "$bare" remote add origin "git@gitlab.example.com:o/r.git"
+    "${g[@]}" -C "${bare:?}" remote add origin "git@gitlab.example.com:o/r.git"
     assert_file_exists "$bare/HEAD" "a bare GitLab sandbox repo was built"
     run_disp "$bare" -- 7 --level 3
     assert_exit 0 "$RC" "a bare GitLab repo declares nothing: dispatched"
     assert_equals "7 --level 3 " "$(waiter_argv)" "bare repo: the GitLab waiter ran"
 
     "${g[@]}" init -q --separate-git-dir "$gd" "$wt" >/dev/null 2>&1
-    "${g[@]}" -C "$wt" remote add origin "git@gitlab.example.com:o/r.git"
+    "${g[@]}" -C "${wt:?}" remote add origin "git@gitlab.example.com:o/r.git"
     assert_file_exists "$gd/HEAD" "a --separate-git-dir GitLab sandbox was built"
     command mkdir -p "$wt/.claude"
     command printf 'required_checks: Merge gate\n' >"$wt/.claude/ci-wait.yml"

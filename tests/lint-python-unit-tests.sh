@@ -49,7 +49,7 @@ has_tests() {
 # a trailing `corpus\t<N>` row. Returns 1 on any violation, including N == 0.
 scan() {
     local root="$1" tools baseline path module bad=0 n=0
-    tools="$(command git -C "$root" ls-files -- 'plugins/**/*.py' |
+    tools="$(command git -C "${root:?}" ls-files -- 'plugins/**/*.py' |
         command grep -v '/patterns\.py$' || true)"
     baseline=""
     if [ -f "$root/$BASELINE_REL" ]; then
@@ -143,8 +143,8 @@ fixture() {
         case "$f" in */*) command mkdir -p "$dir/${f%/*}" ;; esac
         : >"$dir/$f"
     done
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" init -q
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" add -A
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${dir:?}" init -q
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${dir:?}" add -A
     printf -v "$__out" '%s' "$dir"
 }
 

@@ -24,7 +24,7 @@ WORK="$(command mktemp -d)"
 trap 'command rm -rf "${WORK:?}"' EXIT
 GIT_SCRUB=(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY)
 g() {
-    command env "${GIT_SCRUB[@]/#/-u}" git -C "$R" -c user.name=t -c user.email=t@t \
+    command env "${GIT_SCRUB[@]/#/-u}" git -C "${R:?}" -c user.name=t -c user.email=t@t \
         -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
 }
 

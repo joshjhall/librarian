@@ -93,16 +93,16 @@ new_sandbox() {
     local __out="$1" dir
     dir="$(command mktemp -d "$WORKDIR/sandbox.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" init -q 2>/dev/null || return 1
+        git -C "${dir:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" config user.email "test@example.com"
+        git -C "${dir:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" config user.name "Test"
+        git -C "${dir:?}" config user.name "Test"
     command printf 'seed\n' >"$dir/seed.txt"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" add seed.txt 2>/dev/null
+        git -C "${dir:?}" add seed.txt 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
+        git -C "${dir:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
     command mkdir -p "$dir/.worktrees/.status"
     # Per-sandbox socket dir under the SHORT root (see TMUX_ROOT above), so the
     # per-sandbox isolation property is unchanged while the path stays under the
@@ -391,38 +391,39 @@ _make_super_with_submodule() {
     inner="$(command mktemp -d "$WORKDIR/smsub.XXXXXX")" || return 1
     sup="$(command mktemp -d "$WORKDIR/smsuper.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$inner" init -q 2>/dev/null || return 1
+        git -C "${inner:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$inner" config user.email "test@example.com"
+        git -C "${inner:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$inner" config user.name "Test"
+        git -C "${inner:?}" config user.name "Test"
     command mkdir -p "$inner/bin"
     command printf '#!/bin/sh\n' >"$inner/bin/fix.sh" # lint-allow-path: shebang in generated fixture-script data
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$inner" add bin/fix.sh 2>/dev/null
+        git -C "${inner:?}" add bin/fix.sh 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$inner" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
+        git -C "${inner:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sup" init -q 2>/dev/null || return 1
+        git -C "${sup:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sup" config user.email "test@example.com"
+        git -C "${sup:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sup" config user.name "Test"
+        git -C "${sup:?}" config user.name "Test"
     command printf 'main\n' >"$sup/app.txt"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sup" add app.txt 2>/dev/null
+        git -C "${sup:?}" add app.txt 2>/dev/null
     if ! /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sup" -c protocol.file.allow=always -c commit.gpgsign=false \
+        git -C "${sup:?}" -c protocol.file.allow=always -c commit.gpgsign=false \
         submodule add -q "$inner" mod 2>/dev/null; then
         return 2
     fi
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sup" -c commit.gpgsign=false commit -qm "add mod" 2>/dev/null || return 1
+        git -C "${sup:?}" -c commit.gpgsign=false commit -qm "add mod" 2>/dev/null || return 1
     command mkdir -p "$sup/.worktrees/.status" "$sup/.tmux"
     command printf '{}\n' >"$sup/.claude.json"
     # A submodule clone reads the invoking user's GLOBAL config (not the
     # superproject's repo-local config), and run_in pins HOME=$dir, so put
-    # protocol.file.allow here to let the file:// submodule clone succeed.
+    # protocol.file.allow here to let the file:// submodule clone succeed. Only needed
+    # without GIT_ALLOW_PROTOCOL=file (hermetic-env.sh), which outranks it.
     command printf '[protocol "file"]\n\tallow = always\n' >"$sup/.gitconfig"
     printf -v "$__out" '%s' "$sup"
     return 0
@@ -579,7 +580,7 @@ make_golem_worktree() {
     local sb="$1" n="$2" wtdir="${3:-.worktrees}"
     command mkdir -p "$sb/$wtdir"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" worktree add -q "$sb/$wtdir/issue-$n" -b "issue-$n" >/dev/null 2>&1 || return 1
+        git -C "${sb:?}" worktree add -q "$sb/$wtdir/issue-$n" -b "issue-$n" >/dev/null 2>&1 || return 1
     command echo "$sb/$wtdir/issue-$n"
 }
 

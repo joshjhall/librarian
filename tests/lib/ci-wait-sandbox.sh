@@ -282,7 +282,7 @@ ONLY_BUILD='[{"bucket":"pass","name":"build"}]'
 WITH_GATE='[{"bucket":"pass","name":"build"},{"bucket":"pass","name":"Merge gate"}]'
 
 cfg_git() {
-    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "$CFG_MAIN" \
+    command env -uBASH_ENV "${CIW_GIT_SCRUB[@]/#/-u}" git -C "${CFG_MAIN:?}" \
         -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1
 }
 

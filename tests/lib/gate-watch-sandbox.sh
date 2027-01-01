@@ -309,7 +309,7 @@ _run_once_snapshot() {
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
 
     /usr/bin/env "${git_scrub[@]/#/-u}" \
-        git -C "$tmp" init -q 2>/dev/null || return 1
+        git -C "${tmp:?}" init -q 2>/dev/null || return 1
     local status_env=.worktrees/.status status_path="$tmp/.worktrees/.status"
     if [ "${GW_ABS_STATUS:-}" = "1" ]; then
         status_path="$tmp/abs-status"
@@ -323,7 +323,7 @@ _run_once_snapshot() {
     case "$*" in
         *__LOCAL_REPO__*)
             local_repo="$(/usr/bin/env "${git_scrub[@]/#/-u}" -uBASH_ENV \
-                bash -c 'cd "$1" && . "$2" && golem_repo_id' _ \
+                bash -c 'cd "${1:?}" && . "$2" && golem_repo_id' _ \
                 "$tmp" "${GATE_WATCH%/*}/config.sh" 2>/dev/null)" || return 1
             [ -n "$local_repo" ] || return 1
             ;;
@@ -374,7 +374,7 @@ _run_once_snapshot_no_jq() {
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
 
     /usr/bin/env "${git_scrub[@]/#/-u}" \
-        git -C "$tmp" init -q 2>/dev/null || return 1
+        git -C "${tmp:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$tmp/.worktrees/.status"
     local line
     for line in "$@"; do
@@ -430,7 +430,7 @@ _run_liveness_snapshot() {
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
 
     /usr/bin/env "${git_scrub[@]/#/-u}" \
-        git -C "$tmp" init -q 2>/dev/null || return 1
+        git -C "${tmp:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$tmp/.worktrees/.status"
     # A single golem-7 status-cache file is the activity proxy. Backdate its
     # mtime so age = $age_secs deterministically.
@@ -523,7 +523,7 @@ _run_liveness_snapshot_tmux() {
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
 
     /usr/bin/env "${git_scrub[@]/#/-u}" \
-        git -C "$tmp" init -q 2>/dev/null || return 1
+        git -C "${tmp:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$tmp/.worktrees/.status"
     # golem-7 status cache is the activity proxy that discovers golem-7 into the
     # sweep; backdate its mtime so age = $age_secs deterministically.
@@ -620,7 +620,7 @@ _run_liveness_snapshot_transcript() {
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
 
     /usr/bin/env "${git_scrub[@]/#/-u}" \
-        git -C "$tmp" init -q 2>/dev/null || return 1
+        git -C "${tmp:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$tmp/.worktrees/.status"
     # golem-7 status cache is the mtime activity proxy (the fall-through target);
     # backdate its mtime so age = $age_secs deterministically.
@@ -661,16 +661,16 @@ _run_liveness_snapshot_transcript() {
     #     that is where a real golem's writer would have put it.
     if [ -n "$registry" ]; then
         /usr/bin/env "${git_scrub[@]/#/-u}" \
-            git -C "$tmp" config user.email "test@example.com" 2>/dev/null
+            git -C "${tmp:?}" config user.email "test@example.com" 2>/dev/null
         /usr/bin/env "${git_scrub[@]/#/-u}" \
-            git -C "$tmp" config user.name "Test" 2>/dev/null
+            git -C "${tmp:?}" config user.name "Test" 2>/dev/null
         command printf 'seed\n' >"$tmp/seed.txt"
         /usr/bin/env "${git_scrub[@]/#/-u}" \
-            git -C "$tmp" add seed.txt 2>/dev/null
+            git -C "${tmp:?}" add seed.txt 2>/dev/null
         /usr/bin/env "${git_scrub[@]/#/-u}" \
-            git -C "$tmp" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
+            git -C "${tmp:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
         /usr/bin/env "${git_scrub[@]/#/-u}" \
-            git -C "$tmp" worktree add -q "$wt" -b issue-7 >/dev/null 2>&1 || return 1
+            git -C "${tmp:?}" worktree add -q "$wt" -b issue-7 >/dev/null 2>&1 || return 1
         command printf '%s\n' "$registry" >"$tmp/.worktrees/.status/golem-7.work.jsonl"
     fi
 
@@ -760,7 +760,7 @@ _run_panes_snapshot_tmux() {
     local git_scrub=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
     command ln -s "$(command -v git)" "$stub_bin/git"
-    /usr/bin/env "${git_scrub[@]/#/-u}" git -C "$tmp" init -q 2>/dev/null || return 1
+    /usr/bin/env "${git_scrub[@]/#/-u}" git -C "${tmp:?}" init -q 2>/dev/null || return 1
     # Fake tmux: `ls` -> one live golem session; `capture-pane` -> the canned
     # pane text; anything else -> success no-op. Kept bash-3.2 clean.
     #
@@ -875,7 +875,7 @@ _run_panes_registry() {
 
     local git_scrub=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
-    local g=(/usr/bin/env "${git_scrub[@]/#/-u}" git -C "$tmp")
+    local g=(/usr/bin/env "${git_scrub[@]/#/-u}" git -C "${tmp:?}")
     "${g[@]}" init -q 2>/dev/null || return 1
     "${g[@]}" config user.email "test@example.com" 2>/dev/null
     "${g[@]}" config user.name "Test" 2>/dev/null

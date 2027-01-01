@@ -90,7 +90,7 @@ test_worktree_rm_recheck_after_deregistration_completes_teardown() {
     assert_true "[ ! -e '$sb/.worktrees/issue-150' ]" \
         "the issue-150 path is free after teardown"
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-150")"
+        git -C "${sb:?}" branch --list "feature/issue-150")"
     assert_equals "" "$branches" \
         "teardown CONTINUES to the branch step instead of exiting half-done"
 }
@@ -136,7 +136,7 @@ STUB
     assert_not_contains "$RUN_OUT" "Nothing was removed" \
         "never claims nothing was removed about a tree that is gone"
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-151")"
+        git -C "${sb:?}" branch --list "feature/issue-151")"
     assert_equals "" "$branches" "the branch is still torn down"
 }
 
@@ -399,7 +399,7 @@ STUB
         "the refusal never claims the disk state it did not measure"
     assert_true "[ -e '$sb/.worktrees/issue-156' ]" "the worktree directory survives"
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-156")"
+        git -C "${sb:?}" branch --list "feature/issue-156")"
     assert_not_empty "$branches" "the branch survives the refusal"
 }
 
@@ -455,7 +455,7 @@ test_worktree_new_already_exists_matches_a_bracketed_repo_path() {
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
         git -C "$sb/.worktrees/issue-158" checkout -q --detach 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch -D -q "feature/issue-158" 2>/dev/null
+        git -C "${sb:?}" branch -D -q "feature/issue-158" 2>/dev/null
 
     run_in "$sb" "$WT_NEW" 158
     assert_exit 1 "$RUN_RC" \

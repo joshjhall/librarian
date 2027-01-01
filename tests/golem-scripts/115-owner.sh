@@ -338,7 +338,7 @@ test_owner_worktree_rm_refusal_touches_nothing() {
     assert_exit 4 "$RUN_RC" "worktree-rm on a peer's golem exits 4"
     assert_contains "$RUN_OUT" "nothing removed" "the refusal says nothing was removed"
     assert_true "[ -d '$sb/.worktrees/issue-7' ]" "the worktree directory still exists"
-    assert_not_empty "$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" branch --list feature/issue-7)" \
+    assert_not_empty "$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" branch --list feature/issue-7)" \
         "the branch still exists"
     assert_true "[ ! -e '$sb/kill.log' ]" "no kill-session was attempted"
     _ow_run "$sb" orch-A "$WT_RM" --cross-owner "$_OW_REASON" 7
@@ -598,7 +598,7 @@ test_owner_guard_refuses_in_damaged_bare_repo() {
         command mv "$dir/host.git/$gone" "$dir/saved"
         for cwd in host.git host.git/hooks; do
             command mkdir -p "$dir/$cwd"
-            _ow_run "$dir" orch-A -c 'cd "$2" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "$cwd"
+            _ow_run "$dir" orch-A -c 'cd "${2:?}" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "$cwd"
             assert_exit 2 "$RUN_RC" "no $gone: a damaged bare repo is refused with exit 2 from $cwd"
         done
         command mv "$dir/saved" "$dir/host.git/$gone"
@@ -613,7 +613,7 @@ test_owner_guard_refuses_in_damaged_bare_repo() {
     # One entry alone is an ordinary directory, not a repo: still nothing to own.
     for gone in HEAD objects refs; do
         command mkdir -p "$dir/plain-$gone/$gone" "$dir/plain-$gone/sub"
-        _ow_run "$dir" orch-A -c 'cd "$2" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "plain-$gone/sub"
+        _ow_run "$dir" orch-A -c 'cd "${2:?}" && . "$1" && owner_require 7 probe' _ "$OWNER_CLI" "plain-$gone/sub"
         assert_exit 0 "$RUN_RC" "a directory holding only $gone is outside any repo"
     done
 }

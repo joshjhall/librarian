@@ -115,21 +115,21 @@ test_deny_peer_from_forged_gitlink_session() {
     }
     # A fresh main + two worktrees, so poisoning one cannot disturb the shared
     # topology every other case reads.
-    git_clean -C "$poisoned" init -q 2>/dev/null || {
+    git_clean -C "${poisoned:?}" init -q 2>/dev/null || {
         skip_test "poison fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" config user.email "test@example.com"
-    git_clean -C "$poisoned" config user.name "Test"
+    git_clean -C "${poisoned:?}" config user.email "test@example.com"
+    git_clean -C "${poisoned:?}" config user.name "Test"
     printf 'x\n' >"$poisoned/f"
-    git_clean -C "$poisoned" add f 2>/dev/null
-    git_clean -C "$poisoned" -c commit.gpgsign=false commit -qm s 2>/dev/null
-    git_clean -C "$poisoned" worktree add -q -b feature/issue-41 \
+    git_clean -C "${poisoned:?}" add f 2>/dev/null
+    git_clean -C "${poisoned:?}" -c commit.gpgsign=false commit -qm s 2>/dev/null
+    git_clean -C "${poisoned:?}" worktree add -q -b feature/issue-41 \
         "$poisoned/.worktrees/issue-41" >/dev/null 2>&1 || {
         skip_test "poison fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" worktree add -q -b feature/issue-42 \
+    git_clean -C "${poisoned:?}" worktree add -q -b feature/issue-42 \
         "$poisoned/.worktrees/issue-42" >/dev/null 2>&1 || {
         skip_test "poison fixture unavailable"
         return 0
@@ -151,8 +151,8 @@ test_deny_peer_from_forged_gitlink_session() {
     # Arm check: the forge must actually have taken, or this case proves nothing
     # (an unarmed poison would "pass" through the ordinary linked-worktree path).
     local gd gc
-    gd="$(git_clean -C "$pwt" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
-    gc="$(git_clean -C "$pwt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    gd="$(git_clean -C "${pwt:?}" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    gc="$(git_clean -C "${pwt:?}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     if [ -z "$gd" ] || [ "$gd" != "$gc" ]; then
         skip_test "gitlink forge did not take in this environment"
         return 0
@@ -203,21 +203,21 @@ test_deny_peer_survives_core_worktree_poison() {
         skip_test "poison fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" init -q 2>/dev/null || {
+    git_clean -C "${poisoned:?}" init -q 2>/dev/null || {
         skip_test "poison fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" config user.email "test@example.com"
-    git_clean -C "$poisoned" config user.name "Test"
+    git_clean -C "${poisoned:?}" config user.email "test@example.com"
+    git_clean -C "${poisoned:?}" config user.name "Test"
     printf 'x\n' >"$poisoned/f"
-    git_clean -C "$poisoned" add f 2>/dev/null
-    git_clean -C "$poisoned" -c commit.gpgsign=false commit -qm s 2>/dev/null
-    git_clean -C "$poisoned" worktree add -q -b feature/issue-51 \
+    git_clean -C "${poisoned:?}" add f 2>/dev/null
+    git_clean -C "${poisoned:?}" -c commit.gpgsign=false commit -qm s 2>/dev/null
+    git_clean -C "${poisoned:?}" worktree add -q -b feature/issue-51 \
         "$poisoned/.worktrees/issue-51" >/dev/null 2>&1 || {
         skip_test "poison fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" worktree add -q -b feature/issue-52 \
+    git_clean -C "${poisoned:?}" worktree add -q -b feature/issue-52 \
         "$poisoned/.worktrees/issue-52" >/dev/null 2>&1 || {
         skip_test "poison fixture unavailable"
         return 0
@@ -228,11 +228,11 @@ test_deny_peer_survives_core_worktree_poison() {
     ppeer="$pmain/.worktrees/issue-52"
 
     # THE POISON, issued from the worktree exactly as a golem would.
-    git_clean -C "$pwt" config extensions.worktreeConfig true 2>/dev/null || {
+    git_clean -C "${pwt:?}" config extensions.worktreeConfig true 2>/dev/null || {
         skip_test "worktreeConfig unsupported in this git"
         return 0
     }
-    git_clean -C "$pwt" config --worktree core.worktree "$pmain" 2>/dev/null || {
+    git_clean -C "${pwt:?}" config --worktree core.worktree "$pmain" 2>/dev/null || {
         skip_test "per-worktree config unsupported in this git"
         return 0
     }
@@ -241,7 +241,7 @@ test_deny_peer_survives_core_worktree_poison() {
     # this case passes for the wrong reason (an unpoisoned tree denies anyway,
     # so a silent no-op poison would look identical to a working guard).
     local top
-    top="$(git_clean -C "$pwt" rev-parse --show-toplevel 2>/dev/null || true)"
+    top="$(git_clean -C "${pwt:?}" rev-parse --show-toplevel 2>/dev/null || true)"
     if [ "$top" != "$pmain" ]; then
         skip_test "core.worktree poison did not redirect --show-toplevel here"
         return 0

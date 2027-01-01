@@ -32,6 +32,7 @@ HEAD = "a" * 40
 
 def git(where, *args, check=True):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    clean["GIT_ALLOW_PROTOCOL"] = "file"
     who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     argv = ["git", *who, "-c", "commit.gpgsign=false", *args]
     done = subprocess.run(

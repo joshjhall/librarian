@@ -261,7 +261,7 @@ test_worktree_rm_post_remove_hook_name_mode_args() {
     log="$sb/hook.log"
     _write_hook "$sb/hooks/post" "$log"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" worktree add -q .worktrees/scratch -b scratch HEAD 2>/dev/null
+        git -C "${sb:?}" worktree add -q .worktrees/scratch -b scratch HEAD 2>/dev/null
 
     _hook_rm "$sb" "$sb/hooks/post" scratch
     assert_exit 0 "$RUN_RC" "name-mode teardown exits 0"
@@ -319,7 +319,7 @@ test_worktree_rm_post_remove_hook_skipped_on_repair_only() {
     log="$sb/hook.log"
     _write_hook "$sb/hooks/post" "$log"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config core.worktree "$sb/.worktrees/issue-87-gone"
+        git -C "${sb:?}" config core.worktree "$sb/.worktrees/issue-87-gone"
 
     _hook_rm "$sb" "$sb/hooks/post" 87
     assert_exit 0 "$RUN_RC" "a repair-only run exits 0"

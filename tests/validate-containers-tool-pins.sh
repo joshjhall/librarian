@@ -56,8 +56,8 @@ make_case() {
     g init -q "$_c"
     command printf '%b' "$lib" >"$_c/lib/features/tools.sh"
     command printf 'FROM x\n%b' "$DOCKERFILE" >"$_c/Dockerfile"
-    g -C "$_c" add -A && g -C "$_c" commit -qm c
-    _sha="$(g -C "$_c" rev-parse HEAD)"
+    g -C "${_c:?}" add -A && g -C "${_c:?}" commit -qm c
+    _sha="$(g -C "${_c:?}" rev-parse HEAD)"
     g init -q "$_sp"
     local T="$_sp/plugins/dev-core/skills/repo-baseline/templates"
     command mkdir -p "$T/core" "$T/shell" "$T/python" "$_sp/.devcontainer"
@@ -67,9 +67,9 @@ make_case() {
     command printf '# shell slice\nshfmt=3.14.1\n' >"$T/shell/tools.versions"
     command printf 'required-version = "==%s"\n' "$uv" >"$T/python/uv.toml.tmpl"
     command printf 'required-version = "==%s"\n' "$ruff" >"$T/python/ruff.toml.tmpl"
-    g -C "$_sp" add -A
-    g -C "$_sp" update-index --add --cacheinfo "160000,$_sha,containers"
-    g -C "$_sp" commit -qm sp
+    g -C "${_sp:?}" add -A
+    g -C "${_sp:?}" update-index --add --cacheinfo "160000,$_sha,containers"
+    g -C "${_sp:?}" commit -qm sp
     command ln -s "$_c" "$_sp/containers"
     printf -v "$__out" '%s' "$_sp"
 }
@@ -170,8 +170,8 @@ test_no_shared_tools_fails() {
 test_absent_commit_skips_with_77() {
     local sp
     make_case sp "$LIB_OK" "$CORE_OK"
-    g -C "$sp" update-index --cacheinfo "160000,1111111111111111111111111111111111111111,containers"
-    g -C "$sp" commit -qm absent
+    g -C "${sp:?}" update-index --cacheinfo "160000,1111111111111111111111111111111111111111,containers"
+    g -C "${sp:?}" commit -qm absent
     run_gate "$sp"
     assert_equals "77" "$RC" "an unavailable submodule commit is a skip (77), never a pass"
     assert_contains "$OUT" "not available locally (git submodule update --init containers)" "and says how to enable it"
@@ -199,8 +199,8 @@ test_empty_submodule_directory_skips_with_77() {
 test_missing_gitlink_fails() {
     local sp
     make_case sp "$LIB_OK" "$CORE_OK"
-    g -C "$sp" update-index --force-remove containers
-    g -C "$sp" commit -qm "no gitlink"
+    g -C "${sp:?}" update-index --force-remove containers
+    g -C "${sp:?}" commit -qm "no gitlink"
     run_gate "$sp"
     assert_equals "1" "$RC" "a HEAD with no containers gitlink fails"
     assert_contains "$OUT" "no containers gitlink in HEAD" "and says why"
@@ -220,7 +220,7 @@ test_ls_tree_failure_is_reported() {
     local sp
     make_case sp "$LIB_OK" "$CORE_OK"
     # An unborn branch: HEAD resolves to nothing.
-    g -C "$sp" symbolic-ref HEAD refs/heads/unborn
+    g -C "${sp:?}" symbolic-ref HEAD refs/heads/unborn
     run_gate "$sp"
     assert_git_failure ls-tree "Not a valid object name HEAD"
 }
@@ -253,8 +253,8 @@ test_unreadable_blob_is_reported() {
     g -C "$sp/containers" add lib/other.sh
     g -C "$sp/containers" commit -qm "second lib file"
     sha="$(g -C "$sp/containers" rev-parse HEAD)"
-    g -C "$sp" update-index --cacheinfo "160000,$sha,containers"
-    g -C "$sp" commit -qm bump
+    g -C "${sp:?}" update-index --cacheinfo "160000,$sha,containers"
+    g -C "${sp:?}" commit -qm bump
     blob="$(g -C "$sp/containers" rev-parse HEAD:lib/other.sh)"
     command rm -f "$sp/containers/.git/objects/${blob:0:2}/${blob:2}"
     run_gate "$sp"
@@ -295,7 +295,7 @@ test_git_warning_is_shown_and_passes() {
     local sp
     make_case sp "$LIB_OK" "$CORE_OK"
     # A branch named HEAD makes git warn that the name is ambiguous.
-    g -C "$sp" update-ref refs/heads/HEAD HEAD
+    g -C "${sp:?}" update-ref refs/heads/HEAD HEAD
     run_gate "$sp"
     assert_equals "0" "$RC" "a git warning does not fail the gate: $OUT"
     assert_contains "$OUT" "warning: refname 'HEAD' is ambiguous" "and it is not hidden"
@@ -307,8 +307,8 @@ test_show_failure_is_reported() {
     g -C "$sp/containers" rm -q Dockerfile
     g -C "$sp/containers" commit -qm "no Dockerfile"
     sha="$(g -C "$sp/containers" rev-parse HEAD)"
-    g -C "$sp" update-index --cacheinfo "160000,$sha,containers"
-    g -C "$sp" commit -qm bump
+    g -C "${sp:?}" update-index --cacheinfo "160000,$sha,containers"
+    g -C "${sp:?}" commit -qm bump
     run_gate "$sp"
     assert_git_failure show "fatal: "
 }

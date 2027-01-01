@@ -109,7 +109,7 @@ new_sandbox() {
     local __out="$1" _newdir
     _newdir="$(command mktemp -d "$WORKDIR/sandbox.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$_newdir" init -q 2>/dev/null || return 1
+        git -C "${_newdir:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$_newdir/.worktrees/.status"
     printf -v "$__out" '%s' "$_newdir"
 }
@@ -328,10 +328,10 @@ test_old_git_feed_falls_back_to_cwd() {
     new_sandbox dir
     wt="$dir/linked"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" -c user.name=T -c user.email=t@example.com \
+        git -C "${dir:?}" -c user.name=T -c user.email=t@example.com \
         -c commit.gpgsign=false commit -q --allow-empty -m seed || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" worktree add -q "$wt" 2>/dev/null || return 1
+        git -C "${dir:?}" worktree add -q "$wt" 2>/dev/null || return 1
     write_old_git_stub "$dir/bin" || return 1
     PATH="$dir/bin:$PATH" with_free_port "$PORT_ATTEMPTS" start_listener "$wt" || {
         _fail "$(_port_attempts_msg)"

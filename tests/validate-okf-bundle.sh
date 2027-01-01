@@ -257,13 +257,13 @@ SCAN_ERR="$WORKDIR/scan.err"
 # for #697 — so instead the guard below DETECTS the case and fails loud. A
 # residual gap that announces itself is not the failure this file is about; a
 # silent pass is.
-if command git -C "$BUNDLE_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-    command git -C "$BUNDLE_ROOT" ls-files -z -- '*.md' |
+if command git -C "${BUNDLE_ROOT:?}" rev-parse --git-dir >/dev/null 2>&1; then
+    command git -C "${BUNDLE_ROOT:?}" ls-files -z -- '*.md' |
         while IFS= read -r -d '' rel; do
             [ -n "$rel" ] || continue
             command printf '%s\n' "$BUNDLE_ROOT/$rel"
         done >"$FILE_LIST"
-    NUL_COUNT="$(command git -C "$BUNDLE_ROOT" ls-files -z -- '*.md' |
+    NUL_COUNT="$(command git -C "${BUNDLE_ROOT:?}" ls-files -z -- '*.md' |
         command tr -dc '\0' | command wc -c | command tr -d '[:space:]')"
 else
     command find "$BUNDLE_ROOT" -type f -name '*.md' | command sort >"$FILE_LIST"

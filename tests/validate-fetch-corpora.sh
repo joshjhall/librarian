@@ -87,22 +87,22 @@ git_q() {
 }
 
 build_upstream() {
-    git_q -C "$UPSTREAM" init -q 2>/dev/null || return 1
+    git_q -C "${UPSTREAM:?}" init -q 2>/dev/null || return 1
     command printf 'first\n' >"$UPSTREAM/a.txt"
-    git_q -C "$UPSTREAM" add a.txt >/dev/null 2>&1 || return 1
-    git_q -C "$UPSTREAM" commit -q -m first >/dev/null 2>&1 || return 1
-    FIRST_SHA="$(git_q -C "$UPSTREAM" rev-parse HEAD 2>/dev/null)" || return 1
+    git_q -C "${UPSTREAM:?}" add a.txt >/dev/null 2>&1 || return 1
+    git_q -C "${UPSTREAM:?}" commit -q -m first >/dev/null 2>&1 || return 1
+    FIRST_SHA="$(git_q -C "${UPSTREAM:?}" rev-parse HEAD 2>/dev/null)" || return 1
 
     command printf 'second\n' >"$UPSTREAM/b.txt"
-    git_q -C "$UPSTREAM" add b.txt >/dev/null 2>&1 || return 1
-    git_q -C "$UPSTREAM" commit -q -m second >/dev/null 2>&1 || return 1
-    TIP_SHA="$(git_q -C "$UPSTREAM" rev-parse HEAD 2>/dev/null)" || return 1
+    git_q -C "${UPSTREAM:?}" add b.txt >/dev/null 2>&1 || return 1
+    git_q -C "${UPSTREAM:?}" commit -q -m second >/dev/null 2>&1 || return 1
+    TIP_SHA="$(git_q -C "${UPSTREAM:?}" rev-parse HEAD 2>/dev/null)" || return 1
 
     # Serving an arbitrary (non-tip) SHA over file:// needs this, exactly as a
     # self-hosted mirror would. Setting it here is what makes the local fixture
     # a faithful stand-in for GitHub rather than a weaker one.
-    git_q -C "$UPSTREAM" config uploadpack.allowAnySHA1InWant true >/dev/null 2>&1 || return 1
-    git_q -C "$UPSTREAM" config uploadpack.allowReachableSHA1InWant true >/dev/null 2>&1 || return 1
+    git_q -C "${UPSTREAM:?}" config uploadpack.allowAnySHA1InWant true >/dev/null 2>&1 || return 1
+    git_q -C "${UPSTREAM:?}" config uploadpack.allowReachableSHA1InWant true >/dev/null 2>&1 || return 1
     return 0
 }
 

@@ -111,7 +111,7 @@ test_worktree_rm_name_mode_keeps_scratch() {
     local sb
     new_sandbox sb
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" worktree add -q ".worktrees/probe75" -b "probe75" HEAD 2>/dev/null
+        git -C "${sb:?}" worktree add -q ".worktrees/probe75" -b "probe75" HEAD 2>/dev/null
     _scr_seed "$sb" 75
     run_in "$sb" "$WT_RM" probe75
     assert_exit 0 "$RUN_RC" "name-mode worktree-rm succeeds"
