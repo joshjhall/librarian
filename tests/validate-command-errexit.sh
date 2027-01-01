@@ -126,6 +126,18 @@ test_function_on_this_bash() {
     check_same_behavior "$BASH"
 }
 
+# The forms that the gate reports in every file. Each one fails under the guard.
+test_what_the_guard_breaks() {
+    local GUARD="${GUARD#*'|| '}"
+    run_form "$BASH" "$GUARD" 'command export A=set; echo "a=${A-}"'
+    assert_contains "$OUT" "a="$'\n' "command export sets nothing in the script"
+    run_form "$BASH" "$GUARD" 'cd /; command -- cd /tmp; pwd'
+    assert_contains "$OUT" "/"$'\n'"CARRIED-ON" "command -- cd stays where it was"
+    run_form "$BASH" "$GUARD" "command sleep 5.$$ >/dev/null & sleep 0.2; kill -KILL \$!; sleep 0.2
+        ps -eo args | command grep '^sleep 5[.]$$\$' || true"
+    assert_contains "$OUT" "sleep 5.$$" "the tool outlives a kill of \$!"
+}
+
 # Under the guard, $! of `command x &` is a wrapper, and `command kill` takes long enough
 # for the watcher it signals to be gone. bounded_run must leave no sleep, and must return
 # to a `set -e` caller, in spite of both.
@@ -175,6 +187,7 @@ run_test test_bash32_untested_failures "bash 3.2: with the guard, an untested fa
 run_test test_bash32_same_behavior "bash 3.2: the guard changes nothing else about command"
 run_test test_this_bash "the bash running this suite behaves the same with the guard"
 run_test test_function_on_this_bash "the guard's function behaves the same on the bash running this suite"
+run_test test_what_the_guard_breaks "the guard's function breaks the forms that the gate reports in every file"
 run_test test_bash32_bounded_run "bash 3.2: under the guard, bounded_run returns and leaves no sleep"
 run_test test_new_bash_keeps_the_builtin "bash 5 keeps the builtin"
 run_test test_macos_job_requires_bash32 "the macOS job cannot skip the bash 3.2 cases"

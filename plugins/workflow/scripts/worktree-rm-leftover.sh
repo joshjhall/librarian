@@ -344,7 +344,7 @@ remove_leftover_dir() {
         # have landed (rename(2) is atomic, so it is one or the other), and only
         # the paths say which.
         mv_rc=0
-        bounded_rename "$secs" command mv "$wtdir" "$quarantine" >/dev/null 2>&1 ||
+        bounded_rename "$secs" mv "$wtdir" "$quarantine" >/dev/null 2>&1 ||
             mv_rc=$?
         if [ ! -e "$wtdir" ] && [ ! -L "$wtdir" ] && [ -e "$quarantine" ]; then
             command echo "  the path was still occupied, so it was moved aside to $quarantine"
@@ -388,7 +388,7 @@ unwedge_fallback() {
     local wtdir="$1" secs="$2" out rc
     if command -v unwedge-worktree >/dev/null 2>&1; then
         rc=0
-        out="$(bounded_rename "$secs" command unwedge-worktree "$wtdir" 2>&1)" || rc=$?
+        out="$(bounded_rename "$secs" unwedge-worktree "$wtdir" 2>&1)" || rc=$?
         if [ "$rc" -eq 0 ] && [ ! -e "$wtdir" ]; then
             command echo "  unwedge-worktree moved it aside instead:"
             command printf '%s\n' "$(sanitize_stderr "$out")" | command sed 's/^/    /'
@@ -433,7 +433,8 @@ rename_timeout() {
 
 # bounded_rename <secs> <command...> — bounded_run when it can bound, else the
 # bare command (rename_timeout has already warned). Status is bounded_run's:
-# the command's own, or 124 when the bound fired.
+# the command's own, or 124 when the bound fired. Pass the tool's bare name: `command mv`
+# would leave mv running past the bound on bash 3.2 (#1950).
 bounded_rename() {
     local secs="$1"
     shift

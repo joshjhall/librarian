@@ -20,16 +20,19 @@
 #     called, so it can report a safe one. The guard is the fix there too.
 #   - a sourced file, because its functions may use `command`
 # Sourcing tests/lib/harness.sh counts as the guard: it has the line. Either must be a
-# whole line outside any function, and above the first tested `command x` that runs. A
+# whole line outside any function. Between `set -e` and that line there may be no tested
+# `command x`, call to a function in the file, or sourced file. A
 # file with no shebang is only ever sourced, so the script that sources it has to have
 # the guard.
 #
-# Two forms are reported in every file, because the guard itself breaks them on bash 3.2:
+# Three forms are reported in every file, because the guard itself breaks them on bash 3.2:
 #   - `command x &`. $! is then a wrapper, and killing it leaves x running. Write `x &`.
+#   - `command` as an argument, such as `bounded_run 5 command x`. That wrapper launches
+#     its arguments with `&`, so it has the same problem. Pass `x`.
 #   - `command` with a builtin that changes the shell, such as `command export`. It runs
 #     in a subshell and changes nothing. Write the bare name, or `builtin`.
 #
-# NOT COVERED: a script written from a heredoc, or passed as a string to `bash -c`,
+# NOT COVERED: `command` in an array that is run later; a script written from a heredoc, or passed as a string to `bash -c`,
 # `eval` or `trap`; a whole `if`, `case` or loop that is tested (`done || true`); and
 # `set -e` inside `$(…)`, where bash 3.2 otherwise turns it off.
 
@@ -45,13 +48,14 @@ COMMAND_HARNESS_RE='^[[:space:]]*(source|\.) .*lib/harness\.sh"?([[:space:]]|$)'
 # at the next operator whether its failure is tested. awk, because a shell loop over
 # every character is minutes of CI. MODE picks what to report:
 #   tested  each site that needs the guard
-#   before  the text above the guard: a tested site, or a call to a function, that runs
-#           before it, or a guard that is inside a function, a string or a heredoc
-#   misuse  the two forms that the guard breaks
+#   before  the text above the guard: a tested site, a call to a function or a sourced
+#           file, from line FROM on, where `set -e` is. Or a guard that is inside a
+#           function, a string or a heredoc
+#   misuse  the three forms that the guard breaks
 # shellcheck disable=SC2016 # awk program
 COMMAND_ERREXIT_AWK='
 function report(ln, why, mode) {
-    if (mode != MODE) return
+    if (mode != MODE || (mode == "before" && ln < FROM)) return
     if (!(ln in seen)) { seen[ln] = 1; printf "line %d: %s: %s\n", ln, why, trim(src[ln]) }
 }
 function trim(s) { sub(/^[ \t]+/, "", s); return s }
@@ -90,19 +94,24 @@ function close_group(    h) {
 }
 function word_end(    w) {
     if (!inword) return
-    inword = 0; w = word; word = ""; last = w
+    inword = 0; w = word; word = ""; prev = last; last = w
     if (dbl[top]) { if (w == "]]") dbl[top] = 0; return }
     if (want_in[top] && w == "in") { want_in[top] = 0; pat[top] = 1; cmdpos[top] = 1; return }
     if (pat[top]) { if (w == "esac") { pat[top] = 0; cases[top]--; cmdpos[top] = 0; op[top] = "" } return }
     if (want_name) { want_name = 0; defined[w] = 1; next_fn = 1; op[top] = ";"; cmdpos[top] = 1; return }
     if (after_command) {
-        after_command = 0; launched[top] = command_line
-        if (index(" " BUILTINS " ", " " w " ")) report(command_line, "changes only a subshell", "misuse")
-        if (w !~ /^-[vV]/ && !safe[top]) pend[top] = pend[top] command_line " "
+        launched[top] = command_line
+        if (w == "--" || w == "-p") { after_command = 2; return }
+        if (index(" " BUILTINS " " (after_command == 2 ? "cd printf read " : ""), " " w " ")) report(command_line, "changes only a subshell", "misuse")
+        after_command = 0
+        if (w !~ /^-p?[vV]/ && !safe[top]) pend[top] = pend[top] command_line " "
         op[top] = ""; return
     }
     if (skip_target) { skip_target = 0; return }
-    if (!cmdpos[top]) { op[top] = ""; return }
+    if (!cmdpos[top]) {
+        if (w == "command" && prev != "builtin" && K[top] != "array") report(word_line, "another command runs this `command`", "misuse")
+        op[top] = ""; return
+    }
     if (w == "if" || w == "while" || w == "until" || w == "elif") { cond[top]++; op[top] = ";"; return }
     if (w == "then" || w == "do") { if (cond[top]) cond[top]--; op[top] = ";"; return }
     if (w == "else") { op[top] = ";"; return }
@@ -118,7 +127,7 @@ function word_end(    w) {
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/) { op[top] = ""; return }
     if (w == "command") { after_command = 1; command_line = word_line; cmdpos[top] = 0; op[top] = ""; return }
     if ((w in defined) && !fn[top] && !safe[top]) report(word_line, "calls a function before the guard", "before")
-    if ((w == "." || w == "source") && !safe[top]) report(word_line, "sourced file", "tested")
+    if ((w == "." || w == "source") && !safe[top]) { report(word_line, "sourced file", "tested"); if (!fn[top]) report(word_line, "sourced before the guard", "before") }
     cmdpos[top] = 0; op[top] = ""
 }
 function add(ch) { if (!inword) { inword = 1; word_line = ln }; word = word ch }
@@ -299,7 +308,7 @@ CUR_CMDERR_VIOLATIONS=""
 _command_scan() {
     local out mode="$1"
     shift
-    out="$(command awk -v MODE="$mode" -v BUILTINS="$COMMAND_SHELL_BUILTINS" "$COMMAND_ERREXIT_AWK" "$@")" ||
+    out="$(command awk -v MODE="$mode" -v FROM="$COMMAND_SETE_LINE" -v BUILTINS="$COMMAND_SHELL_BUILTINS" "$COMMAND_ERREXIT_AWK" "$@")" ||
         out="the scan failed: $out"
     CUR_CMDERR_VIOLATIONS+="${CUR_CMDERR_VIOLATIONS:+${out:+$'\n'}}$out"
 }
@@ -318,12 +327,13 @@ _command_guard_line() {
 }
 
 scan_file_command_errexit() {
-    local file="$1" guard
+    local file="$1" guard COMMAND_SETE_LINE=0
     CUR_CMDERR_VIOLATIONS=""
     command grep -E '(^|[^A-Za-z0-9_])command[[:space:]]|^[[:space:]]*(source|\.)[[:space:]]' "$file" >/dev/null || return 0
     _command_scan misuse "$file"
     case "$(command head -n 1 "$file")" in '#!'*) ;; *) return 0 ;; esac
-    command grep -E "$COMMAND_SETE_RE" "$file" >/dev/null || return 0
+    COMMAND_SETE_LINE="$(command grep -nE "$COMMAND_SETE_RE" "$file" | command sed -n '1s/:.*//p')"
+    [ -n "$COMMAND_SETE_LINE" ] || return 0
     guard="$(_command_guard_line "$file")"
     if [ -z "$guard" ]; then
         _command_scan tested "$file"
@@ -375,6 +385,7 @@ test_negative_case_command_errexit_fires() {
         $'f() { command false; }\nf || true\n'"$COMMAND_GUARD" \
         $'f () { command false; }\nf || true\n'"$COMMAND_GUARD" \
         $'function f { command false; }\nf || true\n'"$COMMAND_GUARD" \
+        $'. ./lib.sh\nlib_fn || true\n'"$COMMAND_GUARD" \
         $'# . "$D/lib/harness.sh"\ncommand false || true' \
         $'command false || true\n. "$D/lib/harness.sh"' \
         $'f() {\n. "$D/lib/harness.sh"\n}\ncommand false || true' \
@@ -390,12 +401,14 @@ test_negative_case_command_errexit_fires() {
 
     # What the guard breaks is reported with the guard in place.
     for form in 'command sleep 1 &' 'command sleep 1&' 'command sleep 1 2>&1& wait' 'command sleep 1 >/dev/null 2>&1 &' 'true | command cat &' \
+        'bounded_run 5 command sleep 9' 'x="$(bounded_run 5 command sleep 9)" || true' \
+        'command -- cd /' 'command -p read -r x' 'command -- export A=1' \
         'command export A=1' 'f() { command exec true; }'; do
         command_errexit_scan "$COMMAND_GUARD"$'\n'"$form"
         assert_contains "$CUR_CMDERR_VIOLATIONS" "line 4: " "reported with the guard: $form"
     done
     for form in 'sleep 1 &' '(command sleep 1) &' 'command true; sleep 1 &' 'command true && echo "a & b"' \
-        'command true 2>&1' $'command true\nsleep 1 &'; do
+        'command true 2>&1' 'command -p ls' 'echo "command"' 'tools=(command)' $'command true\nsleep 1 &'; do
         command_errexit_scan "$COMMAND_GUARD"$'\n'"$form"
         assert_equals "" "$CUR_CMDERR_VIOLATIONS" "not reported with the guard: $form"
     done
@@ -431,6 +444,22 @@ EOF
         "$(command sed -n 's/^\(line [0-9]*: \).*/\1/p' <<<"$CUR_CMDERR_VIOLATIONS" | command tr -d '\n')" \
         "only the real sites are reported, at their own lines"
     assert_not_contains "$CUR_CMDERR_VIOLATIONS" "could not parse" "the mixed fixture parses"
+
+    # bash 3.2 cannot parse these, so they are not in the shared table.
+    for form in $'case a in\na) : ;&\nb) command false || true ;;\nesac' \
+        $'case a in\na) : ;;&\nb) command false || true ;;\nesac' \
+        $'true |& cat\n:\ncommand false || true'; do
+        command_errexit_scan "$form"
+        assert_contains "$CUR_CMDERR_VIOLATIONS" "line 5: tested" "reported at its line: $form"
+    done
+
+    command printf '%s\n' '#!/bin/sh' 'set -o errexit' 'command false || true' >"$CMDERR_TMP/o.sh"
+    scan_file_command_errexit "$CMDERR_TMP/o.sh"
+    assert_contains "$CUR_CMDERR_VIOLATIONS" "line 3: tested" "set -o errexit counts as set -e"
+
+    command printf '%s\n' '#!/bin/sh' '. ./lib.sh' 'command false || true' 'set -e' "$COMMAND_GUARD" >"$CMDERR_TMP/late.sh"
+    scan_file_command_errexit "$CMDERR_TMP/late.sh"
+    assert_equals "" "$CUR_CMDERR_VIOLATIONS" "a site above set -e is not reported when the guard follows set -e"
 
     command printf '%s\n' '#!/bin/sh' 'set -e' '. ./lib.sh' >"$CMDERR_TMP/src.sh"
     scan_file_command_errexit "$CMDERR_TMP/src.sh"

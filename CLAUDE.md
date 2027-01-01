@@ -181,7 +181,8 @@ changing it, re-verify with `claude plugin details <name>@librarian` showing
   `( … )` statement, so a real failure goes unseen. The guard runs the tool in a
   subshell, so for a shell builtin it does not list (`export`, `exec`), write
   `builtin` or the bare name, and launch a background tool as `x &`, never
-  `command x &`: `$!` would be a wrapper, and killing it leaves `x` running.
+  `command x &` or `bounded_run 5 command x`: `$!` would be a wrapper, and killing it
+  leaves `x` running.
   `tests/lint-shell-portability.sh` enforces (2)–(5) and (7), and `tests/validate-python-ports.sh`
   pins the bash↔python TSV parity of every port (both run by `tests/run-all.sh`,
   so they gate CI and pre-push). The TSV contract

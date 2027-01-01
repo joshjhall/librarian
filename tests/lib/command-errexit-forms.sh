@@ -27,11 +27,23 @@ COMMAND_UNSAFE_FORMS=(
     'command false || true | cat'
     'if true; then command false || true; fi'
     'for i in 1; do command false || continue; done'
+    'if false; then :; elif command false; then :; fi'
+    'case a in a | b) command false || true ;; esac'
+    'x=`echo ")"`; command false || true'
+    'echo "`echo a`" && command false || true'
+    'cat <(echo a) >/dev/null; command false || true'
+    'cat <<<"it" ; command false || true'
+    $'x=$\'it\\\'s\'; command false || true'
+    '((1 << 1)); command false || true'
+    'command false &>/dev/null || true'
+    $'cat <<-E\n\tit\'s (\n\tE\ncommand false || true'
 )
 
 COMMAND_SAFE_FORMS=(
     'false || true'
     'v="$(command false || true)"'
+    'v=`command false || true`'
+    'v="`command false || true`"'
     'printf a | command false || true'
     'command false | cat || true'
     'if v="$(command false)"; then :; fi'
