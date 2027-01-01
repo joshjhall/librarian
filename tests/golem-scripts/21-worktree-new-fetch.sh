@@ -314,6 +314,7 @@ EOF
 
     _fetch_run "$sb" 89 5 "$sb/net-bin" origin/other
     assert_true "[ $RUN_RC -ne 0 ]" "another missing base fails too"
+    assert_contains "$RUN_STDERR" "invalid reference" "and git is what refuses it"
     assert_not_contains "$RUN_STDERR" "no origin/main" "but that advice is for the default only"
 
     # An origin that has a main this clone never fetched: the fetch creates the ref, so
