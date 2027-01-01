@@ -107,6 +107,24 @@ def test_toml_hides_a_sink_that_has_no_scheme(text, shown, end):
         ("# me:s3cret@h.example/x", "# h.example/(hidden)"),
         ("# h.example/s3cret https://i/x", "# h.example/(hidden)"),
         ("# https://i/x h.example/s3cret", "# https://i/(hidden)"),
+        ("# 10.1.2.3:80/s3cret", "# 10.1.2.3:80/(hidden)"),
+        ("# 10.1.2.3/s3cret", "# 10.1.2.3/(hidden)"),
+        ("# '[::1]:80/s3cret'", "# '[::1]:80/(hidden)"),
+        ("# localhost/s3cret", "# localhost/(hidden)"),
+        ("# h.example?k=s3cret", "# h.example/(hidden)"),
+        ("# h.example#s3cret", "# h.example/(hidden)"),
+        ("# url:h.example/s3cret", "# (hidden)"),
+        ("# <h.example/s3cret>", "# (hidden)"),
+        ("# me:12/s3cret@h.example", "# (hidden)"),
+        ("# sinks: intranet/s3cret", "# sinks: (hidden)"),
+        (
+            "[events]\n# 'intranet/s3cret'\n[a]\n# see docs/a.md\n",
+            "[events]\n# '(hidden)\n[a]\n# see docs/a.md\n",
+        ),
+        (
+            "events.sinks = [  # intranet/s3cret\n]\n# see docs/a.md\n",
+            "events.sinks = [  # (hidden)\n]\n# see docs/a.md\n",
+        ),
     ],
 )
 def test_toml_hides_a_path_after_a_host_in_a_comment(text, shown):

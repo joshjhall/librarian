@@ -344,12 +344,17 @@ def ci_text(root: Path, name: str) -> Fact:
 
 
 def named_scripts(root: Path, files: list[str]) -> Fact:
-    """Scripts of this repo whose path is written in one of FILES."""
+    """Scripts of this repo whose path is written in one of FILES.
+
+    Unknown if a file cannot be used. The cause then lists what the others name.
+    """
     found = set()
+    causes = []
     for name in files:
         text = ci_text(root, name)
         if text.value is None:
-            return text
+            causes.append(text.unknown)
+            continue
         # Starting only where a word starts keeps one long word from taking minutes.
         words = r"(?<![\w./-])[\w./-]+\.(?:sh|py|rb|ts|[cm]?js)\b"
         for word in re.findall(words, str(text.value)):
@@ -358,6 +363,10 @@ def named_scripts(root: Path, files: list[str]) -> Fact:
             # os.path.isfile, because Path.is_file raises for a name that is too long.
             if inside and os.path.isfile(root / path):
                 found.add(str(path))
+    if causes:
+        if found:
+            causes.append(f"the other CI files name {', '.join(sorted(found))}")
+        return Fact(None, "; ".join(causes))
     return Fact(sorted(found))
 
 

@@ -139,6 +139,13 @@ def test_a_last_line_without_an_ending(end, key, expected):
     assert st.set_key(text, key, "9") == expected.replace("|", end)
 
 
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+@pytest.mark.parametrize(("comment", "kept"), [("", ""), ("  # why", "# why")])
+def test_unset_of_a_last_line_without_an_ending(end, comment, kept):
+    text = f"[golem]{end}level = 4{comment}"
+    assert st.unset_key(text, "golem.level") == f"[golem]{end}{kept}"
+
+
 @pytest.mark.parametrize(
     "body", ["golem.level = 4", "golem = { level = 4, model = 'x' }"]
 )

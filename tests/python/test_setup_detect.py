@@ -305,8 +305,17 @@ def test_a_ci_file_that_cannot_be_used_leaves_only_the_scripts_unknown(
     assert facts.ci_scripts.value is None
     assert cause in facts.ci_scripts.unknown
     assert ".github/workflows/x.yml" in facts.ci_scripts.unknown
+    assert facts.ci_scripts.unknown.endswith("; the other CI files name gate.py")
     assert facts.as_json()["ci_scripts"]["unknown"]
     assert len(facts.ci_files) == 2
+
+
+def test_every_ci_file_that_cannot_be_used_is_named(tmp_path):
+    fact = sd.named_scripts(tmp_path, ["a.yml", "b.yml"])
+    assert fact.value is None
+    assert "a.yml" in fact.unknown
+    assert "b.yml" in fact.unknown
+    assert "the other" not in fact.unknown
 
 
 def test_a_ci_file_may_link_inside_the_repo_and_name_any_word(tmp_path):
