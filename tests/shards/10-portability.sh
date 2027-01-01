@@ -43,6 +43,9 @@ run_stage "Regex dialect probe (POSIX baseline)" bash "$SCRIPT_DIR/probe-bsd-reg
 # its SUPPORTED/require-pass paths on a GNU host; this forces the UNSUPPORTED,
 # ERROR and require-FAIL branches, which are the ones carrying the signal.
 run_stage "Regex-probe reporting integrity" bash "$SCRIPT_DIR/validate-regex-probe.sh"
+# An aborted suite must not exit 0 on bash 3.2 (#1942). The 3.2 cases skip here and run
+# in the same macOS job.
+run_stage "Harness exit verdict" bash "$SCRIPT_DIR/validate-harness-exit.sh"
 run_stage "Source-level category-slug parity" bash "$SCRIPT_DIR/validate-scanner-category-parity.sh"
 run_stage "Python lint + format (ruff)" bash "$SCRIPT_DIR/lint-python.sh"
 # Ratchet: every non-port plugin .py has a tests/python/ module unless baselined

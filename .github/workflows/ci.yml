@@ -1195,6 +1195,12 @@ jobs:
       - name: Python-port contract + bash parity
         run: bash tests/validate-python-ports.sh
 
+      # /bin/bash here is 3.2, the version with the false exit 0 (#1942).
+      - name: Aborted-suite exit code on bash 3.2
+        env:
+          LIBRARIAN_BASH32_REQUIRED: "1"
+        run: bash tests/validate-harness-exit.sh
+
   # Aggregating gate (issue #53). A skipped step does not fail its job, and a
   # skipped JOB reports neither success nor failure — so without this, a fork PR
   # (quality-gates skipped) would leave no single check that means "everything

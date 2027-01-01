@@ -52,6 +52,53 @@ else
     _C_RESET=""
 fi
 
+# --- Exit verdict -----------------------------------------------------------
+
+# In bash 3.2, a `set -e` shell that aborts on `${x:?}` or an unset variable runs its
+# EXIT trap with `$?` = 0 and then exits 0 (#1942). Nearly every suite sets one to
+# clean up, so an aborted suite read as a pass. A suite passes only by finishing
+# generate_report, so exit 0 before that is a failure.
+#
+# Bash keeps one EXIT trap per shell, so a trap set here would be replaced by the
+# suite's. run_test takes over the suite's trap instead, and still runs its action. A
+# `trap` function could not do this: bash would fire a RETURN trap, which many suites
+# use, as that function returned.
+#
+# Not covered: an abort after the suite sets its trap and before run_test next starts
+# or ends. That is mostly setup before the first test.
+# A suite with no EXIT trap needs none of this, as bash 3.2 exits non-zero there.
+_SUITE_REPORTED=""
+_SUITE_EXIT_ACTION=""
+_SUITE_RUNNING_TEST=""
+
+# Internal: take over the EXIT trap the suite has set, if it is not ours already.
+_adopt_exit_trap() {
+    local _trap _words
+    _trap="$(builtin trap -p EXIT)"
+    case "$_trap" in
+        "" | "trap -- '_suite_on_exit' EXIT") return 0 ;;
+    esac
+    # A subshell can list its parent's trap, and must not run it. Ask a child for its
+    # parent's PID: bash 3.2 has no BASHPID.
+    [ "$(exec /bin/sh -c 'echo "$PPID"')" = "$$" ] || return 0 # lint-allow-path: a test may have stubbed PATH
+    eval "_words=($_trap)"                                     # bash printed it quoted for reuse: trap -- <action> EXIT
+    _SUITE_EXIT_ACTION="${_words[2]}"
+    builtin trap _suite_on_exit EXIT
+}
+
+# Internal: the EXIT trap. Run the suite's own action, then correct a false 0.
+_suite_on_exit() {
+    local _st=$? _false_zero=""
+    if [ "$_st" -eq 0 ] && [ -z "$_SUITE_REPORTED" ]; then
+        _false_zero=1
+        _st=1
+        printf '\n%s\n' "${_C_RED}ABORTED${_C_RESET} ${SUITE_NAME:-suite}: exited before its report${_SUITE_RUNNING_TEST:+, in $_SUITE_RUNNING_TEST}" >&2
+    fi
+    # The `else` is what hands the action `$?` without `set -e` ending the trap here.
+    if (exit "$_st"); then eval "$_SUITE_EXIT_ACTION"; else eval "$_SUITE_EXIT_ACTION"; fi
+    [ -z "$_false_zero" ] || exit 1
+}
+
 # --- Suite / test lifecycle -------------------------------------------------
 
 test_suite() {
@@ -70,6 +117,9 @@ run_test() {
 
     printf '  %s ... ' "$test_desc"
 
+    _adopt_exit_trap
+    _SUITE_RUNNING_TEST="$test_func"
+
     # A test body that returns non-zero without calling an assertion still
     # counts as a failure (mirrors the framework's set -e-tolerant behavior:
     # assertions flip TEST_STATUS, the return code is a backstop).
@@ -82,6 +132,8 @@ run_test() {
         fi
     fi
 
+    _adopt_exit_trap # the test may have set one
+    _SUITE_RUNNING_TEST=""
     _fail_on_refused_cd
 
     if [ "$TEST_STATUS" = "skipped" ]; then
@@ -690,5 +742,6 @@ generate_report() {
     printf '  Failed:  %s%d%s\n' "${_C_RED}" "$TESTS_FAILED" "${_C_RESET}"
     printf '  Skipped: %s%d%s\n' "${_C_YELLOW}" "$TESTS_SKIPPED" "${_C_RESET}"
 
+    _SUITE_REPORTED=1 # read by _suite_on_exit
     [ "$TESTS_FAILED" -eq 0 ]
 }
