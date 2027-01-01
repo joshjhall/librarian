@@ -189,7 +189,19 @@ test_arm_refuses_a_closing_keyword() {
     assert_equals "1 closing-keywords" "$rc $(kv "$out" read_back)" "refused by name"
     assert_contains "$out" "hit=commit ${head:0:12}: Closes #12" "names the commit"
     assert_contains "$(command cat "$SB/arm.err")" "disarm it now" "reports an earlier arm"
+    assert_equals "true armed" "$(kv "$out" armed) $(kv "$out" state)" "and says that it is on"
     assert_equals 0 "$(command grep -c '^pr merge' "$SB/gh.log")" "the forge is never asked to merge"
+
+    # It has merged, so there is nothing to refuse. A squash leaves the branch's commits
+    # off the base, so the keyword is still found.
+    reset_logs
+    printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
+    arm_states merged
+    rc=0
+    out="$(mq_arm 7 --platform github --head "$head" 2>"$SB/arm.err")" || rc=$?
+    assert_equals "0 merged" "$rc $(kv "$out" mode)" "a PR that has merged already is not refused"
+    assert_contains "$(command cat "$SB/arm.err")" "may have closed an issue" "but the caller is told"
+    assert_contains "$out" "hit=commit ${head:0:12}: Closes #12" "and by what"
 
     command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Refs #12'
     head="$(command git -C "$ARM_REPO" rev-parse HEAD)"

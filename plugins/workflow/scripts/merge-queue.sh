@@ -975,9 +975,10 @@ cmd_arm() {
     policy="$("${BASH:-bash}" "$SCRIPT_DIR/closing-keywords.sh" check --head "$head" --base "$base" --pr "$pr" --platform "$platform")" || rc=$?
     if [ "$rc" -ne 0 ]; then
         arm_refused
-        # Once a PR has merged, its base can hold every commit of it: none is left to check.
-        if [ "$rc:$read_back" = 3:merged ]; then
-            printf 'armed=true\nmode=merged\nattempts=0\n'
+        # Too late to refuse: it has merged, and the caller has that to clean up after.
+        if [ "$read_back" = merged ]; then
+            [ "$rc" -ne 1 ] || printf 'merge-queue: #%s has merged already, and may have closed an issue\n' "$pr" >&2
+            printf 'armed=true\nmode=merged\nattempts=0\n%s\n' "$policy"
             return 0
         fi
         [ "$rc" -eq 1 ] || die "cannot tell whether merging #$pr closes an issue; this call did not arm it"

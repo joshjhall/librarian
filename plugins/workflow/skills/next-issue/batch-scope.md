@@ -63,7 +63,8 @@ dropped member in the plan comment: the orchestrator has to queue it again
   own `Closes #{M}`. Changes that do not separate go in one commit with a
   `Closes` line per member.
 - **The PR body has one `Closes #{M}` line per member.** `Closes #1, #2` closes
-  only the first. Where the repo forbids closing keywords, each is `Refs #{M}`
+  only the first. Where the repo forbids closing keywords, each of these lines, in the
+  commits too, is `Refs #{M}`
   (`ship-issue/closing-keywords.md`), and § *After the merge* does not apply.
 - For a member that is only partly done, write `Contributes to #{M}` instead, in
   the commits as well, and file what is left.

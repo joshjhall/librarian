@@ -235,4 +235,4 @@ Where `{type}` matches the branch prefix (`fix` → `fix:`, `feature` → `feat:
 `refactor` → `refactor:`, etc.).
 
 **Verification**: After committing, run `git log -1 --format=%B` to confirm
-the `Closes #{N}` line is present. If missing, amend to add it.
+that trailer is present: `Closes #{N}`, or `Refs #{N}` in such a repo. If missing, amend to add it.
