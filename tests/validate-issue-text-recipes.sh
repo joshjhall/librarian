@@ -289,6 +289,8 @@ test_escalation_feed_line_comes_from_a_file() {
     assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
         'Then `Write` this one line to `.claude/tmp/escalation-notify-{N}.json`')" \
         "the recipe writes the payload with the Write tool"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'Put no `"` or `\` in the decision')" \
+        "the recipe bans the characters that would break the JSON"
     assert_equals "yes" "$(has_fixed "$path" '{"message":"ESCALATION: [{GATE_ID}] ')" \
         "the payload keeps the prefix and the gate id that its readers parse"
     assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
@@ -319,7 +321,7 @@ send_feed_payload() {
 }
 
 test_escalation_payload_reaches_the_feed() {
-    local path="$PLUGINS/workflow/skills/next-issue/escalation-protocol.md" payload line
+    local path="$PLUGINS/workflow/skills/next-issue/escalation-protocol.md" payload quoted line
     local decision="don't use \`x\` or \$(y)"
     if ! command -v jq >/dev/null 2>&1; then
         skip_test "jq not available (the hook only rejects broken JSON with jq)"
@@ -327,6 +329,7 @@ test_escalation_payload_reaches_the_feed() {
     fi
     payload="$(command grep '^ *{"message":' "$path" | command sed 's/^ *//')"
     payload="${payload/"{GATE_ID}"/golem-7-gate}"
+    quoted="${payload/"<one-line decision>"/rename \"x\"}"
     payload="${payload/"<one-line decision>"/$decision}"
     line="$(send_feed_payload "$payload")"
     assert_equals "escalation" "$(command printf '%s' "$line" | command jq -r .event)" \
@@ -336,6 +339,10 @@ test_escalation_payload_reaches_the_feed() {
     line="$(send_feed_payload "${payload%?}")"
     assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
         "a template without its closing brace is seen to fail"
+    assert_contains "$quoted" 'rename "x"' "the decision holds a quote"
+    line="$(send_feed_payload "$quoted")"
+    assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "a quote in the decision loses the escalation, which is why the recipe bans it"
 }
 
 # Posting from a file is no help if the shell built that file. The only commands that may
