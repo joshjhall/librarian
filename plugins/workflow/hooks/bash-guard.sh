@@ -94,7 +94,8 @@
 #          `/_.,%+:=-`: `cp -S~ a /tmp/x`, `install -m"$m" a /tmp/x`. A separate value,
 #          as in `install -m "$m" a /tmp/x`, is fine;
 #        - a comment after a quote or a blank with a backslash before it:
-#          `cp a\"b /tmp/x # note`;
+#          `cp a\"b /tmp/x # note`, or after a quoted ` #`: `cp "a #1" /tmp/x # note`;
+#        - a target that ends in an escaped backslash, when another line follows;
 #        - a redirect with no blank before it, `cp a /tmp/x>/dev/null`, and a line that
 #          goes on after `2>&1 \`;
 #        - text where one of the names starts a line or follows a separator: a
@@ -213,7 +214,8 @@
 #     `patch`, `tar`, `unzip`, `curl -o`, `sort -o`, `git restore`, `git apply`, and a
 #     script or interpreter that opens one.
 #   - a `cp`, `install` or `ln` option in a variable or a brace expansion
-#     (`o="-t live"; cp $o /tmp/a /tmp/b`), an abbreviated long option with a separate
+#     (`o="-t live"; cp $o /tmp/a /tmp/b`) or spelled `$'-t'`, an `of=` of `dd` with a
+#     quote or a backslash inside it (`o"f="live`), an abbreviated long option with a separate
 #     value other than the target directory (`cp a live --suff /tmp/x`), and a scratch
 #     path that is a symlink to a live one.
 #   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.

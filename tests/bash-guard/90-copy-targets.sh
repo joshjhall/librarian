@@ -230,6 +230,8 @@ grep -E "a|ln -s" tests/x
 grep 'x|cp' a b
 grep "x|cp" a b
 cp --help
+cp live
+install live
 echo cp a live
 make install live
 command -v install
@@ -264,6 +266,7 @@ cp -S~ a /tmp/x
 install -m"$m" a /tmp/x
 cp a /tmp/x>/dev/null
 cp a\"b /tmp/x # note
+cp "a #1" /tmp/x # note
 cp "it's" /tmp/x
 tee /tmp/x <<< "a b"
 cp a /dev/stdout
@@ -274,6 +277,7 @@ grep 'x|cp -t' f
 EOF
     spelling_is deny $'cp a /tmp/x 2>&1 \\\n | head'
     spelling_is deny $'cat <<E\ninstall the hook\nE'
+    spelling_is deny $'cp a /tmp/x\\\\\necho live'
 }
 
 test_copy_by_other_callers() {
