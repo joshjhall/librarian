@@ -123,6 +123,34 @@ test_exit_0_in_a_test_fails() {
     assert_aborted 'exit 0 inside a test'
 }
 
+test_exit_0_between_tests_fails() {
+    run_suite "$BASH" "$CLEANUP_TRAP" 'true' 'exit 0'
+    assert_aborted 'exit 0 after a test'
+    assert_not_contains "$OUT" "in probe" "a finished test is not blamed"
+}
+
+# On macOS the 3.2 cases must not skip, so check both halves of that here.
+test_bash32_can_be_required() {
+    local job step
+    # shellcheck disable=SC2030,SC2031 # the changes must not leave the subshell
+    assert_equals "failed" "$(
+        BASH32="" LIBRARIAN_BASH32_REQUIRED=1
+        need_bash32 >/dev/null 2>&1 || :
+        echo "$TEST_STATUS"
+    )" "with LIBRARIAN_BASH32_REQUIRED=1, no bash 3.2 is a failure"
+    # shellcheck disable=SC2030,SC2031
+    assert_equals "skipped" "$(
+        BASH32="" LIBRARIAN_BASH32_REQUIRED=""
+        need_bash32 >/dev/null 2>&1 || :
+        echo "$TEST_STATUS"
+    )" "without it, a skip"
+
+    job="$(command awk '/^  [a-z]/ { on = ($1 == "bsd-probe:") } on' "$SCRIPT_DIR/../.github/workflows/ci.yml")"
+    step='          LIBRARIAN_BASH32_REQUIRED: "1"
+        run: bash tests/validate-harness-exit.sh'
+    assert_contains "$job" "$step" "the macOS job runs this suite and sets it"
+}
+
 test_other_exit_codes_are_kept() {
     run_suite "$BASH" "$CLEANUP_TRAP" 'exit 77'
     assert_equals 77 "$RC" "the suite keeps its own exit code"
@@ -142,6 +170,8 @@ test_action_cannot_change_the_verdict() {
     assert_equals 3 "$RC" "a cleanup that stops early keeps the exit code"
     assert_contains "$OUT" "began" "a cleanup with a failing step starts"
     assert_not_contains "$OUT" "went-on" "a failed cleanup step still stops the action"
+    run_suite "$BASH" "set +e; trap 'false; echo went-on' EXIT" 'exit 3'
+    assert_contains "$OUT" "went-on" "but not in a suite that turned set -e off"
 
     run_suite "$BASH" "trap '[ -n \"\" ] && echo no' EXIT" 'true'
     assert_equals 0 "$RC" "a passing suite whose action ends in a false && exits 0"
@@ -195,6 +225,8 @@ run_test test_bash32_abort_between_tests_fails "bash 3.2: an abort between tests
 run_test test_bash32_abort_without_a_trap_fails "bash 3.2: an abort with no EXIT trap already fails"
 run_test test_bash32_healthy_suite_passes "bash 3.2: a healthy suite still passes"
 run_test test_exit_0_in_a_test_fails "exit 0 inside a test fails the suite"
+run_test test_exit_0_between_tests_fails "exit 0 between tests fails the suite"
+run_test test_bash32_can_be_required "the macOS job cannot skip the bash 3.2 cases"
 run_test test_other_exit_codes_are_kept "a non-zero exit code is kept"
 run_test test_action_cannot_change_the_verdict "the suite's own action cannot change the verdict"
 run_test test_healthy_suite_passes "a healthy suite still passes"

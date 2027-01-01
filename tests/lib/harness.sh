@@ -96,15 +96,16 @@ _suite_on_exit() {
     fi
     # The action must not change the verdict. The final `:` stops one that ends in a false
     # `&&` list from failing `eval`. After a failure a subshell contains an `exit`, and
-    # `&& :` gives the action `$?` while `set -e` stays on inside it. That subshell cannot
+    # `&& :` gives the action `$?` while the suite's `set -e` stays on inside it. That subshell cannot
     # use its own EXIT trap: bash 3.2 does not run one from inside an EXIT trap.
     local _action="$_SUITE_EXIT_ACTION"$'\n:'
     if [ "$_st" -eq 0 ]; then
         eval "$_action"
     else
+        local _flags=$-
         set +e
         (
-            set -e
+            case "$_flags" in *e*) set -e ;; esac
             (exit "$_st") && :
             eval "$_action"
         )
