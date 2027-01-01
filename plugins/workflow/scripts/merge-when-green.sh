@@ -45,6 +45,10 @@
 #                    (conflict, need_rebase, draft_status, not_approved, …), or
 #                    every pipeline was skipped, so no CI ran (pipelines-skipped),
 #                    or it targets another branch (target-branch:…)
+#                    or whether a human must merge it cannot be told
+#                    (human-merge-unknown:…, below)
+#   human-merge      green, but it changes a path that the target branch reserves for
+#                    a human. matched= counts them, paths= names at most 20
 #   waiting          anything else: pipelines unfinished or not created yet, a
 #                    mergeability check still running, a merge in progress
 # "Green" counts the pipelines ci-wait-gitlab.sh counts: every one for the sha, and
@@ -58,6 +62,14 @@
 # against the target branch as it was then; whether that is still good enough is
 # GitLab's mergeability check to say. As in GitLab's own check, an MR from a fork
 # can be green on pipelines that ran in the fork, under its owner's CI settings.
+#
+# Right before its merge, each MR is checked against `review.human_merge_paths` in the
+# librarian.toml of its TARGET branch, over the API (gitlab-merge-policy.sh, #1898). The
+# MR's own copy has no effect. The list is enforced as merge-policy.sh does for one PR:
+# at every level, with no flag to override it, and librarian.toml itself is reserved
+# while the list has an entry. An unusable file, or a list of changed paths that GitLab
+# cut short, is `skipped-blocked`, never "not reserved". A path that the target reserves
+# between that check and the merge call is missed.
 #
 # The merge call always carries `sha=`, so GitLab itself refuses a head that moves
 # after the last read, and `should_remove_source_branch=false`: the branch stays
@@ -87,7 +99,8 @@
 #   LIBRARIAN_MERGE_TIMEOUT (seconds per merge call, default 120: GitLab merges
 #   inside the request).
 #
-# bash-3.2 clean, BSD-clean, coreutils via `command`; python3 >= 3.11.
+# bash-3.2 clean, BSD-clean, coreutils via `command`; python3 >= 3.11. git only for a
+# project that sets human_merge_paths.
 set -euo pipefail
 
 WL_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -102,9 +115,11 @@ env: LIBRARIAN_WAIT_PROBE_TIMEOUT, LIBRARIAN_MERGE_TIMEOUT,
 . "$WL_DIR/wait-loop.sh"
 # shellcheck source=./gitlab-batch.sh
 . "$WL_DIR/gitlab-batch.sh"
+# shellcheck source=./gitlab-merge-policy.sh
+. "$WL_DIR/gitlab-merge-policy.sh"
 
 # shellcheck disable=SC2034  # read by gitlab-batch.sh
-GB_STATES="waiting merged skipped-red skipped-blocked head-moved closed"
+GB_STATES="waiting merged skipped-red skipped-blocked human-merge head-moved closed"
 MERGE_TIMEOUT="${LIBRARIAN_MERGE_TIMEOUT:-120}"
 merged_out=""
 any_target=0
@@ -133,6 +148,7 @@ done
 wl_is_pos_int "$MERGE_TIMEOUT" ||
     wl_die_usage "LIBRARIAN_MERGE_TIMEOUT must be a positive integer, got '$MERGE_TIMEOUT'"
 gb_load mr
+wl_python_reducer "$GM_PY"
 if [ -n "$merged_out" ]; then
     [ ! "$merged_out" -ef "$GB_FILE" ] || wl_die_usage "--merged-out would overwrite the batch file"
     { command printf '' >>"$merged_out"; } 2>/dev/null ||
@@ -232,15 +248,21 @@ green_mr() {
     esac
 }
 
-# confirm_mr I MRP SHAP — read a green MR once more, right before the merge call:
+# confirm_mr I MRP SHAP TARGET — read a green MR once more, right before the merge call:
 # paging through its pipelines took time, and `sha=` pins neither the target
 # branch nor the head pipeline (merged-results and train pipelines come and go at
-# one head). Returns 0 when the MR should no longer be merged (and records why).
+# one head). TARGET is the branch whose reserved paths were checked. Returns 0 when the
+# MR should no longer be merged (and records why).
 confirm_mr() {
     local block
     block="$(read_mr "$1")" || exit 3
     ! end_mr "$1" "$block" || return 0
     ! target_mr "$1" "$block" || return 0
+    if [ "$(wl_val target "$block" || true)" != "$4" ]; then
+        # Only under --any-target. The next poll checks the new branch.
+        gb_set "$1" waiting "detail=target-branch-changed"
+        return 0
+    fi
     ! green_mr "$1" "$2" "$3" || return 0
     gate_mr "$1" "$block"
 }
@@ -284,7 +306,7 @@ merge_mr() {
 
 # step_mr I — one poll of one MR.
 step_mr() {
-    local i="$1" ep block mrp shap status
+    local i="$1" ep block mrp shap status target
     ep="projects/${GB_ENC[$i]}"
     block="$(read_mr "$i")" || exit 3
     ! end_mr "$i" "$block" || return 0
@@ -304,7 +326,9 @@ step_mr() {
     mrp="$(gb_chain mrp "$ep/merge_requests/${GB_MR[$i]}/pipelines")" || exit 3
     shap="$(gb_chain shap "$ep/pipelines?sha=${GB_SHA[$i]}")" || exit 3
     ! green_mr "$i" "$mrp" "$shap" || return 0
-    gate_mr "$i" "$block" || confirm_mr "$i" "$mrp" "$shap" || merge_mr "$i"
+    ! gate_mr "$i" "$block" || return 0
+    target="$(wl_val target "$block")" || wl_die_tool "the parser printed no target branch"
+    policy_mr "$i" "$target" || confirm_mr "$i" "$mrp" "$shap" "$target" || merge_mr "$i"
 }
 
 # probe — one poll of the batch, for wl_main. Runs inside `$(probe) || exit 3`

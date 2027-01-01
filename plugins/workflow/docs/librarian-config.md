@@ -322,12 +322,14 @@ human, at every autonomy level. `merge-ready.sh` refuses it as `human-merge-path
   change and a submodule bump. If the base moved a file while the PR was open, its new
   place counts too, because the merge puts the change there. This needs git 2.38 or later.
 - If the base's file or the diff cannot be read, nothing merges until that is fixed.
-- **Not covered:** `merge-when-green.sh`, the GitLab batch across projects, has no
-  checkout to read the list from. On a native merge queue the check runs when the PR is
-  put on it, not again when the queue merges: a path that the base reserves in between is
-  missed. Nor is anything that merges without librarian's
-  scripts. The list guides golems that follow the protocol. It cannot stop someone
-  with a token that GitHub lets merge.
+- `merge-when-green.sh`, the GitLab batch, asks the GitLab API instead: the list at the
+  tip of each MR's target branch, and every path that the MR and its merge change (#1898).
+  A reserved MR ends as `human-merge` and the batch goes on. One whose list or paths
+  cannot be told, such as a diff that GitLab cut short, is `skipped-blocked`.
+- **Not covered:** a path that the base reserves after the check: on a native merge queue
+  it runs when the PR is put on it, and in `merge-when-green.sh` right before the merge
+  call. Nor is anything that merges without librarian's scripts. The list guides golems
+  that follow the protocol. It cannot stop someone with a token that the forge lets merge.
 
 ### Which account golems use
 

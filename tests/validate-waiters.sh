@@ -53,6 +53,7 @@ source_fragments "$SCRIPT_DIR/waiters" \
     40-http.sh \
     50-cmd.sh \
     60-merge-when-green.sh \
+    65-human-merge.sh \
     70-merged-batch.sh \
     90-mutation.sh
 
@@ -162,6 +163,18 @@ run_fragment_test test_merge_batch_refuses_bad_files "merge batch: bad batch fil
 run_fragment_test test_merge_batch_merged_out_fails_after_the_merge "merge batch: an unrecorded merge -> 3"
 run_fragment_test test_merge_batch_usage "merge batch: usage errors -> 2"
 run_fragment_test test_merge_batch_stops_merging_when_killed "merge batch: a killed run stops merging"
+run_fragment_test test_human_merge_reserved "human merge: a reserved path is left for a human"
+run_fragment_test test_human_merge_config_itself "human merge: librarian.toml is reserved too"
+run_fragment_test test_human_merge_reads_the_target "human merge: the MR's own copy has no effect"
+run_fragment_test test_human_merge_no_policy "human merge: a project without the key is as before"
+run_fragment_test test_human_merge_unusable_config "human merge: an unusable librarian.toml stops the merge"
+run_fragment_test test_human_merge_incomplete_lists "human merge: a cut-short list of paths stops the merge"
+run_fragment_test test_human_merge_every_kind_of_change "human merge: renames, submodules and moved files"
+run_fragment_test test_human_merge_shown_paths "human merge: paths stay one token, at most 20"
+run_fragment_test test_human_merge_waits "human merge: GitLab is not ready to say"
+run_fragment_test test_human_merge_retarget "human merge: a retarget is checked again"
+run_fragment_test test_human_merge_batch_goes_on "human merge: the rest of the batch goes on"
+run_fragment_test test_human_merge_tool_errors "human merge: a failed read -> 3"
 run_fragment_test test_merged_batch_passed "merged batch: pipeline and deploy green -> 0"
 run_fragment_test test_merged_batch_failed "merged batch: red pipeline or deploy -> 1"
 run_fragment_test test_merged_batch_waiting "merged batch: unsettled -> 9"
@@ -178,5 +191,6 @@ run_fragment_test test_mutation_loop_tool_error_to_pending "mutation: loop tool 
 run_fragment_test test_mutation_reducer_tool_error_to_pending "mutation: reducer tool error -> pending flips the exit-3 cases"
 
 run_fragment_test test_mutation_unpinned_merge "mutation: an unpinned merge fails the suite"
+run_fragment_test test_mutation_no_human_merge_check "mutation: a merge without the human-merge check fails the suite"
 
 generate_report

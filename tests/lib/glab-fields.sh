@@ -11,7 +11,7 @@
 # glab_field_kind ENDPOINT — the allowlist row an `glab api` endpoint answers
 # with, or `-` for an endpoint with no row (whose JSON is then refused, so a new
 # endpoint forces a measurement). A query string is ignored. A `case` `*` also
-# matches `/`, so every MR sub-resource but the measured `pipelines` is caught
+# matches `/`, so every MR sub-resource that was not measured is caught
 # by its own arm BEFORE the bare-MR one — `merge_requests/7/approvals` is a new
 # endpoint, not an MR.
 glab_field_kind() {
@@ -32,12 +32,20 @@ glab_field_kind() {
         merge_requests/*/pipelines) printf 'mr_pipelines' ;;
         # The merge PUT answers with the merge request itself.
         merge_requests/*/merge) printf 'mr' ;;
+        merge_requests/*/versions) printf 'mr_versions' ;;
+        merge_requests/*/versions/*/*) printf '%s' - ;;
+        merge_requests/*/versions/*) printf 'mr_version' ;;
+        merge_requests/*/merge_ref) printf 'merge_ref' ;;
         merge_requests/*/*) printf '%s' - ;;
         merge_requests/*) printf 'mr' ;;
         pipelines) printf 'pipelines' ;;
         pipelines/*/jobs) printf 'jobs' ;;
         repository/commits/*/*) printf '%s' - ;;
         repository/commits/*) printf 'commit' ;;
+        repository/branches/*/*) printf '%s' - ;;
+        repository/branches/*) printf 'branch' ;;
+        repository/tree) printf 'tree' ;;
+        repository/compare) printf 'compare' ;;
         '') printf 'project' ;;
         *) printf '%s' - ;;
     esac
