@@ -126,7 +126,8 @@ else
     fi
 fi
 
-# The skills have an agent put this value in a command line, inside double quotes.
+# The skills have an agent put this value in a command line, in single quotes (#1954). These
+# characters are refused as well, in case an agent writes double quotes.
 gate="$(yaml_scalar merge_gate_check /dev/stdin <<<"$toml"$'\n'"$yaml" || true)"
 case "$gate" in
     *[\"\$\`\\]* | *[[:cntrl:]]*)

@@ -109,7 +109,8 @@ git diff --name-only "${MERGE_COMMIT}^1" "${MERGE_COMMIT}"
 
 ### Correction Commit Convention
 
-All review fixes go into a **single correction commit** per review cycle:
+All review fixes go into a **single correction commit** per review cycle. Write the
+message to a file, never into the command (`ship-issue/message-files.md`):
 
 ```text
 fix({scope}): {summary of corrections}
@@ -268,7 +269,7 @@ Use these only when explicitly requested (`/workflow:orchestrate merge`, `review
    name → use directly; `all` → iterate agents with pending commits.
 1. **Preview**: `MERGE_BASE=$(git merge-base HEAD <agent-branch>)`;
    `git log --oneline "$MERGE_BASE"..<agent-branch>`; diffstat. Confirm.
-1. **Merge**: `git merge --no-ff <agent-branch> -m "merge(<agent-branch>): …"`
+1. **Merge**: `git merge --no-ff <agent-branch> -m 'merge(<agent-branch>): agent work'`
    (or `--squash` on request).
 1. **Conflicts**: dispatch `rebase-agent` for trivial; escalate non-trivial
    (see § Conflict Classification above).
@@ -298,7 +299,7 @@ loop). This phase applies only after a local merge.
 
 1. `ORCH_BRANCH=$(git branch --show-current)`.
 1. For each `git branch --list 'agent*' | /usr/bin/sort`:
-   `git checkout <branch>; git merge "$ORCH_BRANCH" -m "sync: …"`; on conflict
+   `git checkout <branch>; git merge "$ORCH_BRANCH" -m 'sync: merge orchestrator updates'`; on conflict
    `git merge --abort` and skip.
 1. Return to `$ORCH_BRANCH`; remove `status/in-progress` /
    `status/commit-pending` labels for synced issues. Report a sync table.

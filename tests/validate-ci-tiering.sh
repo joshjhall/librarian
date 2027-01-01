@@ -173,7 +173,7 @@ test_both_kinds_of_quote_are_refused() {
     fi
 }
 
-# The skills put the gate's name in a command line, inside double quotes.
+# The skills put the gate's name in a command line. Single quotes are the first guard (#1954).
 test_a_gate_name_cannot_carry_a_command() {
     local bad
     # shellcheck disable=SC2016  # the text is the point

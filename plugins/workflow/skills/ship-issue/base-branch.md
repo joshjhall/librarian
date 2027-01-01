@@ -41,7 +41,7 @@ A forge opens a PR against its own default branch unless told otherwise. Always 
 so that the PR targets the branch the work was reviewed against:
 
 - GitHub: add `--base '{base}'` to `gh pr create`.
-- GitLab: add `--target-branch '{base}'` to `glab mr create`.
+- GitLab: add `-f target_branch='{base}'` to the `glab api` call in `execute-protocol.md`.
 
 ## Writing the name into a command
 

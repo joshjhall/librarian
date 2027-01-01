@@ -268,7 +268,7 @@ The instrument itself is permanent: every harness result still reports
 time should a cycle ever raise a real suspicion about how `nature` is assigned.
 
 e. **If any fixes were applied this cycle**: commit `fix({scope}): address review
-cycle {cycle} findings` (scope: `execute-protocol.md` § *Resolving `{scope}`*),
+cycle {cycle} findings` (scope: `execute-protocol.md` § *Resolving `{scope}`*; message from a file: `message-files.md`),
 `git push`. A CI failure already known goes into this **same commit**. Then stop
 the old head's CI wait and start one on the new head (`ci-monitor-protocol.md`
 § *Run CI and the review together*). Run step (f) for **this** cycle, which

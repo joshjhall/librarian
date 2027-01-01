@@ -433,6 +433,163 @@ test_ci_dead_end_payload_reaches_the_feed() {
     done
 }
 
+# message_commands <file>: every command, continuations joined, that puts a commit message
+# or a PR or MR title or body in the command itself, or a gate name outside single quotes
+# (#1954). `git commit -F` and `-F title=@file` pass, and so does a mention of a bare flag.
+message_commands() {
+    join_continuations "$1" | command awk '
+        { sub(/^[[:space:]]+/, ""); hit = 0 }
+        /git (.* )?(commit|merge) / && /[[:space:]](-[a-zA-Z]*m|--message)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        /(gh|glab) (pr|mr) (create|new|edit|update|merge) / {
+            if ($0 ~ /[[:space:]](-[tbd]|--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
+        }
+        /(gh|glab) issue create / && /[[:space:]](-t|--title)[[:space:]=]/ { hit = 1 }
+        /(gh|glab) api .*\/(pulls|merge_requests|issues)/ && /[[:space:]=\047"](title|body|description|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
+        /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
+        hit { print }
+    '
+}
+
+# The only commands that may hold their text: it is fixed, apart from numbers and the name
+# of an agent branch.
+# shellcheck disable=SC2016  # the backticks are markdown
+KNOWN_MESSAGES='gh issue create --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"
+glab api projects/:id/issues -F title='"'"'Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})'"'"'
+git merge <orchestrator-branch> -m "sync: merge orchestrator updates"
+1. **Merge**: `git merge --no-ff <agent-branch> -m '"'"'merge(<agent-branch>): agent work'"'"'`
+`git checkout <branch>; git merge "$ORCH_BRANCH" -m '"'"'sync: merge orchestrator updates'"'"'`; on conflict'
+
+# unknown_messages <file>: message_commands that do not start with a known one.
+unknown_messages() {
+    message_commands "$1" | while IFS= read -r line; do
+        ok=no
+        while IFS= read -r known; do
+            case "$line" in "$known"*) ok=yes ;; esac
+        done <<<"$KNOWN_MESSAGES"
+        [ "$ok" = yes ] || command printf '%s\n' "$line"
+    done
+}
+
+test_no_message_is_in_a_command() {
+    local path n=0
+    while IFS= read -r path; do
+        n=$((n + 1))
+        assert_equals "" "$(unknown_messages "$path")" "${path#"$PLUGINS/"} puts no message in a command"
+    done < <(command find "$PLUGINS/workflow" -name '*.md' | LC_ALL=C sort)
+    assert_equals yes "$([ "$n" -gt 50 ] && echo yes)" "the workflow plugin's files were read"
+}
+
+test_message_scan_fires() {
+    local f="$WORKDIR/message.md" line
+    while IFS= read -r line; do
+        command printf '%b\n' "$line" >"$f"
+        assert_not_empty "$(unknown_messages "$f")" "fires on: $line"
+    done <<'EOF'
+gh pr create --base '{base}' --title "{type}({scope}): {description}" --body-file x
+glab mr create --target-branch '{base}' \\\n  --title "{type}({scope}): {description}"
+gh pr create --base '{base}' \\\n  --fill-first --body "$(cat <<'END'
+gh pr create -t '{description}' -F x
+gh pr edit {pr} --title='{description}'
+gh pr merge {pr} --squash --subject "{title}"
+glab mr merge {pr} --squash-message "{title}"
+glab mr update {pr} -d "{body}"
+gh issue create --title "{title}" --body-file x
+run `git commit -m "fix({scope}): {summary}"` now
+git commit -am '{summary}'
+git -C x commit --message="{summary}"
+git merge --no-ff x -m "merge(x): {title}"
+gh api -X PATCH repos/{owner}/{repo}/pulls/{pr} -f title="{title}"
+gh api -X PUT repos/o/r/pulls/5/merge -f commit_title='{title}'
+glab api projects/:id/merge_requests -F 'description={body}'
+add `--ignore-check "{merge_gate_check}"` so that
+--ignore-check {merge_gate_check}
+EOF
+    command printf '%s\n' "git commit -F x" "git commit --amend -F x" "gh pr create --base '{base}' --fill-first --body-file x" \
+        "gh pr merge 5 --squash --match-head-commit {head}" "--ignore-check '{merge_gate_check}'" \
+        "glab api projects/:id/merge_requests -F title=@x -F description=@y" \
+        'never with `-m`' >"$f"
+    assert_equals "" "$(unknown_messages "$f")" "the from-file spellings pass"
+}
+
+SHIP="$PLUGINS/workflow/skills/ship-issue"
+# ship_recipe <file> <prefix>: the one recipe in that file that starts with <prefix>.
+ship_recipe() {
+    join_continuations "$SHIP/$1" | command awk -v p="$2" '
+        { sub(/^[[:space:]]+/, "") }
+        index($0, p) == 1 { print }
+    '
+}
+
+test_ship_text_comes_from_files() {
+    local f="$SHIP/message-files.md"
+    assert_equals "gh pr create --base '{base}' --fill-first --body-file .claude/tmp/ship-body-{N}.md" \
+        "$(ship_recipe execute-protocol.md 'gh pr create')" "the PR is opened from the commit and a file"
+    assert_equals "glab api projects/:id/merge_requests -F title=@.claude/tmp/ship-title-{N}.txt -F description=@.claude/tmp/ship-body-{N}.md -f source_branch='{branch}' -f target_branch='{base}'" \
+        "$(ship_recipe execute-protocol.md 'glab api projects/:id/merge_requests' | command tr -s ' ')" \
+        "the MR is opened from files"
+    assert_equals "git commit -F .claude/tmp/ship-commit-{N}.txt" \
+        "$(ship_recipe message-files.md 'git commit -F')" "the commit message comes from a file"
+    assert_equals yes "$(has_fixed "$f" 'With the `Write` tool, write the text to its file')" \
+        "message-files.md writes the files with the Write tool"
+    assert_equals yes "$(has_fixed "$f" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
+        "message-files.md ignores the scratch directory first"
+    assert_equals yes "$(has_fixed "$f" '**On GitLab, put `>` and a space before every body line that starts with `/`.**')" \
+        "message-files.md keeps GitLab quick actions out of the body"
+    assert_equals yes "$(has_fixed "$SHIP/ci-monitor-protocol.md" "add \`--ignore-check '{merge_gate_check}'\`")" \
+        "the gate name is in single quotes"
+    for f in execute-protocol.md ci-monitor-protocol.md ci-review-protocol.md; do
+        assert_equals yes "$(has_fixed "$SHIP/$f" 'message-files.md')" "$f points at the rule"
+    done
+}
+
+# Run the recipes as written, in a real repo, with a title that runs a command in the old
+# form. The stub CLI finds the title as the real one does: from a file, or from the
+# first commit for --fill-first.
+test_ship_recipes_keep_the_title() {
+    local dir cmd out n=0
+    # shellcheck disable=SC2016  # the text is the point
+    local name='`touch PWNED` $(touch PWNED) $HOME it'\''s "q" \ end'
+    dir="$(command mktemp -d "$WORKDIR/ship.XXXXXX")"
+    command mkdir -p "$dir/bin" "$dir/.claude/tmp"
+    command cat >"$dir/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+for a in "$@"; do
+    case "$a" in
+        --fill-first) git log --reverse --format=%s | sed -n 1p ;;
+        title=@*) cat "${a#title=@}" ;;
+    esac
+done
+STUB
+    command chmod +x "$dir/bin/gh"
+    command cp "$dir/bin/gh" "$dir/bin/glab"
+    command printf 'fix(x): %s\n\nCloses #7\n' "$name" >"$dir/.claude/tmp/ship-commit-7.txt"
+    command printf 'fix(x): %s' "$name" >"$dir/.claude/tmp/ship-title-7.txt"
+    command printf 'body\n' >"$dir/.claude/tmp/ship-body-7.md"
+    # in_repo <command>: run it there, with none of the caller's git settings.
+    in_repo() {
+        (cd "$dir" && command env -i PATH="$dir/bin:$PATH" HOME="$dir" GIT_CONFIG_NOSYSTEM=1 \
+            GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
+            "$BASH" -c "$1" 2>&1)
+    }
+    in_repo 'git init -q && git add bin' >/dev/null
+    in_repo "$(ship_recipe message-files.md 'git commit -F' | command sed 's/{N}/7/g')" >/dev/null
+    in_repo 'git commit -q --allow-empty -m later' >/dev/null
+    while IFS= read -r cmd; do
+        n=$((n + 1))
+        out="$(in_repo "$cmd")"
+        assert_equals "fix(x): $name" "$out" "the title is unchanged: ${cmd%% -F*}"
+    done < <({
+        ship_recipe execute-protocol.md 'gh pr create'
+        ship_recipe execute-protocol.md 'glab api projects/:id/merge_requests'
+        ship_recipe message-files.md 'gh api -X PATCH'
+        ship_recipe message-files.md 'glab api -X PUT'
+    } | command sed 's/{N}/7/g; s/{base}/main/g; s/{branch}/b/g; s/{pr}/5/g; s/{host}/h/g')
+    assert_equals 4 "$n" "all four recipes ran"
+    assert_equals no "$([ -e "$dir/PWNED" ] && echo yes || echo no)" "nothing in the title ran"
+    in_repo "gh pr create --title \"fix(x): $name\"" >/dev/null
+    assert_equals yes "$([ -e "$dir/PWNED" ] && echo yes || echo no)" "the old form runs the title"
+}
+
 # Posting from a file is no help if the shell built that file. The only commands that may
 # name one read it or remove it.
 test_scratch_files_are_not_written_by_the_shell() {
@@ -615,6 +772,10 @@ run_test test_escalation_payload_reaches_the_feed "the escalation payload reache
 run_test test_ci_dead_end_comes_from_a_file "the CI dead-end feed line comes from a file"
 run_test test_every_feed_command_is_known "every feed command is a known one"
 run_test test_ci_dead_end_payload_reaches_the_feed "the CI dead-end payload reaches the feed"
+run_test test_ship_text_comes_from_files "ship-issue takes commit and PR text from files"
+run_test test_ship_recipes_keep_the_title "the ship recipes keep a hostile title and run none of it"
+run_test test_no_message_is_in_a_command "no workflow recipe puts a message or title in a command"
+run_test test_message_scan_fires "the message scan fires on each old spelling"
 run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"

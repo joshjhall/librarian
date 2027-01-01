@@ -121,9 +121,10 @@ slow CI run never blocks indefinitely):
   (the first `merge_gate_check:` line, e.g. `Merge gate`, without any quotes around
   the value) is **red on every narrowed run
   by design**: only a full run may satisfy the required check. On every
-  review-cycle wait, add `--ignore-check "{merge_gate_check}"` so that red is
-  not read as a failure. Never take the name from the head or the checkout: a
-  PR could name its own failing check (#1618). If only they have the settings,
+  review-cycle wait, add `--ignore-check '{merge_gate_check}'` so that red is
+  not read as a failure. Keep the single quotes, and write a `'` in the name as `'\''` (#1954).
+  Never take the name from the head or the checkout: a PR could name its own failing
+  check (#1618). If only they have the settings,
   ignore nothing, and a red gate is a dead-end for a human. Every other check
   still counts, and names match exactly. Never ignore a check for any other
   reason: the excuse exists for this one designed red. The full run is the
@@ -302,7 +303,8 @@ iteration counter by hand.
 
   - For each result with `fixed: true`: stage its `files_changed`, then make
     one commit `fix({scope}): {summary}` (`{scope}` per `execute-protocol.md`
-    § *Resolving `{scope}`* — never a literal `ci`; combine multiple fixed checks into a
+    § *Resolving `{scope}`* — never a literal `ci`; the message goes in a file,
+    `message-files.md`; combine multiple fixed checks into a
     single commit, and with this cycle's review fixes), `git push`, and go back
     to (a) and to a new review cycle on that head. **Before staging, hard-filter `files_changed` against the
     CI-config denylist** — drop any path matching `.github/workflows/`,

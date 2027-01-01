@@ -234,6 +234,13 @@ def test_a_self_doubling_variable_stays_small():
         ("gh pr view", False),
         ("glab mr create --fill", True),
         ("glab pr create", False),
+        (
+            "glab api projects/:id/merge_requests -F title=@t -f source_branch='b'",
+            True,
+        ),
+        ("glab api projects/:id/merge_requests", False),
+        ("glab api projects/:id/merge_requests/5/notes -F body=@b", False),
+        ("gh api projects/:id/merge_requests -f source_branch=b", False),
         ("gh -R o/r pr create --fill", True),
         ("gh pr -R o/r new", True),
         ("env -u GH_TOKEN gh pr create", True),

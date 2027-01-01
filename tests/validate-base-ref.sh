@@ -146,7 +146,7 @@ test_the_skills_ask() {
     assert_file_contains "$skills/next-issue/state-format.md" "$run" "state-format.md runs base-ref.sh"
     assert_file_contains "$skills/ship-issue/execute-protocol.md" "gh pr create --base '{base}'" "the PR targets the base that was reviewed"
     assert_file_contains "$skills/orchestrate/mode-protocol.md" "gh pr create --base '{base}'" "also after a takeover"
-    assert_file_contains "$skills/ship-issue/execute-protocol.md" "glab mr create --target-branch '{base}'" "and so does the MR"
+    assert_file_contains "$skills/ship-issue/execute-protocol.md" "-f target_branch='{base}'" "and so does the MR"
 }
 
 test_config() {

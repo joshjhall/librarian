@@ -652,7 +652,7 @@ either way): commit any uncommitted golem refinements as a **fresh** commit (not
 `git commit --amend` — the auto-mode classifier denies amending a golem-authored
 commit as `[Git Destructive]`); `git rebase 'origin/{base}'` (disjoint work →
 clean); `bash tests/run-all.sh`; then `git push --force-with-lease` +
-`gh pr create --base '{base}'`. This mirrors #327's golem-side mechanical wall-time bound
+`gh pr create --base '{base}' --fill-first`. This mirrors #327's golem-side mechanical wall-time bound
 (`workflow-wall-timeout.sh`) — that is the golem's own internal budget; this
 contract is the **orchestrator-side judgment** used when monitoring from
 outside.
