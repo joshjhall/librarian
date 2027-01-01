@@ -469,8 +469,8 @@ Each leg gets its own runner, so compare sums within one run, never across two,
 and never pair a stage time with another run's leg total. #1332 added
 `40-delivery` when `20-golem` reached 1041s of its 1200s cap (run 50945669159),
 and #1772 added `50-lint-parity` when slow runners cancelled `30-scanners` at the
-cap. #1862 refilled `10-portability`. The legs average 497 / 515 / 499 / 495 / 463s
-over 15 full runs re-summed under this split, less the estimated 113s that #1862 took
+cap. #1862 refilled `10-portability`. The legs average 497 / 520 / 499 / 495 / 463s
+over 15 full runs re-summed under this split, less the 108s that #1862 took
 off `20-golem` (`docs/verification/shard-balance-e2e-1862.md`). A slow runner
 takes about 1.6 times as long as a fast one, so keep every leg's mean far under
 the cap. **No shard is a free slot for a

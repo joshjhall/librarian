@@ -36,13 +36,13 @@ the pre-push hook are unchanged; `--shard <name>` runs one, which is what CI's
 | Shard | Area | Mean stage time |
 |---|---|---|
 | `10-portability` | shell portability, ruff, typos, regex probes, the CI waiters, `check-repo-baseline` fixtures | 497s |
-| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 515s |
+| `20-golem` | golem/worktree helpers, PreToolUse hooks, token/context tools | 520s |
 | `30-scanners` | `check-*` detector fixtures, contract/prose/doc gates | 499s |
 | `40-delivery` | merge queue, pre-review gates, review/stop decisions, release, and the gates over the test runner itself | 495s |
 | `50-lint-parity` | shellcheck, bash↔python parity, and the gate over the lint gates | 463s |
 
 Those are means over 15 full CI runs of 2026-12-31, with each run's stage
-times summed under the current split, less the estimated 113s that #1862 took off
+times summed under the current split, less the 108s that #1862 took off
 `20-golem`. A single run is **runner-dependent**,
 because each leg gets its own runner, and a slow one takes about 1.6 times as
 long as a fast one. Compare sums within a single run, never across two. Every run

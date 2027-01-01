@@ -1,6 +1,6 @@
 # Shard balance after the portability check got fast (#1862)
 
-Status: **re-summed.** The first full run of the new split is still to be added.
+Status: **measured.** The first full run of the new split is in § *The first full run*.
 
 Figures are stage seconds from the 15 full `main` runs of 2026-12-31, once the fast
 portability check (#1861) and parallel shellcheck (#1881) had merged. Each leg gets
@@ -14,7 +14,8 @@ mean 125 s. `golem-mode-check-verify-text.sh` waits 1 s before and after each En
 and the cases sat through every wait. Its tmux stub now plants a `sleep` that logs
 its argument and returns, found through `PATH`, so the production script is untouched.
 
-Run alone on one dev box, the file went from **126 s (27 cases) to 12 s (28 cases)**.
+In CI the file now takes **17 s** for its 26 cases (run 53057784409), so it saves about
+108 s. Run alone on one dev box, it went from 126 s to 12 s.
 
 The new case, `test_mode_verify_text_waits_around_each_enter`, pins the order and
 length of the production waits.
@@ -88,9 +89,25 @@ runs predate the faster test file.
 | **Mean** | 75 | 628 | 679 | 737 | 463 | 767 | 497 | 628 | 499 | 495 | 463 | 631 |
 | **Max** | 88 | 721 | 801 | 865 | 583 | 865 | 550 | 721 | 574 | 590 | 583 | 721 |
 
-The faster file should take about another 113 s off `20-golem` (125 s less the 12 s
-measured locally), for a mean near 515 s. The slowest leg of a run would then average
-557 s, down from 767 s. That is an estimate until a full run measures it.
+The faster file takes about another 108 s off `20-golem` (125 s less the 17 s measured
+in CI), for a mean near 520 s. The slowest leg of a run then averages 559 s, down from
+767 s. Both figures are old runs re-added, less that one measured saving.
+
+## The first full run
+
+Run 53057784409, the first full run of PR #1932, on commit `239b73c`. Every leg passed.
+
+| Leg            | Stage seconds | Job wall clock |
+| -------------- | ------------: | -------------: |
+| 10-portability |           445 |            479 |
+| 20-golem       |           577 |            603 |
+| 30-scanners    |           505 |            526 |
+| 40-delivery    |           613 |            636 |
+| 50-lint-parity |           453 |            472 |
+
+The slowest leg took 613 s. Before the re-balance, the slowest leg of a run took 625 to
+865 s, mean 767 s. This is one run, and each leg's runner differs, so it confirms the
+split works but does not replace the means above.
 
 ## The cap
 
