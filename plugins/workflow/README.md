@@ -145,7 +145,7 @@ them as `${CLAUDE_PLUGIN_ROOT}/scripts/<name>.sh`.
 | `librarian-config.sh get <key>\|list\|env` | Read a setting from env, the repo's `librarian.toml`, the system `librarian.toml`, or its default; a config it cannot read is exit 4, never the defaults. Contract and keys: [`docs/librarian-config.md`](docs/librarian-config.md). The scripts load `env` through `librarian-config-env.sh` (#1388) |
 | `merge-policy.sh check --head SHA --base REF` | Must a human merge this commit? Exit 1, with the paths, when it touches a `review.human_merge_paths` entry of the base's `librarian.toml`. `merge-ready.sh` and `merge-queue.sh arm` obey it at every level (#1387) |
 | `delivery-policy.sh routes\|merge-method --base REF` | Which delivery routes the base's `commit.default_branch` allows, and how to merge a PR by its `merge.method`. Exit 1, naming both, when the forge does not allow that method (#1386) |
-| `base-ref.sh [--pr N]` | The branch the work is compared with and lands on: the PR's target with `--pr`, else `branch.base_ref`, else `main`. Prints nothing and exits non-zero when it cannot tell (#1928) |
+| `base-ref.sh [--pr N]` | The branch the work is compared with and lands on: the PR's target with `--pr`, else `branch.base_ref`, else `origin`'s default branch. Prints nothing and exits non-zero when it cannot tell (#1928) |
 | `closing-keywords.sh policy\|check --base REF` | Whether the base's `merge.closing_keywords` lets a merge close issues, and which trailer to write. `check` exits 1, naming each commit, PR text or linked issue that would close one where that is forbidden (#1911) |
 | `merge-policy-drift.sh check --base REF` | Warn when GitHub's rulesets lack a rule from `review.expected_rules`, or let this token bypass it. Never blocks (#1387) |
 | `ci-tiering.sh --ref REF\|--checkout DIR` | Print a repo's CI-tiering settings, from `[ci_tiering]` in `librarian.toml` and the deprecated `.claude/ci-tiering.yml`. No output means the repo does not tier its CI; settings it cannot use are exit 4 (#1388) |
@@ -206,7 +206,7 @@ file each key belongs in and what a value may be.
 | `GOLEM_MODEL` | `golem.model` | none | Model a golem runs on; unset inherits the session default |
 | `GOLEM_LEVEL` | `golem.level` | `4` | Autonomy level a golem launches at |
 | `GOLEM_BRANCH_PREFIX` | `branch.prefix` | `feature/issue-` | Prefix of an issue branch name |
-| `GOLEM_BASE_REF` | `branch.base_ref` | `origin/main` | Ref that new worktree branches fork from, and the branch that shipping compares with and delivers to |
+| `GOLEM_BASE_REF` | `branch.base_ref` | `origin/main` | Ref that new worktree branches fork from, and the branch that shipping compares with and delivers to. Unset, shipping uses `origin`'s default branch |
 | `GOLEM_EVENT_SINKS` | `events.sinks` | none | `http(s)://` endpoints each golem event is POSTed to, besides `feed.jsonl`; the variable also accepts commas. An event can quote a permission request, so list only endpoints you control |
 | `GOLEM_EVENT_SINK_TIMEOUT` | `events.sink_timeout` | `2` | Limit in seconds on each of those POSTs |
 | `GOLEM_EVENT_LISTEN_ADDR` | `events.listen_addr` | `127.0.0.1` | Address `golem-event-listener.sh` binds |

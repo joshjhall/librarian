@@ -90,8 +90,8 @@ run_stage "human-merge paths" bash "$SCRIPT_DIR/validate-merge-policy.sh"
 # How work may reach the default branch, and how a PR is merged (#1386):
 # delivery-policy.sh, and that each delivery and merge site asks it. ~5s.
 run_stage "delivery routes and merge method" bash "$SCRIPT_DIR/validate-delivery-policy.sh"
-# Which branch the work lands on (#1928): base-ref.sh. The gate that keeps the recipes
-# asking it is in 30-scanners. ~3s.
+# Which branch the work lands on (#1928): base-ref.sh, and that the skills run it. The
+# gate on how the recipes write the name is in 30-scanners. ~3s.
 run_stage "the repo's base branch" bash "$SCRIPT_DIR/validate-base-ref.sh"
 # Whether a merge may close an issue (#1911): closing-keywords.sh, and that each push
 # and merge site asks it. ~5s.

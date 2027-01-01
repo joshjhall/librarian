@@ -13,7 +13,9 @@
 #     are the reviewers' instructions.
 #
 # WHAT FAILS:
-#   literal   origin/main, `origin main`, or a git command that names `main`
+#   literal   origin/main, `origin main`, `--base main` (or --target-branch), or a git
+#             command from the list in literal() that names `main`, also as `x:main`,
+#             `HEAD..main` or refs/heads/main
 #   unquoted  {base} outside single quotes. Double quotes do not stop `$(…)`.
 #   no-rule   a file whose commands use {base} without saying, near the first one, where the
 #             name comes from (base-branch.md) and that a name holding a ' is not used
@@ -50,8 +52,9 @@ scan() {
     command awk -v f="$1" -v data="$DATA_FENCES" '
         function exempt(s) { return s ~ /base-ref-exempt:[[:space:]]*[[:alnum:]]/ }
         function literal(s) {
-            return s ~ /origin[\/ ]main([^[:alnum:]_\/-]|$)/ ||
-                s ~ /git (checkout|switch|rebase|merge|pull|diff|log) ([^ ]+ )*main([^[:alnum:]_\/-]|$)/
+            return s ~ /origin[\/ ][\047"]?main([^[:alnum:]_\/-]|$)/ ||
+                s ~ /--(base|target-branch)[= ][\047"]?main([^[:alnum:]_\/-]|$)/ ||
+                s ~ /git (checkout|switch|rebase|merge|merge-base|pull|push|fetch|diff|log|show|rev-list|rev-parse) (.*([ :\047"]|\.\.|refs\/heads\/))?[\047"]?main([^[:alnum:]_\/.-]|\.\.|$)/
         }
         function judge(s, line,    rest) {
             if (literal(s)) hit[++n] = f ":" line ":literal: " s
@@ -159,6 +162,16 @@ test_the_scanner_sees_markdown() {
 literal|git diff origin/main...HEAD
 literal|git fetch origin main
 literal|git checkout main
+literal|git checkout 'main'
+literal|git fetch origin 'main'
+literal|git diff main...HEAD
+literal|git rev-list --count HEAD..main
+literal|git push origin HEAD:main
+literal|git push origin 'HEAD:refs/heads/main'
+literal|git show main:README.md
+literal|gh pr create --base main --fill
+literal|gh pr list --base=main
+literal|glab mr create --target-branch 'main'
 literal|<skill-base-dir>/../../scripts/merge-ready.sh check --base 'origin/main'
 unquoted|git rebase origin/{base}
 unquoted|git diff "origin/{base}...HEAD"
@@ -181,6 +194,9 @@ git fetch origin '{base}'
 git push origin '{sha}:refs/heads/{base}'
 git fetch origin maintenance
 git diff origin/main-v2...HEAD
+git show 'origin/{base}:main.js'
+git push origin HEAD:feature/main
+gh pr create --base '{base}'
 ROWS
     assert_equals "" "$(command printf 'It warns when `origin/main` or `origin/{base}` moved on main.\n' | kinds md)" "a name in prose"
     assert_equals "" "$(command printf '```text\ngit diff origin/main\n```\n' | kinds md)" "a data fence"

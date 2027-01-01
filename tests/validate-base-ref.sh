@@ -65,14 +65,52 @@ refused() { # CODE LABEL TEXT
     assert_contains "$ERR" "$3" "$2: says '$3'"
 }
 
-test_unset_is_main() {
-    repo "$GITHUB"
+# upstream BRANCH — a remote whose default branch is BRANCH, and which also has a `main`.
+upstream() {
+    command rm -rf "$SANDBOX/forge"
+    command git init -q "$SANDBOX/forge"
+    command git -C "$SANDBOX/forge" checkout -q -b "$1"
+    command git -C "$SANDBOX/forge" commit -q --allow-empty -m base
+    [ "$1" = main ] || command git -C "$SANDBOX/forge" branch main
+}
+
+test_unset_is_the_default_branch() {
+    upstream main
+    repo "$SANDBOX/forge"
     ask
-    named main default "nothing set"
+    named main default "the default is main"
     assert_equals "" "$(command cat "$ANSWERS/log")" "nothing set: the forge is not asked"
-    # The two other places that state the default.
-    assert_equals origin/main "$(command awk -F'\t' '$1 == "branch.base_ref" { print $5 }' "$SCRIPTS/librarian-config.keys.tsv")" "the documented default"
-    assert_file_contains "$SCRIPTS/config.sh" 'GOLEM_BASE_REF:=origin/main' "config.sh's default"
+    # A leftover main is not the base, and neither is what an old clone remembers.
+    upstream trunk
+    command git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    ask
+    named trunk default "the default is trunk"
+}
+
+test_no_default_branch() {
+    upstream trunk
+    repo "$SANDBOX/forge"
+    command git -C "$SANDBOX/forge" checkout -q --detach
+    ask
+    refused 3 "a detached HEAD" "names no default branch"
+    repo "$SANDBOX/nowhere"
+    ask
+    refused 3 "origin does not answer" "cannot ask origin"
+    command git -C "$REPO" remote remove origin
+    ask
+    refused 3 "no origin" "cannot ask origin"
+}
+
+# A skill that stops running the script leaves an agent to guess the name.
+test_the_skills_ask() {
+    local skills="$SCRIPTS/../skills" run='<skill-base-dir>/../../scripts/base-ref.sh' file
+    for file in ship-issue/SKILL.md ship-issue/base-branch.md; do
+        assert_equals 1 "$(command grep -cFx -- "$run" "$skills/$file" || true)" "$file runs base-ref.sh"
+    done
+    assert_equals 1 "$(command grep -cFx -- "$run --pr {pr}" "$skills/ship-issue/base-branch.md" || true)" "base-branch.md runs it for an open PR"
+    assert_file_contains "$skills/next-issue/state-format.md" "$run" "state-format.md runs base-ref.sh"
+    assert_file_contains "$skills/ship-issue/execute-protocol.md" "gh pr create --base '{base}'" "the PR targets the base that was reviewed"
+    assert_file_contains "$skills/ship-issue/execute-protocol.md" "glab mr create --target-branch '{base}'" "and so does the MR"
 }
 
 test_config() {
@@ -179,7 +217,9 @@ test_recipes_without_main() {
     assert_true "! command git -C '$REPO' rev-parse --verify --quiet origin/main" "this repo has no origin/main"
 }
 
-run_test test_unset_is_main "unset: origin/main"
+run_test test_unset_is_the_default_branch "unset: origin's default branch"
+run_test test_no_default_branch "unset, and origin names no default branch"
+run_test test_the_skills_ask "the skills run base-ref.sh"
 run_test test_config "branch.base_ref and GOLEM_BASE_REF"
 run_test test_pr_decides "an open PR decides"
 run_test test_no_forge_answer "no answer from the forge is not main"

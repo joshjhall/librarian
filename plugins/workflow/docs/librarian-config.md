@@ -62,7 +62,7 @@ as written for a newer librarian.
 | `golem.model` | string | both | `GOLEM_MODEL` | none | Model a golem runs on; unset inherits the session default |
 | `golem.level` | int:1-4 | both:min | `GOLEM_LEVEL` | `4` | Autonomy level a golem launches at |
 | `branch.prefix` | string | repo | `GOLEM_BRANCH_PREFIX` | `feature/issue-` | Prefix of an issue branch name |
-| `branch.base_ref` | string | repo | `GOLEM_BASE_REF` | `origin/main` | Ref that new worktree branches fork from, and the branch that shipping compares with and delivers to |
+| `branch.base_ref` | string | repo | `GOLEM_BASE_REF` | `origin/main` | Ref that new worktree branches fork from, and the branch that shipping compares with and delivers to. Unset, shipping uses `origin`'s default branch |
 | `events.sinks` | list | system | `GOLEM_EVENT_SINKS` | none | `http(s)://` endpoints each golem event is POSTed to, besides `feed.jsonl`; the variable also accepts commas. An event can quote a permission request, so list only endpoints you control |
 | `events.sink_timeout` | int:1-300 | system | `GOLEM_EVENT_SINK_TIMEOUT` | `2` | Limit in seconds on each of those POSTs |
 | `events.listen_addr` | string | system | `GOLEM_EVENT_LISTEN_ADDR` | `127.0.0.1` | Address `golem-event-listener.sh` binds |

@@ -7,7 +7,8 @@
 #
 # Usage:
 #   base-ref.sh            no PR yet: branch.base_ref in librarian.toml, or GOLEM_BASE_REF
-#                          (the environment wins), or origin/main when neither is set
+#                          (the environment wins), or origin's default branch when neither
+#                          is set, as origin says now: a clone's origin/HEAD can be old
 #   base-ref.sh --pr N     an open PR or MR: the branch it targets, as the forge says
 #
 # Stdout, all three lines or none:
@@ -25,7 +26,7 @@
 # Exit codes:
 #   0  the base is known
 #   2  usage error
-#   3  the forge did not say which branch the PR targets
+#   3  the forge did not say which branch the PR targets, or origin which is its default
 #   4  the librarian.toml configuration is unusable
 #   5  the base is not a branch of origin, or its name is not safe to put in a command
 #
@@ -38,7 +39,7 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(command dirname -- "${BASH_SOURCE[0]}")" && pwd
 # shellcheck source=./forge-platform.sh
 . "$SCRIPT_DIR/forge-platform.sh"
 USAGE="Usage: base-ref.sh [--pr N]"
-FORGE_TIMEOUT_SECS=60
+REMOTE_TIMEOUT_SECS=60
 
 die() { # CODE MESSAGE
     command printf 'base-ref: %s\n' "$2" >&2
@@ -64,11 +65,11 @@ if [ -n "$pr" ]; then
     source="pr"
     where="the target branch of #$pr"
     if [ "$(fp_detect)" = gh ]; then
-        base="$(bounded_run "$FORGE_TIMEOUT_SECS" gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null)" ||
+        base="$(bounded_run "$REMOTE_TIMEOUT_SECS" gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null)" ||
             die 3 "gh cannot read which branch PR #$pr targets"
     else
         command -v jq >/dev/null 2>&1 || die 3 "jq is required to read which branch MR !$pr targets"
-        answer="$(bounded_run "$FORGE_TIMEOUT_SECS" glab api "projects/:id/merge_requests/$pr" 2>/dev/null)" ||
+        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" glab api "projects/:id/merge_requests/$pr" 2>/dev/null)" ||
             die 3 "glab cannot read which branch MR !$pr targets"
         base="$(command printf '%s' "$answer" | command jq -r '.target_branch | strings' 2>/dev/null)" || base=""
     fi
@@ -80,8 +81,12 @@ else
     where="branch.base_ref (GOLEM_BASE_REF)"
     if [ -z "${GOLEM_BASE_REF:-}" ]; then
         source=default
-        # The default of config.sh; validate-base-ref.sh checks that the two agree.
-        GOLEM_BASE_REF=origin/main
+        where="origin's default branch"
+        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD 2>/dev/null)" ||
+            die 3 "cannot ask origin for its default branch. Set branch.base_ref to origin/BRANCH to do without"
+        # "ref: refs/heads/BRANCH<TAB>HEAD", and no such line when HEAD is detached.
+        GOLEM_BASE_REF="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "HEAD" && sub(/^ref: refs\/heads\//, "origin/", $1) { print $1 }')"
+        [ -n "$GOLEM_BASE_REF" ] || die 3 "origin names no default branch: set branch.base_ref to origin/BRANCH"
     fi
     case "$GOLEM_BASE_REF" in
         origin/?*) base="${GOLEM_BASE_REF#origin/}" ;;

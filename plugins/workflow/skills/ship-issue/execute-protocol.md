@@ -17,7 +17,7 @@ procedure in one file instead of breaking mid-sequence across two.
 1. **Ensure on a feature branch**. `{base}`, here and below, is the name from Step 2.5
    (`base-branch.md`); a name holding a `'` is reported, never used:
 
-   - If currently on `{base}`, create and switch to a
+   - If currently on `{base}`, `main`, or any branch that is not this issue's own, create and switch to a
      new branch using the naming convention from `next-issue/state-format.md`:
 
      ```bash
@@ -25,7 +25,7 @@ procedure in one file instead of breaking mid-sequence across two.
      git checkout -b {prefix}/issue-{N}-{slug} 'origin/{base}'
      ```
 
-   - If already on a feature branch, stay on it
+   - If already on this issue's feature branch, stay on it
 
 1. **Batch?** If the state file's `batch` names several issues (SKILL.md Step 1
    fills it in), load `next-issue/batch-scope.md` first: each `Closes #{N}`, label
@@ -87,13 +87,12 @@ procedure in one file instead of breaking mid-sequence across two.
    <skill-base-dir>/../../scripts/golem-work.sh finish {id}
    ```
 
-1. **Create a PR**. If Step 2.5 printed `source=config`, add `--base '{base}'`, or
-   `--target-branch '{base}'` for `glab`, so that it opens against the base just reviewed:
+1. **Create a PR** against the base just reviewed, which need not be the forge's default:
 
    - GitHub:
 
      ```bash
-     gh pr create --title "{type}({scope}): {description}" --body "$(cat <<'EOF'
+     gh pr create --base '{base}' --title "{type}({scope}): {description}" --body "$(cat <<'EOF'
      ## Summary
      - {what changed and why}
 
@@ -108,7 +107,7 @@ procedure in one file instead of breaking mid-sequence across two.
    - GitLab:
 
      ```bash
-     glab mr create --title "{type}({scope}): {description}" \
+     glab mr create --target-branch '{base}' --title "{type}({scope}): {description}" \
        --description "## Summary\n- {what changed and why}\n\n## Test plan\n- {how this was tested}\n\nCloses #{N}"
      ```
 
