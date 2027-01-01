@@ -239,6 +239,16 @@ notify_commands() {
     '
 }
 
+# scratch_commands <file>: every line, continuations joined, that names a scratch file
+# other than as a bare code span in prose. Fences are not parsed, so none can hide one.
+scratch_commands() {
+    join_continuations "$1" | command sed -E 's/`[.]claude\/tmp\/[^` ]*`//g' | command awk '
+        /(plan-comment|escalation-comment|escalation-notify)-/ {
+            sub(/^[[:space:]]+/, ""); print
+        }
+    '
+}
+
 # comment_recipes <body-file>: the only comment commands a planning recipe may hold.
 comment_recipes() {
     command printf '%s\n' "gh issue comment {N} --body-file $1" \
@@ -248,15 +258,14 @@ comment_recipes() {
 # A plan or an escalation can quote the issue, and often holds backticks (#1915).
 # Comparing whole lines also catches a heredoc or `$(cat ...)`, which inline_text misses.
 test_planning_comments_come_from_a_file() {
-    local f body path
-    while IFS='|' read -r f body; do
+    local f body write path
+    while IFS='|' read -r f body write; do
         path="$PLUGINS/workflow/skills/next-issue/$f"
         assert_equals "" "$(inline_text "$path")" "$f passes no comment text as an argument"
         assert_equals "$(comment_recipes "$body")" "$(comment_commands "$path")" \
             "$f posts its comment only from $body"
-        assert_equals "yes" "$(has_fixed "$path" "With the \`Write\` tool, write")" \
-            "$f writes the comment with the Write tool"
-        assert_equals "yes" "$(has_fixed "$path" "rm -f $body")" "$f removes $body"
+        assert_equals "yes" "$(has_fixed "$path" "With the \`Write\` tool, $write to \`$body\`")" \
+            "$f writes $body with the Write tool"
         assert_equals "yes" "$(has_fixed "$path" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
             "$f ignores the scratch directory before writing to it"
         # Joined onto one line, because the sentence wraps.
@@ -265,8 +274,8 @@ test_planning_comments_come_from_a_file() {
             'put `>` and a space before every line that starts with `/`')" \
             "$f keeps GitLab quick actions out of the comment"
     done <<'EOF'
-phase2-plan.md|.claude/tmp/plan-comment-{N}.md
-escalation-protocol.md|.claude/tmp/escalation-comment-{N}.md
+phase2-plan.md|.claude/tmp/plan-comment-{N}.md|write the plan
+escalation-protocol.md|.claude/tmp/escalation-comment-{N}.md|write it
 EOF
 }
 
@@ -276,12 +285,40 @@ test_escalation_feed_line_comes_from_a_file() {
     local path="$PLUGINS/workflow/skills/next-issue/escalation-protocol.md" f="$WORKDIR/notify.md"
     assert_equals "$NOTIFY_RECIPE" "$(notify_commands "$path")" \
         "the feed hook reads its payload only from a file"
-    assert_equals "yes" "$(has_fixed "$path" 'rm -f .claude/tmp/escalation-notify-{N}.json')" \
-        "the recipe removes the payload file"
+    command tr -s ' \n' ' ' <"$path" >"$WORKDIR/joined.md"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        'Then `Write` this one line to `.claude/tmp/escalation-notify-{N}.json`')" \
+        "the recipe writes the payload with the Write tool"
     command printf '%s\n' "  printf '%s' '{\"message\":\"ESCALATION: <one-line decision>\"}' \\" \
         '    | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
     assert_contains "$(notify_commands "$f")" "<one-line decision>" \
         "the check sees the old piped spelling"
+}
+
+# Posting from a file is no help if the shell built that file. The only commands that may
+# name one read it or remove it.
+test_scratch_files_are_not_written_by_the_shell() {
+    local dir="$PLUGINS/workflow/skills/next-issue" f="$WORKDIR/scratch.md" want line
+    local plan='.claude/tmp/plan-comment-{N}.md' esc='.claude/tmp/escalation-comment-{N}.md'
+    want="$(comment_recipes "$plan" && echo "rm -f $plan")"
+    assert_equals "$want" "$(scratch_commands "$dir/phase2-plan.md")" \
+        "phase2-plan.md only posts and removes its scratch file"
+    assert_equals "$(
+        command printf '%s\n' "$NOTIFY_RECIPE" 'rm -f .claude/tmp/escalation-notify-{N}.json'
+        comment_recipes "$esc" && echo "rm -f $esc"
+    )" "$(scratch_commands "$dir/escalation-protocol.md")" \
+        "escalation-protocol.md only sends, posts and removes its scratch files"
+    while IFS= read -r line; do
+        command printf '%s\n' "$line" >"$f"
+        assert_equals "$line" "$(scratch_commands "$f")" "fires on: $line"
+    done <<'EOF'
+printf '%s' '{"message":"<one-line decision>"}' > .claude/tmp/escalation-notify-{N}.json
+cat > .claude/tmp/plan-comment-{N}.md <<'END'
+echo "..." | tee .claude/tmp/escalation-comment-{N}.md
+run `printf '%s' '...' > .claude/tmp/plan-comment-{N}.md` first
+EOF
+    command printf '%s\n' "printf '%s' '...' \\" '  > .claude/tmp/plan-comment-{N}.md' >"$f"
+    assert_contains "$(scratch_commands "$f")" "printf" "fires on a command split over two lines"
 }
 
 # Add each inline spelling to the recipe. The comparison must see it.
@@ -430,6 +467,7 @@ run_test test_live_files_post_from_files "the four files create and edit issues 
 run_test test_premise_titles_come_from_a_file "the planning recipes check a title from a file"
 run_test test_planning_comments_come_from_a_file "the planning recipes post comments from a file"
 run_test test_escalation_feed_line_comes_from_a_file "the escalation feed line comes from a file"
+run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
 run_test test_guard_allows_the_agent_recipes "bash-guard allows both agents' recipes"
