@@ -206,7 +206,7 @@ file each key belongs in and what a value may be.
 | `GOLEM_MODEL` | `golem.model` | none | Model a golem runs on; unset inherits the session default |
 | `GOLEM_LEVEL` | `golem.level` | `4` | Autonomy level a golem launches at |
 | `GOLEM_BRANCH_PREFIX` | `branch.prefix` | `feature/issue-` | Prefix of an issue branch name |
-| `GOLEM_BASE_REF` | `branch.base_ref` | `origin/main` | Ref that new worktree branches fork from, and the branch that shipping compares with and delivers to. Unset, shipping uses `origin`'s default branch. Before a PR exists, a change counts once it is on that branch |
+| `GOLEM_BASE_REF` | `branch.base_ref` | `origin/main` | Ref that new worktree branches fork from, and the branch that shipping compares with and delivers to. Unset, shipping uses `origin`'s default branch, but new worktrees still fork from `origin/main`: a repo whose default branch is not `main` must set this first. Before a PR exists, a change counts once it is on that branch |
 | `GOLEM_EVENT_SINKS` | `events.sinks` | none | `http(s)://` endpoints each golem event is POSTed to, besides `feed.jsonl`; the variable also accepts commas. An event can quote a permission request, so list only endpoints you control |
 | `GOLEM_EVENT_SINK_TIMEOUT` | `events.sink_timeout` | `2` | Limit in seconds on each of those POSTs |
 | `GOLEM_EVENT_LISTEN_ADDR` | `events.listen_addr` | `127.0.0.1` | Address `golem-event-listener.sh` binds |

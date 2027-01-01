@@ -32,6 +32,9 @@ the checkout counts only when it leads to the same base as the one on `origin`'s
 branch. Change it there first. Until then an operator can set `GOLEM_BASE_REF=origin/BRANCH`
 for the run. Never set that yourself to get past the refusal: report it.
 
+New worktrees do not ask `origin`: with nothing set they fork from `origin/main`. A repo
+whose default branch is not `main` must set `branch.base_ref` to `origin/BRANCH` there first.
+
 ## Opening the PR
 
 A forge opens a PR against its own default branch unless told otherwise. Always tell it,
@@ -44,9 +47,10 @@ so that the PR targets the branch the work was reviewed against:
 
 Keep the single quotes that each recipe shows: `'origin/{base}'`, `'{base}'`. Git allows
 `;`, `|` and `$(…)` in a branch name, and double quotes do not stop the last one. Inside
-single quotes only a `'` is dangerous, so a name holding a `'` is reported and never used.
-`base-ref.sh` refuses it with exit `5`. Apply the rule yourself to a name read from
-anywhere else, such as `gh pr view`.
+single quotes the shell gives only a `'` a meaning, but git still reads a leading `-` as an
+option and a leading `+` as part of a refspec. So a name that holds a `'`, or starts with
+`-` or `+`, is reported and never used. `base-ref.sh` refuses it with exit `5`. Apply the
+whole rule yourself to a name read from anywhere else, such as `gh pr view`.
 
 ## When it does not answer
 

@@ -336,6 +336,7 @@ run_fragment_test test_worktree_new_invalid_base_fetch_timeout_warns_and_default
 run_fragment_test test_worktree_new_base_fetch_bounded_run_failure_is_reported "worktree-new: bounded_run's own failure (rc 2, fetch never ran) is reported, not silent and not a timeout (#1358 PR review)"
 run_fragment_test test_worktree_new_base_fetch_unbounded_fallback_warns "worktree-new: where bounded_run cannot bound, the fetch runs unbounded and says so (#1358 review)"
 run_fragment_test test_worktree_new_base_fetch_needs_a_configured_remote "worktree-new: only a configured remote is fetched (#1388)"
+run_fragment_test test_worktree_new_no_origin_main_names_the_setting "worktree-new: no origin/main to fork from names branch.base_ref (#1951)"
 run_fragment_test test_worktree_new_base_fetch_takes_no_refspec "worktree-new: the base branch is never a refspec (#1388)"
 run_fragment_test test_worktree_new_base_fetch_dash_remote_is_not_an_option "worktree-new: a dash-led GOLEM_BASE_REF remote reaches git fetch after --, never as an option (#1363)"
 run_fragment_test test_worktree_new_cargo_seeds_target_dir "worktree-new: seeds a per-worktree CARGO_TARGET_DIR into settings.local.json (#944)"

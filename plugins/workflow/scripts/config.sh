@@ -86,7 +86,8 @@
 #                        CLAUDE_CODE_SESSION_ID, then to empty (a human).
 #                                                          Default: (unset)
 #   GOLEM_BASE_REF       The ref new worktree branches fork from.
-#                        Default: origin/main
+#                        Default: origin/main, whatever origin's default branch
+#                        is. A repo with another one must set branch.base_ref.
 #   LIBRARIAN_HARNESS_<ID>
 #                        Explicit path override for one workflow.js harness
 #                        resolved by harness-stage.sh (#973), where <ID> is the

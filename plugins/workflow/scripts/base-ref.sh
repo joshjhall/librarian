@@ -103,7 +103,8 @@ else
         [ -n "$default" ] && [ -n "$commit" ] ||
             die 3 "origin names no default branch. An operator can set GOLEM_BASE_REF to origin/BRANCH to do without"
         # The setting as origin has it now: this clone's copy of the branch can be old.
-        command git cat-file -e "$commit^{commit}" 2>/dev/null ||
+        # cr_git: in a partial clone this probe itself fetches the commit from origin.
+        cr_git cat-file -e "$commit^{commit}" 2>/dev/null ||
             bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git fetch -q origin "refs/heads/$default" ||
             die 3 "cannot fetch origin's default branch '$default' to read its librarian.toml"
         rc=0

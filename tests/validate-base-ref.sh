@@ -202,6 +202,67 @@ test_the_default_branch_is_read_fresh() {
     refused 4 "origin's file is unusable" "librarian.toml at origin/main is unusable"
 }
 
+# stub_git COMMAND BODY — a git that runs BODY for COMMAND, and is the real git otherwise.
+stub_git() {
+    command rm -rf "$SANDBOX/gitbin"
+    command mkdir -p "$SANDBOX/gitbin"
+    command cat >"$SANDBOX/gitbin/git" <<STUB
+#!/usr/bin/env bash
+if [ "\${1:-}" = "$1" ]; then
+    $2
+fi
+exec "$(command -v git)" "\$@"
+STUB
+    command chmod +x "$SANDBOX/gitbin/git"
+}
+
+test_the_fetch_fails() {
+    upstream main
+    repo "$SANDBOX/forge" # never fetched, so the commit has to be
+    stub_git fetch 'echo "fatal: early EOF" >&2; exit 128'
+    PATH="$SANDBOX/gitbin:$PATH" ask
+    refused 3 "ls-remote answers, then the fetch fails" "cannot fetch origin's default branch 'main'"
+    assert_contains "$ERR" "early EOF" "git's own error is shown"
+}
+
+# The clone has the commit that origin names, but not what is in it.
+test_the_commit_cannot_be_read() {
+    local tree
+    upstream main origin/develop
+    command rm -rf "$REPO"
+    command git clone -q "$SANDBOX/forge" "$REPO"
+    tree="$(command git -C "${REPO:?}" rev-parse 'HEAD^{tree}')"
+    command rm -f "$REPO/.git/objects/${tree:0:2}/${tree:2}"
+    ask
+    refused 3 "the commit's tree is missing" "cannot read origin/main in this clone"
+}
+
+# In a partial clone the probe for the commit fetches it, so it can hang or prompt (#1951).
+# The stubbed sleep ends the time limit as soon as the probe hangs, and only for the probe:
+# the fetch that follows gets the commit.
+test_the_probe_is_bounded() {
+    local start sleep
+    sleep="$(command -v sleep)"
+    upstream main
+    repo "$SANDBOX/forge"
+    command rm -f "$SANDBOX/probed" "$SANDBOX/hanging"
+    stub_git cat-file "echo \"\${GIT_TERMINAL_PROMPT:-unset}\" >'$SANDBOX/probed'; : >'$SANDBOX/hanging'; exec '$sleep' 30"
+    command cat >"$SANDBOX/gitbin/sleep" <<STUB
+#!/usr/bin/env bash
+[ "\$1" = 60 ] || exec '$sleep' "\$@"
+for ((i = 0; i < 200; i++)); do
+    ! command rm '$SANDBOX/hanging' 2>/dev/null || exit 0
+    '$sleep' 0.1
+done
+STUB
+    command chmod +x "$SANDBOX/gitbin/sleep"
+    start=$SECONDS
+    PATH="$SANDBOX/gitbin:$PATH" ask
+    assert_true "[ $((SECONDS - start)) -lt 20 ]" "a hanging probe is cut off"
+    assert_equals 0 "$(command cat "$SANDBOX/probed")" "the probe cannot prompt"
+    named main default "the fetch got the commit"
+}
+
 test_pr_decides() {
     repo "$GITHUB" origin/develop
     command printf 'release-3\n' >"$ANSWERS/pr"
@@ -333,6 +394,9 @@ run_test test_the_skills_ask "the skills run base-ref.sh"
 run_test test_config "branch.base_ref and GOLEM_BASE_REF"
 run_test test_the_work_cannot_choose_its_base "a branch cannot choose its own base"
 run_test test_the_default_branch_is_read_fresh "origin's setting is read fresh"
+run_test test_the_fetch_fails "the fetch of origin's default branch fails"
+run_test test_the_commit_cannot_be_read "origin's commit cannot be read in this clone"
+run_test test_the_probe_is_bounded "the probe for origin's commit is bounded"
 run_test test_pr_decides "an open PR decides"
 run_test test_no_forge_answer "no answer from the forge is not main"
 run_test test_unusable_base "a base that is not a branch of origin, or is unsafe to write"
