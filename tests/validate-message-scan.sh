@@ -25,7 +25,8 @@ trap 'command rm -rf "$WORKDIR"' EXIT
 # message_commands <file>: every command, continuations joined, that puts a commit message,
 # a PR or MR title or body, or a comment or review (#1962) in the command itself, or a gate
 # name outside single quotes (#1954). `git commit -F` and `-F title=@file` pass, and so does
-# a mention of a bare flag.
+# a mention of a bare flag. It reads spellings, not shell: text that an earlier command put
+# in a variable is not seen.
 message_commands() { join_continuations "$1" | message_scan; }
 message_scan() {
     command awk '
@@ -49,7 +50,9 @@ message_scan() {
         # For gh, -m is --merge.
         /glab (.* )?(mr|issue) (merge|accept|note|comment) / && /[[:space:]]-[a-zA-Z]*m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
         # Any endpoint, GraphQL included. A field can follow its flag directly: `-fbody=`.
-        /(gh|glab) api / && /([[:space:]=\047"]|-[fF])(title|body|description|note|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
+        /(gh|glab) api / && /([[:space:]=\047"[]|-[fF])(title|body|description|note|commit_title|commit_message|squash_commit_message|merge_commit_message)\]?=([^@]|$)/ { hit = 1 }
+        # Text in the GraphQL document itself. `body: $body` is a variable, so it passes.
+        /(gh|glab) api graphql / && /(title|body):[[:space:]]*\\?["{<]/ { hit = 1 }
         /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
         hit { print }
     '
@@ -171,6 +174,9 @@ echo "{text}" | gh issue comment {N} -F /dev/stdin
 echo "{text}" | gh pr comment {pr} -F /dev/fd/0
 gh api repos/o/r/issues/5/comments -fbody="{body}"
 gh api graphql -F query=@q -f body="{body}"
+gh api repos/o/r/pulls/5/reviews -f 'comments[][body]={text}'
+gh api graphql -f query='mutation{addComment(input:{subjectId:"x",body:"{text}"}){clientMutationId}}'
+glab api graphql -f query="mutation{createIssue(input:{title: \\"{title}\\"}){clientMutationId}}"
 glab issue note {N} < <(echo "{text}")
 gh issue comment {N} --body-file <(echo "{text}")
 gh pr review {pr} -ab "{body}"
@@ -193,12 +199,63 @@ EOF
         "gh issue comment {N} --body-file x" "gh pr comment {pr} -F x" "gh pr review {pr} --comment --body-file x" \
         "gh pr review {pr} -c -F x" "gh issue close {N} --reason completed" "gh pr close {pr} --delete-branch" "gh pr close {pr} -d --repo o/r" \
         "gh api repos/o/r/commits/{sha}/comments -F body=@x" "gh api graphql -F query=@q -Fbody=@x" \
+        "gh api repos/o/r/pulls/5/reviews -F 'comments[][body]=@x'" "gh api graphql -f query='mutation(\$body:String!){addComment(input:{body: \$body}){id}}' -F body=@x" \
         "glab issue note {N} < x" "glab mr close {pr}" 'use `gh issue close {N} --comment`' \
         'never with `-m`' >"$f"
     assert_equals "" "$(unknown_messages "$f")" "the from-file spellings pass"
 }
 
+# every_spelling: each verb with each flag that takes text, and each way to name stdin, one
+# command per line. No heredoc here: a heredoc fires by itself, so it would hide a lost flag.
+every_spelling() {
+    local cli noun verb flag cmd
+    for cli in gh glab; do
+        for noun in pr mr issue; do
+            for verb in create new edit update merge accept comment note review close reopen; do
+                for flag in --title --body --description --subject --message --squash-message -t -b; do
+                    command printf '%s\n' "$cli $noun $verb 5 $flag \"{text}\"" "$cli $noun $verb 5 $flag={text}"
+                done
+                stdin_spellings "$cli $noun $verb 5"
+            done
+            for verb in create new edit update merge accept; do
+                command printf '%s\n' "$cli $noun $verb 5 -d {text}" "$cli $noun $verb 5 -d'{text}'"
+            done
+            for verb in close reopen; do
+                command printf '%s\n' "$cli $noun $verb 5 -c {text}" "$cli $noun $verb 5 --comment={text}"
+            done
+        done
+        stdin_spellings "$cli api x"
+        for flag in title body description note commit_title commit_message squash_commit_message merge_commit_message; do
+            command printf '%s\n' "$cli api x -f $flag={text}"
+        done
+    done
+    for noun in mr issue; do
+        for verb in merge accept note comment; do command printf '%s\n' "glab $noun $verb 5 -m {text}"; done
+        for verb in note comment; do command printf '%s\n' "echo {text} | glab $noun $verb 5"; done
+    done
+    for cmd in commit merge tag; do
+        command printf '%s\n' "git $cmd -m {text}" "git $cmd --message={text}"
+        stdin_spellings "git $cmd x"
+    done
+}
+
+stdin_spellings() {
+    local op
+    for op in '-F -' '--file=-' '--body-file -' '--input -' '-F title=@-' '-F /dev/stdin' '-F /dev/fd/0' '-F <(echo {text})'; do
+        command printf '%s\n' "echo {text} | $1 $op"
+    done
+}
+
+test_every_spelling_fires() {
+    local f="$WORKDIR/every.md"
+    every_spelling >"$f"
+    assert_equals yes "$([ "$(command grep -c . "$f")" -gt 1000 ] && echo yes)" "the spellings were built"
+    message_commands "$f" >"$WORKDIR/fired.md"
+    assert_equals "" "$(command diff "$f" "$WORKDIR/fired.md")" "every verb and flag fires"
+}
+
 run_test test_no_message_is_in_a_command "no workflow recipe puts a message, title or comment in a command"
 run_test test_message_scan_fires "the message scan fires on each inline spelling"
+run_test test_every_spelling_fires "every verb fires with every text flag and stdin spelling"
 
 generate_report
