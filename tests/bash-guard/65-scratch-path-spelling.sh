@@ -92,6 +92,9 @@ truncate -s 0 b=c /tmp/a
 rm /tmp/a=b
 rm -r live=x /tmp/a
 rm live:-x=y /tmp/a
+rm /tmp/truncate-s live=x
+mv /tmp/truncate--size live=x /tmp/b
+truncate -r -s live=x /tmp/a
 d=$(mktemp -d); echo x > $d/f
 IFS=:; v=a:live/b; truncate -s 0 /tmp/$v
 IFS=/; d=$(mktemp -d); rm -rf $d
@@ -228,6 +231,7 @@ truncate --size=0 /tmp/x
 truncate --size +10K /tmp/x
 truncate -r a+b /tmp/x
 truncate --reference a+b /tmp/x
+truncate -s +10K -r a+b /tmp/x
 mv /tmp/x /tmp/y
 mv -f -t /tmp/d /tmp/x
 mv --no-target-directory /tmp/x /tmp/y

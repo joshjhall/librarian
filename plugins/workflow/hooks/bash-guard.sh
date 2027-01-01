@@ -839,7 +839,7 @@ operand_ok() {
 # An operand with a `=` is refused, not checked: after the command name it is a file
 # name, never an assignment.
 operand_spelling_ok() {
-    local head="${1%% *}" seg="${1#* }" tok prev="" plain rc=0 text rest tgt name tail ended=0
+    local head="${1%% *}" seg="${1#* }" tok prev="" plain value rc=0 text rest tgt name tail ended=0
     # Rule A only. The walk stops at its first match, so refusing an `rm` that the main
     # session may run would hide a later `git reset --hard` from Rule B.
     [ -n "$agent_id" ] || return 0
@@ -897,13 +897,19 @@ operand_spelling_ok() {
     done
     set -f
     for tok in $seg; do
-        plain=0
+        plain=0 value=0
+        # The same commands and flags for which target_ok skips a value.
+        case "$head" in
+            truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
+                case "$prev" in
+                    -s | -r | --size | --reference) value=1 ;;
+                esac
+                ;;
+        esac
         case "$tok" in
             -*) plain=1 ;; # a flag
             */*) ;;        # a path, even where a size goes
-            *) case "$head$prev" in
-                *truncate-[sr] | *truncate--size | *truncate--reference) plain=1 ;;
-            esac ;;
+            *) plain="$value" ;;
         esac
         # A flag or a truncate size names no target, but an expansion in it can add a
         # second word.
@@ -928,6 +934,8 @@ operand_spelling_ok() {
         fi
         [ "$tok" = "--" ] && ended=1
         prev="$tok"
+        # In `truncate -r -s a=b`, `-s` is the value of `-r`, so `a=b` is a target.
+        [ "$value" = "0" ] || prev=""
     done
     set +f
     return "$rc"
