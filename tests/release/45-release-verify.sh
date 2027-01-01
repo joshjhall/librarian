@@ -99,14 +99,18 @@ test_release_verify_gh_absent() {
 
 test_release_verify_timeout_still_running() {
     need_jq || return 0
-    local sb out rc=0
+    local sb out rc=0 t0 took
     make_bin_sandbox sb
     gh_fixture_run "$sb" in_progress ""
-    # 600s is real only if the fake clock is not in use. Polls fall at 0, 300
-    # and 600, so the count pins both the deadline and the clock (#1852).
+    # Polls fall at 0, 300 and 600, so the count pins the deadline. They would
+    # on a real clock too, so the elapsed time is what pins the fake one: it must
+    # be shorter than a single real pause (#1852).
+    t0=$SECONDS
     out="$(RV_INTERVAL=300 run_verify "$sb" 600)" || rc=$?
+    took=$((SECONDS - t0))
     assert_exit 2 "$rc" "deadline passes mid-run → exit 2, not 1"
     assert_equals 3 "$(command grep -c '^run ' "$sb/gh_calls")" "polls at 0s, 300s and 600s, then stops"
+    assert_true "[ $took -lt 300 ]" "ran on the fake clock, not in real time (took ${took}s)"
     assert_contains "$out" "after 600s" "names the deadline that passed"
     assert_contains "$out" "STILL RUNNING" "says the run is still running"
     assert_contains "$out" "It has NOT failed" "distinguishes still-running from failed"
