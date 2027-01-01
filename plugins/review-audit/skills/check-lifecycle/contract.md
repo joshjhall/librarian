@@ -253,7 +253,7 @@ declines are measurements rather than unwritten arms.
   and the language most of this repo's tooling is written in): `&&` is a control
   operator, `>&` is an fd-dup, and an **assignment-shaped line** is not a command.
   That last exclusion removed the corpus's only false positive,
-  `plugins/workflow/hooks/bash-guard.sh:701`, whose `&` sits inside a **trailing**
+  `plugins/workflow/hooks/bash-guard.sh`, whose `&` sits inside a **trailing**
   comment. `is_comment()` is line-**start** only, so the lexical model cannot
   suppress a trailing comment — the exclusion, not the comment model, is what
   makes this arm clean. Measured after exclusions: **6 rows over the non-test

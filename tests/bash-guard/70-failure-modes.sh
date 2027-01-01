@@ -95,6 +95,13 @@ test_incomplete_part_is_reported() {
     done
     assert_true "[ $count -gt 0 ]" "the guard has parts to damage"
 }
+# `bash bash-guard.sh` from its own directory: the path has no slash to cut.
+test_parts_load_without_a_slash_in_the_path() {
+    local out
+    copy_guard slashless
+    out="$(cd "$COPY_DIR" && jsonpayload '"agent_id":"a1",' 'rm -rf src/' | "$REAL_BASH" bash-guard.sh 2>/dev/null)"
+    assert_contains "$out" '"permissionDecision":"deny"' "the parts load from the current directory"
+}
 # The parts load only once there is a command to judge.
 test_damaged_part_is_quiet_without_a_command() {
     local payload

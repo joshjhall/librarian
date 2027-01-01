@@ -355,7 +355,7 @@ def scan_file(path: str, lines: list[str]) -> None:
             #   `>&`  — an fd-dup (`2>&1`), which is why the class before the
             #           space excludes `>` and `|` as well.
             #   a TRAILING COMMENT ending in `&` — `… # `>&2` fd-dup … strip &`
-            #           (plugins/workflow/hooks/bash-guard.sh:701), the corpus's
+            #           (plugins/workflow/hooks/bash-guard.sh), the corpus's
             #           sole false positive. is_comment() is line-START only, so
             #           the lexical model cannot suppress a comment that begins
             #           mid-line; this exclusion is what removes it.
