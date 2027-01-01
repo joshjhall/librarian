@@ -501,6 +501,13 @@ gh pr new -t"{title}" -F x
 gh issue edit {N} --title "{title}"
 glab issue new -t "{title}"
 git tag -a v1 -m "{title}"
+gh pr edit {pr} -b "{body}"
+glab mr update {pr} --description "{body}"
+glab mr merge {pr} --message "{title}"
+gh api -X PATCH repos/o/r/pulls/5 -f body="{body}"
+gh api -X PUT repos/o/r/pulls/5/merge -f commit_message='{title}'
+glab api -X PUT projects/:id/merge_requests/5/merge -f squash_commit_message='{title}'
+glab api -X PUT projects/:id/merge_requests/5/merge -f merge_commit_message='{title}'
 gh issue create --title "{title}" --body-file x
 run `git commit -m "fix({scope}): {summary}"` now
 git commit -am '{summary}'
