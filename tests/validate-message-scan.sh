@@ -30,31 +30,38 @@ trap 'command rm -rf "$WORKDIR"' EXIT
 message_commands() { join_continuations "$1" | message_scan; }
 message_scan() {
     command awk '
-        { sub(/^[[:space:]]+/, ""); hit = 0 }
-        /git (.* )?(commit|merge|tag) / && /[[:space:]](-[a-zA-Z]*m|--message)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
-        /(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept|comment|note|review|close|reopen) / {
-            if ($0 ~ /[[:space:]](--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
-            # A short flag can end a bundle: `-ab` is --approve --body.
-            if ($0 ~ /[[:space:]]-[a-zA-Z]*[tb][[:space:]=\047"{<$]/) hit = 1
+        {
+            sub(/^[[:space:]]+/, ""); line = $0; hit = 0
+            # A quoted flag is a flag: `"--body={body}"`.
+            gsub(/["\047]-/, " -")
+            git = ($0 ~ /git (.* )?(commit|merge|tag) /)
+            write = ($0 ~ /(gh|glab) (.* )?(pr|mr|issue) (.* )?(create|new|edit|update|merge|accept) /)
+            talk = ($0 ~ /(gh|glab) (.* )?(pr|mr|issue) (.* )?(comment|note|review|close|reopen) /)
+            shut = ($0 ~ /(gh|glab) (.* )?(pr|mr|issue) (.* )?(close|reopen) /)
+            glnote = ($0 ~ /glab (.* )?(mr|issue) (.* )?(note|comment) /)
+            glmerge = ($0 ~ /glab (.* )?mr (.* )?(merge|accept) /)
+            api = ($0 ~ /(gh|glab) (.* )?api /)
         }
+        (write || talk) && /[[:space:]](--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/ { hit = 1 }
+        # A short flag can end a bundle: `-ab` is --approve --body.
+        (write || talk) && /[[:space:]]-[a-zA-Z]*[tb][[:space:]=\047"{<$]/ { hit = 1 }
         # On `gh pr close`, -d is --delete-branch.
-        /(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept) / && /[[:space:]]-d[[:space:]=\047"{<$]/ { hit = 1 }
-        # Text on stdin, or in `<(...)`, comes from a heredoc or a pipe in the same command.
-        /git (.* )?(commit|merge|tag) |(gh|glab) (.* )?(pr|mr|issue) (create|new|edit|update|merge|accept|comment|note|review|close|reopen) |(gh|glab) api / {
-            if ($0 ~ /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)(-|\/dev\/(stdin|fd\/[0-9]+))([[:space:]`]|$)|<<|<\(/) hit = 1
-        }
-        # glab reads a note from stdin without a flag.
-        /glab (.* )?(mr|issue) (note|comment) / && /[|][[:space:]]*glab / { hit = 1 }
+        write && /[[:space:]]-d[[:space:]=\047"{<$]/ { hit = 1 }
         # On `gh pr review`, --comment takes no text.
-        /(gh|glab) (.* )?(pr|mr|issue) (close|reopen) / && /[[:space:]](-[a-zA-Z]*c|--comment)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        shut && /[[:space:]](-[a-zA-Z]*c|--comment)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
         # For gh, -m is --merge.
-        /glab (.* )?(mr|issue) (merge|accept|note|comment) / && /[[:space:]]-[a-zA-Z]*m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        (git || glnote || glmerge) && /[[:space:]]-[a-zA-Z]*m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        git && /[[:space:]]--message[[:space:]=]*[^`[:space:]]/ { hit = 1 }
+        # Text on stdin, or in `<(...)`, comes from a heredoc or a pipe in the same command.
+        (git || write || talk || api) && /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)(-|\/dev\/(stdin|fd\/[0-9]+))([[:space:]`]|$)|<<|<\(/ { hit = 1 }
+        # glab reads a note from stdin without a flag.
+        glnote && /[|][^|]*glab / { hit = 1 }
         # Any endpoint, GraphQL included. A field can follow its flag directly: `-fbody=`.
-        /(gh|glab) api / && /([[:space:]=\047"[]|-[fF])(title|body|description|note|commit_title|commit_message|squash_commit_message|merge_commit_message)\]?=([^@]|$)/ { hit = 1 }
+        api && /([[:space:]=\047"[]|-[fF])(title|body|description|note|commit_title|commit_message|squash_commit_message|merge_commit_message)\]?=([^@]|$)/ { hit = 1 }
         # Text in the GraphQL document itself. `body: $body` is a variable, so it passes.
-        /(gh|glab) api graphql / && /(title|body):[[:space:]]*\\?["{<]/ { hit = 1 }
+        api && / graphql / && /(title|body):[[:space:]]*\\?["{<]/ { hit = 1 }
         /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
-        hit { print }
+        hit { print line }
     '
 }
 
@@ -177,6 +184,19 @@ gh api graphql -F query=@q -f body="{body}"
 gh api repos/o/r/pulls/5/reviews -f 'comments[][body]={text}'
 gh api graphql -f query='mutation{addComment(input:{subjectId:"x",body:"{text}"}){clientMutationId}}'
 glab api graphql -f query="mutation{createIssue(input:{title: \\"{title}\\"}){clientMutationId}}"
+gh issue -R o/r comment 5 --body "{body}"
+gh pr --repo o/r review 5 -b "{body}"
+gh issue comment 5 "--body={body}"
+gh issue comment 5 '--body={body}'
+echo "{text}" | command glab issue note {N}
+glab mr merge 5 -ym "{title}"
+gh api repos/o/r/issues/5/comments -f "body={body}"
+gh api graphql -f query='mutation{addComment(input:{body:<text>}){id}}'
+--ignore-check $gate
+--ignore-check={gate}
+gh api repos/o/r/issues/5/comments --field=body="{body}"
+gh api graphql -f query='mutation{addComment(input:{body:{text}}){id}}'
+--ignore-check <gate>
 glab issue note {N} < <(echo "{text}")
 gh issue comment {N} --body-file <(echo "{text}")
 gh pr review {pr} -ab "{body}"
@@ -201,7 +221,7 @@ EOF
         "gh api repos/o/r/commits/{sha}/comments -F body=@x" "gh api graphql -F query=@q -Fbody=@x" \
         "gh api repos/o/r/pulls/5/reviews -F 'comments[][body]=@x'" "gh api graphql -f query='mutation(\$body:String!){addComment(input:{body: \$body}){id}}' -F body=@x" \
         "glab issue note {N} < x" "glab mr close {pr}" 'use `gh issue close {N} --comment`' \
-        'never with `-m`' >"$f"
+        'never with `git commit -m`' 'never with `git commit --message`' 'never with `glab mr merge -m`' >"$f"
     assert_equals "" "$(unknown_messages "$f")" "the from-file spellings pass"
 }
 
@@ -215,10 +235,15 @@ every_spelling() {
                 for flag in --title --body --description --subject --message --squash-message -t -b; do
                     command printf '%s\n' "$cli $noun $verb 5 $flag \"{text}\"" "$cli $noun $verb 5 $flag={text}"
                 done
+                for flag in "-b'{text}'" '-b"{text}"' '-b{text}' '-b$text' '-b<text>'; do
+                    command printf '%s\n' "$cli $noun $verb 5 $flag"
+                done
                 stdin_spellings "$cli $noun $verb 5"
             done
             for verb in create new edit update merge accept; do
-                command printf '%s\n' "$cli $noun $verb 5 -d {text}" "$cli $noun $verb 5 -d'{text}'"
+                for flag in '-d {text}' "-d'{text}'" '-d"{text}"' '-d{text}' '-d$text' '-d<text>' '-d={text}'; do
+                    command printf '%s\n' "$cli $noun $verb 5 $flag"
+                done
             done
             for verb in close reopen; do
                 command printf '%s\n' "$cli $noun $verb 5 -c {text}" "$cli $noun $verb 5 --comment={text}"
@@ -226,13 +251,13 @@ every_spelling() {
         done
         stdin_spellings "$cli api x"
         for flag in title body description note commit_title commit_message squash_commit_message merge_commit_message; do
-            command printf '%s\n' "$cli api x -f $flag={text}"
+            command printf '%s\n' "$cli api x -f $flag={text}" "$cli api x -f '$flag={text}'" "$cli api x -f \"$flag={text}\""
         done
     done
     for noun in mr issue; do
-        for verb in merge accept note comment; do command printf '%s\n' "glab $noun $verb 5 -m {text}"; done
-        for verb in note comment; do command printf '%s\n' "echo {text} | glab $noun $verb 5"; done
+        for verb in note comment; do command printf '%s\n' "echo {text} | glab $noun $verb 5" "glab $noun $verb 5 -m {text}"; done
     done
+    command printf '%s\n' "glab mr merge 5 -m {text}" "glab mr accept 5 -m {text}"
     for cmd in commit merge tag; do
         command printf '%s\n' "git $cmd -m {text}" "git $cmd --message={text}"
         stdin_spellings "git $cmd x"
@@ -248,14 +273,90 @@ stdin_spellings() {
 
 test_every_spelling_fires() {
     local f="$WORKDIR/every.md"
-    every_spelling >"$f"
-    assert_equals yes "$([ "$(command grep -c . "$f")" -gt 1000 ] && echo yes)" "the spellings were built"
+    # The same commands again, with a flag before the noun and with one after it.
+    every_spelling >"$WORKDIR/plain.md"
+    command sed -E 's/(gh|glab) /\1 -R o\/r /' "$WORKDIR/plain.md" >"$WORKDIR/before.md"
+    command sed -E 's/ (pr|mr|issue) / \1 -R o\/r /' "$WORKDIR/plain.md" >"$WORKDIR/after.md"
+    command cat "$WORKDIR/plain.md" "$WORKDIR/before.md" "$WORKDIR/after.md" >"$f"
+    assert_equals yes "$([ "$(command grep -c . "$f")" -gt 5000 ] && echo yes)" "the spellings were built"
     message_commands "$f" >"$WORKDIR/fired.md"
     assert_equals "" "$(command diff "$f" "$WORKDIR/fired.md")" "every verb and flag fires"
 }
 
+# posting_commands <file>: every command that comments, reviews, closes or reopens, or that
+# posts one through the API. A command is a code span or a whole fenced line.
+posting_commands() {
+    join_continuations "$1" | command awk '
+        {
+            n = split($0, part, "`")
+            for (i = 1; i <= n; i++) {
+                c = " " part[i] " "
+                gsub(/[[:space:]]+/, " ", c)
+                if (c !~ /[^[:alnum:]_](gh|glab) /) continue
+                if (c !~ / (pr|mr|issue) (.* )?(comment|note|review|close|reopen) | api .*(comments|notes|reviews|discussions|graphql)/) continue
+                sub(/^ /, "", c); sub(/ $/, "", c)
+                print c
+            }
+        }
+    '
+}
+
+# The scan above looks for bad spellings, and a shell has more of them than it can name. So
+# each posting command must also be one of these, whole. Before you add one, check that its
+# text is fixed or comes from a file.
+KNOWN_POSTS='gh issue comment {N} --body "Fix committed locally (not yet pushed). Commit: {sha}"
+gh issue comment {N} --body "Fix merged in PR #{pr_number} after green CI + clean review."
+gh issue comment {N} --body "Fix submitted in PR #{pr_number}"
+gh issue comment {N} --body "Fix submitted in PR #{pr_number}. CI remediation: {N} fix(es) applied automatically."
+gh issue comment {N} --body '"'"'Agent {branch} committed fix. Ready for orchestrator review. Commit: {sha}'"'"'
+gh issue comment {N} --body-file .claude/tmp/escalation-comment-{N}.md
+gh issue comment {N} --body-file .claude/tmp/plan-comment-{N}.md
+gh issue comment {N} --body-file {file}
+gh issue create --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})" --body-file .claude/tmp/deferred-finding-{pr_number}-c{cycle}-{n}.md --label "type/{type},severity/{sev},effort/{eff},component/{comp}"
+gh pr comment {pr_number} --body-file .claude/tmp/deferred-report-{pr_number}-c{cycle}.md
+glab api projects/:id/issues/{N}/notes -F body=@.claude/tmp/escalation-comment-{N}.md
+glab api projects/:id/issues/{N}/notes -F body=@.claude/tmp/plan-comment-{N}.md
+glab api projects/:id/merge_requests/{pr_number}/notes -F body=@.claude/tmp/deferred-report-{pr_number}-c{cycle}.md
+glab issue note {N} --message "Fix committed locally (not yet pushed). Commit: {sha}"
+glab issue note {N} --message "Fix submitted in MR !{mr_number}"
+glab issue note {N} --message "Fix submitted in MR !{mr_number}. CI remediation: {N} fix(es) applied automatically."
+glab issue note {N} --message '"'"'Agent {branch} committed fix. Ready for orchestrator review. Commit: {sha}'"'"'
+glab issue note {N} < {file}'
+
+# unlisted_posts <file>: the posting commands that are not in KNOWN_POSTS.
+unlisted_posts() {
+    posting_commands "$1" | command grep -vxF -e "$KNOWN_POSTS" || true
+}
+
+test_every_post_is_known() {
+    local path line f="$WORKDIR/post.md"
+    while IFS= read -r path; do
+        posting_commands "$path" >>"$WORKDIR/posts.md"
+        assert_equals "" "$(unlisted_posts "$path")" "${path#"$PLUGINS/"} posts only with known commands"
+    done < <(command find "$PLUGINS/workflow" -name '*.md' | LC_ALL=C sort)
+    while IFS= read -r line; do
+        assert_equals yes "$(command grep -xF -e "$line" "$WORKDIR/posts.md" >/dev/null && echo yes)" "still in use: $line"
+    done <<<"$KNOWN_POSTS"
+    # Each of these takes its text in a way that the scan does not name, or adds to a known command.
+    while IFS= read -r line; do
+        command printf '%b\n' "$line" >"$f"
+        assert_not_empty "$(unlisted_posts "$f")" "not known: $line"
+    done <<'EOF'
+gh issue comment {N} $flags
+TEXT="{text}"; gh issue comment {N} --body-file "$TEXT"
+gh issue comment {N} --body-file {file} && gh pr review {pr} --approve
+run `gh pr close {pr} --delete-branch` next
+glab mr reopen {pr}
+gh issue \\\n  comment {N} --body-file x
+gh api repos/o/r/issues/5/comments --input {file}
+gh api graphql -F query=@q
+glab api projects/:id/merge_requests/5/discussions -F body=@x
+EOF
+}
+
 run_test test_no_message_is_in_a_command "no workflow recipe puts a message, title or comment in a command"
 run_test test_message_scan_fires "the message scan fires on each inline spelling"
+run_test test_every_post_is_known "every command that posts a comment or review is a known one"
 run_test test_every_spelling_fires "every verb fires with every text flag and stdin spelling"
 
 generate_report
