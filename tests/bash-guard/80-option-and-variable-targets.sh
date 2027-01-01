@@ -135,6 +135,22 @@ d=$(mktemp -d); f() { local d; rm -rf $d/x; }
 d=$(mktemp -d); declare d; rm -rf $d
 d=$(mktemp -d); typeset -r d; rm -rf $d
 d=$(mktemp -d); getopts ab d; rm -rf $d
+d=$(mktemp -d); d="$d /workspace"; rm -rf $d
+d=$(mktemp -d); d="${d} live"; rm -rf $d
+d=$(mktemp -d); d=$d" /workspace"; rm -rf $d
+d=$(mktemp -d); d="$d"" /workspace"; rm -rf $d
+d=$(mktemp -d); d=$d\ /workspace; rm -rf $d
+d=$(mktemp -d); export "d=$d /workspace"; rm -rf $d
+d=$(mktemp -d); export "d="$d" /workspace"; rm -rf $d
+d=$(mktemp -d); export ""d=$d" /workspace"; rm -rf $d
+unset TMPDIR>/dev/null; rm -rf $TMPDIR/f
+unset>/dev/null TMPDIR; rm -rf $TMPDIR/f
+unset 2>&1 TMPDIR; rm -rf $TMPDIR/f
+unset &>/dev/null TMPDIR; rm -rf $TMPDIR/f
+unset >|/tmp/o TMPDIR; rm -rf $TMPDIR/f
+d=$(mktemp -d); read d>/dev/null; rm -rf $d
+d=$(mktemp -d); read <&3 d; rm -rf $d
+d=$(mktemp -d); printf>/dev/null -v d x; rm -rf $d
 EOF
     # Input for the guard, never run here. Quoted, because the bash-3.2 lint reads a bare
     # bash-4 command name at the start of a statement as a use of it.
@@ -154,6 +170,8 @@ test_target_scratch_variable_cost() {
 TMPDIR=/tmp/x; rm $TMPDIR/f
 local d; d=$(mktemp -d); rm -rf $d
 d=$(mktemp -d); rm -rf $d; unset d
+d=$(mktemp -d); echo "d=$d done"; rm -rf $d
+d=$(mktemp -d); echo "in d=$d"; rm -rf $d
 EOF
     spelling_is deny $'d=$(mktemp -d)\npython3 - "$d" <<\'E\'\nd=sys.argv[1]\nE\nrm -rf "$d"'
 }
@@ -169,7 +187,12 @@ TMPDIR=$(mktemp -d); rm -rf $TMPDIR
 local d=$(mktemp -d); rm -rf $d
 d=$(mktemp -d); find $d -type d; rm -rf $d
 d=$(mktemp -d); echo "d=$d"; rm -rf "$d"
-d=$(mktemp -d); echo "in d=${d}"; rm -rf "$d"
+d=$(mktemp -d); echo "d=${d}" | cat; rm -rf "$d"
+d=$(mktemp -d); echo d=$d done; rm -rf "$d"
+d=$(mktemp -d); echo "in d=$d done"; rm -rf "$d"
+d=$(mktemp -d); d="$d"; rm -rf "$d"
+TMPDIR="$(mktemp -d)"; rm -rf $TMPDIR/f
+d=$(mktemp -d); echo "d: $d" 2>&1; rm -rf "$d"
 d=$(mktemp -d); dd=/workspace; rm -rf $d
 d=$(mktemp -d); x_d=/workspace; a-d=x; rm -rf $d
 d=$(mktemp -d); read -r -d '' x; rm -rf $d

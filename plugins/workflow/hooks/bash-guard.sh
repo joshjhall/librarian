@@ -68,7 +68,9 @@
 #      sets or unsets that name, before or after the use, even in text that only looks
 #      like it: `TMPDIR=/tmp/x; rm $TMPDIR/f`, `local d; d=$(mktemp -d); rm $d/f`,
 #      `rm $d/f; unset d`, or a line `d=…` in a Python heredoc: use another name there.
-#      Its own `NAME=$(mktemp …)` and `NAME=$NAME` are fine.
+#      Its own `NAME=$(mktemp …)` and `NAME=$NAME` are fine, but only as a whole word:
+#      `echo "d=$d done"` and `echo "in d=$d"` are denied, since `d="$d /live"` and
+#      `d=$d" /live"` look the same. Write `echo "d: $d"`.
 #      And for both, a write or an rm that ends right at a closing backtick, and a
 #      redirect to a descriptor in a variable after a blank (`>& $fd`).
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
@@ -185,7 +187,8 @@
 #     #1933 this form is denied, because the command also assigns `d=src`.
 #   - a scratch variable set in a way var_reassigned does not read: `eval`, a sourced
 #     file, a nameref, arithmetic (`((d = 5))`), `exec {d}>f`, or a path added to the
-#     mktemp assignment itself (`d=$(mktemp -d)/../../repo`).
+#     mktemp assignment itself (`d=$(mktemp -d)/../../repo`), or a name after a quoted
+#     separator (`read -d ';' d`).
 #   - a command behind a quoted assignment with a blank in it: `FOO="a b" rm -rf x`.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
@@ -515,25 +518,38 @@ is_scratch() {
 # can refuse a harmless command. Pure bash: it runs only for a word that starts with
 # the variable, and starts no process.
 var_reassigned() {
-    local name="$1" text="$command_str" rhs end start re
+    local name="$1" text=";$command_str;" rhs end start re before after
     local quotes=$'["\'\\\\]'
     text=${text//$'\\\n'/}
     text=${text//$'\n'/;}
     text=${text//$'\t'/ }
-    text="${text//$quotes/};"
-    # These leave the variable safe: its own mktemp, and `d=$d`, which is mostly
-    # text such as `echo "d=$d"`.
-    for rhs in '$(mktemp' '`mktemp' "\$$name" "\${$name}"; do
+    # `d=$d` leaves the variable safe, and is mostly text such as `echo "d=$d"`. It is
+    # dropped while the quotes are still there, and only when the value ends with the
+    # word: `d="$d /live"` and `d=$d" /live"` add a second path.
+    before='[ ;&|({`]'
+    after='[ ;&|)`]'
+    for rhs in "\$$name" "\${$name}"; do
+        text=${text//$before"$name=$rhs"$after/;}
+        text=${text//$before"\"$name=$rhs\""$after/;}
+        text=${text//$before"$name=\"$rhs\""$after/;}
+    done
+    text=${text//$quotes/}
+    # A `&` or `|` that is part of a redirect does not end the command.
+    text=${text//>[&|]/>}
+    text=${text//<&/<}
+    text=${text//&>/>}
+    # Its own mktemp leaves it safe too.
+    for rhs in '$(mktemp' '`mktemp'; do
         for end in ' ' ';' '&' '|' ')' '`'; do
             text=${text//"$name=$rhs$end"/;}
         done
     done
     start='(^|[[:space:];&|({`])'
-    end='($|[[:space:];&|)<[])'
+    end='($|[[:space:];&|)<>[])'
     for re in "$start$name(\\+?=|\\[|:=)" \
-        "$start(unset|read|local|declare|typeset|mapfile|readarray|getopts)[[:space:]]([^;&|]*[[:space:]])?$name$end" \
+        "$start(unset|read|local|declare|typeset|mapfile|readarray|getopts)[[:space:]<>]([^;&|]*[[:space:]])?$name$end" \
         "$start(for|select)[[:space:]]+$name$end" \
-        "${start}printf[[:space:]]([^;&|]*[[:space:]])?-v[[:space:]]*$name$end"; do
+        "${start}printf[[:space:]<>]([^;&|]*[[:space:]])?-v[[:space:]]*$name$end"; do
         [[ $text =~ $re ]] && return 0
     done
     return 1

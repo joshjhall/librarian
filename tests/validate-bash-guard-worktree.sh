@@ -220,6 +220,16 @@ test_deny_reset_after_allowed_command() {
     done
     assert_decision "$MAIN_DIR" "git -C $WT_DIR reset --hard; rm live" deny "the reset comes first"
     assert_decision "$WT_DIR" "rm live; git reset --hard" allow "own worktree, after an rm"
+    # An allowed verb in the caller's own worktree, or aimed at nothing, goes on too.
+    for force in 0 1; do
+        BASH_GUARD_FORCE_BASH=$force assert_decision "$WT_DIR" \
+            "git reset --hard; git -C $WT2_DIR reset --hard" deny "own reset first (force_bash=$force)"
+        BASH_GUARD_FORCE_BASH=$force assert_decision "$MAIN_DIR" \
+            "git -C $FIXTURE/none reset --hard; git -C $WT_DIR reset --hard" deny \
+            "missing directory first (force_bash=$force)"
+    done
+    # The header lists this cost: a subshell's `cd` counts.
+    assert_decision "$MAIN_DIR" "rm x; (cd $WT_DIR && ls); git reset --hard" deny "cd in a subshell"
 }
 # `NAME=/path` before git hid the verb (#1923). A `cd` behind one is still not
 # followed: it could move a denied command's target and allow it.
