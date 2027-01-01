@@ -93,11 +93,14 @@ run_test() {
     fi
 }
 
+# Internal: -L as well, for a dangling link that someone else put there.
+_cd_was_refused() { [ -e "$CD_REFUSED" ] || [ -L "$CD_REFUSED" ]; }
+
 # Internal: fail the current test if the `cd` guard refused an empty path, even
 # when the caller discarded the status (#1926, hermetic-env.sh).
 _fail_on_refused_cd() {
-    [ -e "$CD_REFUSED" ] || return 0
-    _fail "a command was about to run outside its sandbox" "$(command cat "$CD_REFUSED")"
+    _cd_was_refused || return 0
+    _fail "a command was about to run outside its sandbox" "$(command cat "$CD_REFUSED" 2>&1)"
     command rm -f "$CD_REFUSED"
 }
 
@@ -674,7 +677,7 @@ assert_contract_carries() {
 # generate_report prints a summary and exits non-zero if any test failed.
 generate_report() {
     # A refusal after the last test: run_test has reported any earlier one.
-    if [ -e "$CD_REFUSED" ]; then
+    if _cd_was_refused; then
         TEST_STATUS=""
         _fail_on_refused_cd
         TESTS_FAILED=$((TESTS_FAILED + 1))

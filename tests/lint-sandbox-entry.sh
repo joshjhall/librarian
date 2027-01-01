@@ -279,14 +279,14 @@ lib/shared.sh:1: $line" "${BAD%$'\n'}" "only the files whose shell lacks the fun
 
 # suite BODY [BEFORE [AFTER]] — run a suite with one test in a child, from a directory
 # holding nothing. BEFORE and AFTER are lines around that test. OUT and RC are its
-# output and status.
+# output and status. SUITE_TMPDIR is its TMPDIR, $SANDBOX by default.
 suite() {
     command rm -rf "$SANDBOX/cwd"
     command mkdir -p "$SANDBOX/cwd"
     command printf '%s\n' '#!/usr/bin/env bash' ". \"$SCRIPT_DIR/lib/harness.sh\"" 'sb=""' \
         "case_body() { $1" '}' "${2:-}" 'run_test case_body "the case"' "${3:-}" 'generate_report' >"$SANDBOX/suite.sh"
     RC=0
-    OUT="$(cd "$SANDBOX/cwd" && TMPDIR="$SANDBOX" bash "$SANDBOX/suite.sh" 2>&1)" || RC=$?
+    OUT="$(cd "$SANDBOX/cwd" && TMPDIR="${SUITE_TMPDIR-$SANDBOX}" bash "$SANDBOX/suite.sh" 2>&1)" || RC=$?
 }
 
 test_guard_stops_the_command() {
@@ -325,6 +325,23 @@ EOT
     assert_equals "0" "$RC" "control: and the suite passes"
 }
 
+# The marker's name can be guessed, and TMPDIR need not be absolute or exist.
+test_refusal_marker_is_safe() {
+    local refuse='(cd "$sb"; : >ran) || true' SUITE_TMPDIR target="$SANDBOX/theirs"
+    command printf 'theirs\n' >"$target"
+    suite "ln -s '$target' \"\$CD_REFUSED\"; $refuse"
+    assert_equals "theirs" "$(command cat "$target")" "a planted link is not written through"
+    assert_contains "$OUT" "Failed:  1" "and the test fails"
+    suite "ln -s '$SANDBOX/absent' \"\$CD_REFUSED\"; $refuse"
+    assert_true "[ ! -e '$SANDBOX/absent' ]" "nor is a dangling one"
+    assert_contains "$OUT" "Failed:  1" "and the test fails"
+    for SUITE_TMPDIR in . /no/such/dir; do
+        suite "mkdir sub; cd sub; $refuse"
+        assert_contains "$OUT" "Failed:  1" "TMPDIR=$SUITE_TMPDIR: the refusal is still seen"
+        assert_not_contains "$OUT" "Passed:  1" "TMPDIR=$SUITE_TMPDIR: by the test itself"
+    done
+}
+
 test_guard_leaves_other_paths_alone() {
     command mkdir -p "$SANDBOX/a dir"
     suite "(cd '$SANDBOX/a dir' && : >made) && ! (cd /no/such/dir 2>/dev/null) && (cd / && cd - >/dev/null && : >ran)"
@@ -349,6 +366,7 @@ run_test test_scan_fires "the scan flags each unguarded spelling"
 run_test test_scan_stays_quiet "the scan accepts guarded paths and reasoned exceptions"
 run_test test_harness_detection "a file without the harness is scanned as such"
 run_test test_guard_stops_the_command "an empty cd runs nothing and fails the test"
+run_test test_refusal_marker_is_safe "the record of a refusal cannot be redirected or lost"
 run_test test_guard_leaves_other_paths_alone "every other cd is unchanged"
 run_test test_git_stays_local "git reaches local repositories only"
 

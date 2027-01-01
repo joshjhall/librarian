@@ -49,12 +49,15 @@ export GIT_ALLOW_PROTOCOL=file
 #
 # Callers often discard a subshell's status, so a refusal there is also written to
 # $CD_REFUSED, which run_test and generate_report turn into a failure. `$$` is the
-# suite's own PID even in a subshell, so the two agree on the name.
+# suite's own PID even in a subshell, so the two agree on the name. The name can be
+# guessed, so the write never follows or overwrites what is already there (`set -C`);
+# anything there fails the test. The path is absolute because a test may change
+# directory first.
 #
 # Not exported: a script under test keeps the real `cd`. What this cannot reach
 # (`git -C`, `bash -c`, a file with no harness) spells the path `${x:?}`, and
 # tests/lint-sandbox-entry.sh checks that.
-CD_REFUSED="${TMPDIR:-/tmp}/librarian-cd-refused.$$"
+CD_REFUSED="$(builtin cd -- "${TMPDIR:-/tmp}" >/dev/null 2>&1 && pwd || echo /tmp)/librarian-cd-refused.$$"
 command rm -f "$CD_REFUSED"
 cd() {
     local _arg _path=""
@@ -71,7 +74,10 @@ cd() {
     if [ -z "$_path" ]; then
         _arg="refused cd to an empty path at ${BASH_SOURCE[1]:-?}:${BASH_LINENO[0]:-?}"
         printf '%s\n' "$_arg" >&2
-        [ "$BASH_SUBSHELL" -eq 0 ] || printf '%s\n' "$_arg" >>"$CD_REFUSED"
+        if [ "$BASH_SUBSHELL" -gt 0 ]; then
+            set -C # this shell is about to exit
+            { printf '%s\n' "$_arg" >"$CD_REFUSED"; } 2>/dev/null || true
+        fi
         exit 97
     fi
     # shellcheck disable=SC2164 # the caller handles the status, as with the builtin

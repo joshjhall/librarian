@@ -15,8 +15,9 @@
 # this file.
 
 # _fetch_set_remote <sandbox> — an `origin` remote with a local origin/main ref,
-# so GOLEM_BASE_REF=origin/main resolves with no network, and protocol.allow
-# never so a fetch that reaches the real git fails in ~1 ms (#1341's idiom).
+# so GOLEM_BASE_REF=origin/main resolves with no network. A fetch that reaches the
+# real git fails in ~1 ms: GIT_ALLOW_PROTOCOL (hermetic-env.sh) refuses https, and
+# protocol.allow never does if that variable is ever dropped (#1341's idiom).
 _fetch_set_remote() {
     local sb="$1"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \

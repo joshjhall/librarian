@@ -422,7 +422,8 @@ _make_super_with_submodule() {
     command printf '{}\n' >"$sup/.claude.json"
     # A submodule clone reads the invoking user's GLOBAL config (not the
     # superproject's repo-local config), and run_in pins HOME=$dir, so put
-    # protocol.file.allow here to let the file:// submodule clone succeed.
+    # protocol.file.allow here to let the file:// submodule clone succeed. Only needed
+    # without GIT_ALLOW_PROTOCOL=file (hermetic-env.sh), which outranks it.
     command printf '[protocol "file"]\n\tallow = always\n' >"$sup/.gitconfig"
     printf -v "$__out" '%s' "$sup"
     return 0
