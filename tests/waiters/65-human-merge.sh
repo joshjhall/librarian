@@ -155,6 +155,11 @@ test_human_merge_shown_paths() {
     mh_case "$(mh_toml '"/ci/"')" "$(mh_d 'ci/a b,c.yml')"
     run_mg
     mh_held "a space and a comma" 'human-merge matched=1 paths=ci/a\040b\054c.yml'
+    # A non-ASCII byte makes printf %q write $'…', where both stay literal.
+    mh_case "$(mh_toml '"/ci/"')" "$(mh_d 'ci/é b,c.yml')"
+    run_mg
+    mh_held "a space and a comma beside a non-ASCII letter" \
+        "human-merge matched=1 paths=\$'ci/\\303\\251\\040b\\054c.yml'"
     while [ "$n" -lt 35 ]; do
         diffs+=("$(mh_d "ci/$n")")
         n=$((n + 1))
