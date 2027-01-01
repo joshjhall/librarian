@@ -7,6 +7,7 @@ same advice for the same repo. Each carries its reason, and each can be declined
 from __future__ import annotations
 
 import json
+import posixpath
 import shlex
 from collections.abc import Callable, Mapping
 
@@ -254,9 +255,11 @@ def notes(facts: Facts, current: Mapping[str, Value]) -> list[str]:
     found = []
     folder = str(current.get("worktree.dir", ".worktrees"))
     if facts.worktree_ignored.value is False:
-        found.append(
-            f"Git does not ignore {folder}. Add this line to .gitignore: /{folder}/"
-        )
+        text = f"Git does not ignore {folder}."
+        plain = posixpath.normpath(folder)
+        if not plain.startswith(("/", "..")):
+            text += f" Add this line to .gitignore: /{plain}/"
+        found.append(text)
     if facts.default_branch.value is None:
         found.append(
             "The default branch is unknown. If it is not main, set branch.base_ref."
@@ -299,7 +302,12 @@ def missing_rules(facts: Facts, current: Mapping[str, Value]) -> list[str]:
 
 
 def ruleset(branch: str, missing: list[str], checks: list[str]) -> dict[str, object]:
-    """A ruleset with the missing rules, and nobody on its bypass list."""
+    """A ruleset with the missing rules, and nobody on its bypass list.
+
+    GitHub wants each name once, so the name says which rules it holds. A later run
+    for other rules then does not collide with it.
+    """
+    held = [name for name in missing if name != "required-checks" or checks]
     rules: list[dict[str, object]] = []
     if {"pull-request", "code-owner-review", "unattributed-approval"} & set(missing):
         given: dict[str, object] = {
@@ -319,7 +327,7 @@ def ruleset(branch: str, missing: list[str], checks: list[str]) -> dict[str, obj
         }
         rules.append({"type": "required_status_checks", "parameters": given})
     return {
-        "name": f"librarian: {branch}",
+        "name": f"librarian: {branch}: {', '.join(held)}",
         "target": "branch",
         "enforcement": "active",
         "bypass_actors": [],

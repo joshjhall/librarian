@@ -16,7 +16,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -47,7 +47,8 @@ lc = _loader()
 
 Value = str | list[str]
 EPILOG = """\
-detect prints JSON: `facts`, `questions` and `notes`. A question with `recommended`
+detect prints JSON: `facts`, `files`, `questions` and `notes`. `files` holds every value
+that each file sets now. A question with `recommended`
 null has no recommendation; `reason` says why. Pass the answers so far with --set, and
 later questions take them into account.
 
@@ -118,6 +119,7 @@ def read_files(env: Mapping[str, str], cwd: Path) -> tuple[Path, list[File]]:
             f"{root} is the Claude config directory, whose librarian.toml is the"
             " system-level file; run setup in another repository"
         )
+    check_link(root, system)
     files = []
     for level, path in (("system", system), ("repo", root / lc.FILE_NAME)):
         text = None
@@ -125,6 +127,22 @@ def read_files(env: Mapping[str, str], cwd: Path) -> tuple[Path, list[File]]:
             text = path.read_bytes().decode("utf-8")
         files.append(File(level, path, text, layers[level]))
     return root, files
+
+
+def check_link(root: Path, system: Path) -> None:
+    """Refuse a repo file that is a link to somewhere else.
+
+    Git can commit a link, and `apply` would follow it and write outside this repo.
+    """
+    path = root / lc.FILE_NAME
+    if lc.same_file(path, system):
+        raise lc.ConfigError(f"{path} is the same file as the system-level {system}")
+    target = Path(os.path.realpath(path))
+    if not target.is_relative_to(os.path.realpath(root)):
+        raise lc.ConfigError(
+            f"{path} is a link to {target}, outside this repo; run setup"
+            " there, or replace the link with a file"
+        )
 
 
 def check_items(name: str, value: Value) -> None:
@@ -288,6 +306,28 @@ def overridden(
     ]
 
 
+def outranked(
+    names: Iterable[str],
+    system: Mapping[str, Value],
+    repo: Mapping[str, Value],
+    registry: Mapping,
+) -> list[str]:
+    """Keys whose system-level value does not hold here, because the repo sets one."""
+    found = []
+    for name in names:
+        key, here = registry[name], repo.get(name)
+        if here is None or level_of(key) == "repo":
+            continue
+        host = system.get(name, key.default)
+        if here == host or (key.scope == "both:min" and int(here) > int(host)):
+            continue
+        found.append(
+            f"note: this repo's {lc.FILE_NAME} sets {name} to {here}, which holds here"
+            " instead of the system-level value"
+        )
+    return found
+
+
 def write(edit: Edit) -> None:
     """Replace the file in one step. A symlinked config stays a symlink."""
     path = edit.file.path.resolve()
@@ -309,8 +349,19 @@ def write(edit: Edit) -> None:
         raise
 
 
-def detect(root: Path, current: dict[str, Value], env: Mapping[str, str]) -> str:
+def detect(
+    root: Path, files: list[File], given: dict[str, Value | None], env: Mapping
+) -> str:
+    """The report. ``given`` holds the answers so far."""
     registry = lc.load_registry()
+    # A level or model that only the repo sets is not the host's answer.
+    own = {
+        name: value
+        for file in files
+        for name, value in file.values.items()
+        if level_of(registry[name]) == file.level
+    }
+    current = overlay(own, given)
     key = registry["worktree.dir"]
     folder = env.get(key.env) or current.get(key.name) or key.default
     facts = setup_detect.detect(root, setup_detect.runner(root), str(folder))
@@ -321,7 +372,16 @@ def detect(root: Path, current: dict[str, Value], env: Mapping[str, str]) -> str
         item["default"] = None if row.default == "-" else row.default
     found = setup_questions.notes(facts, current | {key.name: str(folder)})
     found += overridden({str(item["key"]): None for item in asked}, env, registry)
-    report = {"facts": facts.as_json(), "questions": asked, "notes": found}
+    found += outranked(registry, current, files[1].values, registry)
+    report = {
+        "facts": facts.as_json(),
+        "files": {
+            file.level: {"path": str(file.path), "values": file.values}
+            for file in files
+        },
+        "questions": asked,
+        "notes": found,
+    }
     return json.dumps(report, indent=2) + "\n"
 
 
@@ -381,24 +441,20 @@ def run(argv: list[str], env: Mapping[str, str], cwd: Path) -> str:
     if args.command != "forge-commands":
         given = answers(args.set, args.unset, registry)
     root, files = read_files(env, cwd)
-    current = overlay({k: v for file in files for k, v in file.values.items()}, given)
     if args.command == "detect":
-        # A level that only the repo sets is not the host's answer.
-        system = overlay(files[0].values, given)
-        for name in ("golem.level", "golem.model"):
-            current.pop(name, None)
-            if name in system:
-                current[name] = system[name]
-        return detect(root, current, env)
+        return detect(root, files, given, env)
     if args.command == "forge-commands":
-        return forge_commands(root, current, args.check)
+        return forge_commands(root, files[1].values, args.check)
 
     edits = [edit_file(file, given, registry) for file in files]
     check_readable(root, edits, env, registry)
     changed = [edit for edit in edits if edit.changed]
     if args.command == "plan":
         lines = [show(edit) for edit in changed]
-        lines += [f"{line}\n" for line in overridden(given, env, registry)]
+        system = overlay(files[0].values, given)
+        found = overridden(given, env, registry)
+        found += outranked(given, system, files[1].values, registry)
+        lines += [f"{line}\n" for line in found]
         return "".join(lines) + f"changes={len(changed)}\ndigest={digest(edits)}\n"
     if args.digest != digest(edits):
         raise Stale("this is not the change that plan showed; run plan again")

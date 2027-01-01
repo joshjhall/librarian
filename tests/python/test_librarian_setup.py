@@ -6,6 +6,7 @@ an empty host and repo.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -138,6 +139,98 @@ def test_a_symlinked_config_stays_a_symlink_and_keeps_its_mode(host, tmp_path):
     assert real.stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.parametrize("target", ["../other.toml", "../home/.claude/librarian.toml"])
+def test_a_repo_file_that_links_elsewhere_is_refused(host, target):
+    host.system.parent.mkdir()
+    host.system.write_text("schema_version = 1\n")
+    other = host.repo.parent.parent / "other.toml"
+    other.write_text("schema_version = 1\n")
+    host.repo.symlink_to(target)
+    with pytest.raises(ls.lc.ConfigError, match="outside this repo|same file"):
+        host("plan", "--set", "merge.method=squash")
+
+
+def test_a_repo_file_that_links_inside_the_repo_is_followed(host):
+    real = host.repo.parent / "conf.toml"
+    real.write_text("schema_version = 1\n")
+    host.repo.symlink_to("conf.toml")
+    write(host, "--set", "merge.method=squash")
+    assert host.repo.is_symlink()
+    assert "squash" in real.read_text()
+
+
+def test_a_repo_file_that_links_to_itself_is_an_error(host):
+    host.repo.symlink_to("librarian.toml")
+    with pytest.raises((ls.lc.ConfigError, OSError)):
+        host("plan")
+
+
+def test_a_failed_second_write_says_what_was_written(host, monkeypatch, capsys):
+    flags = ["--set", "golem.level=3", "--set", "merge.method=squash"]
+    stamp = digest_of(host("plan", *flags))
+    replace = os.replace
+
+    def fail_on_repo(source, target):
+        if target == host.repo.resolve():
+            raise PermissionError(13, "Permission denied")
+        replace(source, target)
+
+    monkeypatch.setattr(ls.os, "replace", fail_on_repo)
+    with pytest.raises(ls.lc.ConfigError, match="repo/librarian.toml: cannot write"):
+        host("apply", *flags, "--digest", stamp)
+    assert capsys.readouterr().out == f"wrote={host.system}\n"
+    assert [item.name for item in host.repo.parent.iterdir()] == [".git"]
+
+
+@pytest.fixture
+def offline(monkeypatch):
+    """No forge and no commands: detect then reports the files only."""
+    blank = ls.setup_detect.Facts()
+    monkeypatch.setattr(ls.setup_detect, "detect", lambda *_: blank)
+
+
+def detected(run, *flags):
+    report = json.loads(run("detect", *flags))
+    return report, {item["key"]: item["current"] for item in report["questions"]}
+
+
+def test_detect_does_not_take_the_repos_level_for_the_hosts(host, offline):
+    host.repo.write_text("schema_version = 1\n[golem]\nlevel = 2\n")
+    report, current = detected(host)
+    assert current["golem.level"] is None
+    assert "sets golem.level to 2" in " ".join(report["notes"])
+    write(host, "--set", "golem.level=3")
+    assert detected(host)[1]["golem.level"] == "3"
+    assert detected(host, "--set", "golem.level=1")[1]["golem.level"] == "1"
+
+
+def test_detect_lists_every_value_even_without_a_question(host, offline):
+    write(host, "--set", "golem.model=opus", "--set", 'ci_wait.required_checks=["a"]')
+    files = detected(host)[0]["files"]
+    assert files["system"] == {
+        "path": str(host.system),
+        "values": {"golem.model": "opus"},
+    }
+    assert files["repo"]["values"] == {"ci_wait.required_checks": ["a"]}
+
+
+@pytest.mark.parametrize(
+    ("repo", "answer", "noted"),
+    [
+        ("level = 2", "golem.level=3", True),
+        ("level = 4", "golem.level=3", False),
+        ("level = 3", "golem.level=3", False),
+        ("model = 'x'", "golem.model=y", True),
+        ("model = 'x'", "golem.model=x", False),
+        ("level = 2", "golem.model=y", False),
+    ],
+)
+def test_plan_says_when_the_repos_value_holds_instead(host, repo, answer, noted):
+    host.repo.write_text(f"schema_version = 1\n[golem]\n{repo}\n")
+    out = host("plan", "--set", answer)
+    assert ("which holds here" in out) is noted
+
+
 def test_a_repo_of_another_user_is_refused_until_it_is_trusted(host, monkeypatch):
     monkeypatch.setattr(ls.lc, "owner_uid", lambda _: os.geteuid() + 1)
     with pytest.raises(ls.lc.ConfigError, match="repo.trusted_roots"):
@@ -182,3 +275,25 @@ def test_forge_commands(host, monkeypatch, forge, rules, expected):
             host("forge-commands")
     else:
         assert expected in host("forge-commands")
+
+
+def test_forge_commands_use_the_configured_check_names(host, monkeypatch):
+    def read(_, facts):
+        facts.default_branch = ls.setup_detect.Fact("main")
+        facts.rules = ls.setup_detect.Fact(rules)
+
+    rules = []
+    monkeypatch.setattr(ls.setup_detect, "forge_of", lambda _: "github")
+    monkeypatch.setattr(ls.setup_detect, "read_github", read)
+    write(
+        host,
+        *("--set", 'review.expected_rules=["required-checks"]'),
+        *("--set", 'ci_wait.required_checks=["a", "b"]'),
+        *("--set", "ci_tiering.merge_gate_check=gate"),
+    )
+    out = host("forge-commands", "--check", "b", "--check", "c")
+    body = json.loads(out.split("<<'JSON'\n")[1].split("\nJSON\n")[0])
+    given = body["rules"][0]["parameters"]["required_status_checks"]
+    assert [item["context"] for item in given] == ["b", "c", "a", "gate"]
+    rules = body["rules"]
+    assert "Nothing to change" in host("forge-commands")

@@ -32,7 +32,9 @@ SETUP detect
 
 It prints JSON. Tell the user briefly what was found: the forge, the default branch, its
 rules, the allowed merge methods, and every entry of `notes`. A fact with `unknown`
-could not be read, so give its cause and don't guess the value.
+could not be read, so give its cause and don't guess the value. If `files` has any
+`values`, show them too: they are all the current settings, including those that no
+question is about.
 
 | Exit | Do |
 | --- | --- |
@@ -64,6 +66,9 @@ Turn the answers into flags:
 | Several values | `--set 'KEY=["a", "b"]'` |
 | Back to the default | `--unset KEY` |
 | Keep as it is, or declined | none |
+
+Values and check names can come from the repo's own files. Inside the single quotes,
+write each `'` of a value as `'\''`, so that the shell never runs part of it.
 
 Other keys exist for timeouts, caches, event sinks and CI. Don't ask about them. Tell the
 user that `docs/librarian-config.md` lists them, and pass any they want as flags too.
@@ -119,7 +124,7 @@ It compares GitHub's rulesets with `review.expected_rules` and `commit.default_b
 and prints commands for what is missing. Show them with their comments and say that
 running them is the user's choice. **Don't run them**, except the read-only one that
 lists check names. If the user picks a name from that list, run `forge-commands` again
-with `--check 'NAME'`.
+with `--check 'NAME'`, quoted as in step 2.
 
 Exit 3 means that GitHub did not answer, so say that the rules are unknown.
 

@@ -147,6 +147,32 @@ def test_gitlab_404_means_unprotected_but_another_failure_is_unknown():
     assert facts.protected.value is None
 
 
+@pytest.mark.parametrize(
+    ("project", "branch", "expected"),
+    [
+        ({"default_branch": "main"}, {"name": "main"}, True),
+        # An error about a branch whose name holds 404 is not a 404.
+        ({"default_branch": "r-404"}, sd.Done(1, "", "HTTP 500"), None),
+        ({"default_branch": "r-404"}, sd.Done(124, "", "no answer in 30s"), None),
+        ({"default_branch": "main"}, sd.Done(1, "", "glab: 404 Not Found"), False),
+        # A project that cannot be read makes its branch's 404 mean nothing.
+        (sd.Done(1, "", "HTTP 404"), sd.Done(1, "", "HTTP 404"), None),
+    ],
+)
+def test_gitlab_protected(project, branch, expected):
+    name = project["default_branch"] if isinstance(project, dict) else "main"
+    answers = {
+        "projects/:id": project,
+        "refs/remotes/origin/HEAD": sd.Done(0, "origin/main\n"),
+        f"projects/:id/protected_branches/{name}": branch,
+    }
+    facts = sd.Facts(forge="gitlab")
+    sd.read_gitlab(fake(answers), facts)
+    assert facts.protected.value is expected
+    assert facts.merge_methods.value is None
+    assert facts.merge_methods.unknown
+
+
 @pytest.mark.parametrize(("rc", "value"), [(0, True), (1, False), (128, None)])
 def test_ignored(rc, value):
     assert (

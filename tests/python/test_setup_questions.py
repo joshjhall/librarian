@@ -114,6 +114,22 @@ def test_notes():
     assert sq.notes(facts(), {}) == []
 
 
+@pytest.mark.parametrize(
+    ("folder", "line"),
+    [
+        ("wt/", ": /wt/"),
+        ("./wt", ": /wt/"),
+        ("a//b", ": /a/b/"),
+        ("/abs/wt", None),
+        ("../wt", None),
+    ],
+)
+def test_the_gitignore_line_matches_the_folder(folder, line):
+    given = facts(worktree_ignored=fact(False))
+    (note,) = sq.notes(given, {"worktree.dir": folder})
+    assert note.endswith(line) if line else ".gitignore" not in note
+
+
 PULL = {"type": "pull_request", "parameters": {"require_code_owner_review": True}}
 CHECKS = {
     "type": "required_status_checks",
@@ -138,6 +154,31 @@ def test_missing_rules(rules, missing):
     assert sq.missing_rules(facts(rules=fact(rules)), current) == missing
 
 
+EXTRA = "require_extra_approval_for_unattributed_changes"
+
+
+@pytest.mark.parametrize(
+    ("rule", "name", "missing"),
+    [
+        ({"type": "pull_request", "parameters": {EXTRA: True}}, 1, []),
+        ({"type": "pull_request", "parameters": {EXTRA: False}}, 1, [1]),
+        (
+            {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": []},
+            },
+            0,
+            [0],
+        ),
+    ],
+)
+def test_a_rule_counts_only_when_it_is_on(rule, name, missing):
+    names = ["required-checks", "unattributed-approval"]
+    current = {"review.expected_rules": [names[name]]}
+    found = sq.missing_rules(facts(rules=fact([rule])), current)
+    assert found == [names[n] for n in missing]
+
+
 def payload(text):
     return json.loads(text.split("<<'JSON'\n")[1].split("\nJSON\n")[0])
 
@@ -152,6 +193,19 @@ def test_the_printed_ruleset_has_only_what_is_missing():
     given = body["rules"][0]["parameters"]
     assert given["require_code_owner_review"] is True
     assert "require_extra_approval_for_unattributed_changes" not in given
+
+
+def test_the_printed_ruleset_asks_for_the_unattributed_approval():
+    body = payload(sq.github_commands("main", ["unattributed-approval"], []))
+    assert body["rules"][0]["parameters"][EXTRA] is True
+
+
+def test_a_second_ruleset_does_not_reuse_the_first_ones_name():
+    missing = ["pull-request", "required-checks"]
+    first = payload(sq.github_commands("main", missing, []))
+    second = payload(sq.github_commands("main", ["required-checks"], ["ci"]))
+    assert first["name"] == "librarian: main: pull-request"
+    assert second["name"] == "librarian: main: required-checks"
 
 
 def test_an_unnamed_check_is_looked_up_and_never_invented():

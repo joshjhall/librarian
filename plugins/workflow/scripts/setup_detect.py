@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ class Fact:
 
     value: object
     unknown: str = ""
+    absent: bool = False  # unknown because the forge answered 404
 
     def as_json(self) -> dict[str, object]:
         if self.value is None:
@@ -133,7 +135,9 @@ def ask(run: Runner, cli: str, path: str, kind: type, *flags: str) -> Fact:
     """GET one path of the forge's API. An answer of another shape is unknown."""
     done = run([cli, "api", *flags, path])
     if done.rc != 0:
-        return Fact(None, f"{cli} cannot read {path}: {why(done)}")
+        # Only the error text: PATH can hold a branch name with 404 in it.
+        absent = re.search(r"\b404 not found|\bHTTP 404\b", done.err, re.I)
+        return Fact(None, f"{cli} cannot read {path}: {why(done)}", bool(absent))
     try:
         pages = documents(done.out)
     except ValueError:
@@ -251,7 +255,7 @@ def read_gitlab(run: Runner, facts: Facts) -> None:
     if answer.value is not None:
         facts.protected = Fact(True)
     else:
-        missing = "404" in answer.unknown and project.value is not None
+        missing = answer.absent and project.value is not None
         facts.protected = Fact(False) if missing else answer
 
 
