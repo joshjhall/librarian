@@ -284,6 +284,52 @@ test_worktree_new_base_fetch_unbounded_fallback_warns() {
         "the worktree is still created on the unbounded path"
 }
 
+# A repo with no main, and no branch.base_ref (#1951): the refusal names the setting. It
+# comes from a local look, so the best-effort fetch stays the only call to origin.
+test_worktree_new_no_origin_main_names_the_setting() {
+    local sb
+    new_sandbox sb
+    _fetch_set_remote "$sb"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" update-ref -d refs/remotes/origin/main
+    command mkdir -p "$sb/net-bin"
+    command cat >"$sb/net-bin/git" <<EOF
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+    fetch\ * | ls-remote\ * | pull\ * | "remote show" | "remote update")
+        echo "\$*" >>"$sb/net.log"
+        exit 0
+        ;;
+esac
+exec "$(command -v git)" "\$@"
+EOF
+    command chmod +x "$sb/net-bin/git"
+
+    _fetch_run "$sb" 88 5 "$sb/net-bin"
+    assert_exit 2 "$RUN_RC" "no origin/main: refused"
+    assert_contains "$RUN_STDERR" "set branch.base_ref in librarian.toml" "the message names the setting"
+    assert_not_contains "$RUN_STDERR" "invalid reference" "git's own error is not what the user gets"
+    assert_equals "fetch --quiet -- origin main" "$(command cat "$sb/net.log")" "origin is asked nothing more"
+    assert_true "[ ! -e \"$sb/.worktrees/issue-88\" ]" "no worktree"
+    assert_equals "" "$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" branch --list 'feature/issue-88')" "no branch"
+
+    _fetch_run "$sb" 89 5 "$sb/net-bin" origin/other
+    assert_true "[ $RUN_RC -ne 0 ]" "another missing base fails too"
+    assert_contains "$RUN_STDERR" "invalid reference" "and git is what refuses it"
+    assert_not_contains "$RUN_STDERR" "no origin/main" "but that advice is for the default only"
+
+    # An origin that has a main this clone never fetched: the fetch creates the ref, so
+    # the look has to come after it.
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$sb/remote.git"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" remote set-url origin "$sb/remote.git"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" config --local --unset protocol.allow
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" push -q --no-verify origin HEAD:refs/heads/main
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" update-ref -d refs/remotes/origin/main
+    _fetch_run "$sb" 88 5
+    assert_exit 0 "$RUN_RC" "the fetch gets origin/main: not refused"
+    assert_not_contains "$RUN_STDERR" "no origin/main" "and no advice to set the base"
+    assert_true "[ -d \"$sb/.worktrees/issue-88\" ]" "the worktree is created"
+}
+
 # Only a configured remote is fetched (#1388): a repo's librarian.toml may set the
 # ref, and git takes a path (`..`) or a URL there just as readily.
 test_worktree_new_base_fetch_needs_a_configured_remote() {

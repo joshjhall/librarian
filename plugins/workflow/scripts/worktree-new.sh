@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # worktree-new.sh — create a push-ready golem worktree for issue N.
-# Exits 1 when the worktree or its branch already exists, and 2 on a usage error or
-# an unusable librarian.toml. A setup that fails
+# Exits 1 when the worktree or its branch already exists, and 2 on a usage error, an
+# unusable librarian.toml, or no origin/main when that is the base. A setup that fails
 # part-way is left as it is: nothing here deletes a worktree or a branch.
 #
 # Replaces the containers `worktree-new` just recipe so the golem/worktree
@@ -14,6 +14,8 @@
 # Config (env-overridable; defaults in config.sh):
 #   GOLEM_WORKTREE_DIR  (.worktrees)  GOLEM_BRANCH_PREFIX (feature/issue-)
 #   GOLEM_BASE_REF      (origin/main) GOLEM_WORKTREE_LOCAL_FILES
+#       A repo whose default branch is not main must set it, as branch.base_ref
+#       in librarian.toml: origin is not asked here (#1951).
 #   GOLEM_CARGO_CACHE_DIR (/cache/target) GOLEM_UV_CACHE_DIR (/cache/venv)
 #   GOLEM_BASE_FETCH_TIMEOUT (30) — bounds the best-effort base-ref fetch (#1358)
 #
@@ -181,6 +183,16 @@ case "$GOLEM_BASE_REF" in
         fi
         ;;
 esac
+
+# The default base, in a repo that has no main (#1951): say what to set, where git says
+# only "invalid reference". A local look, after the fetch that may have created the ref.
+if [ "$GOLEM_BASE_REF" = origin/main ] &&
+    ! command git rev-parse --verify --quiet "$GOLEM_BASE_REF^{commit}" >/dev/null; then
+    command echo "worktree-new: there is no origin/main to fork from, and nothing was created." \
+        "If this repo's default branch is not main, set branch.base_ref in librarian.toml on" \
+        "that branch, as origin/BRANCH, or set GOLEM_BASE_REF for this run" >&2
+    exit 2
+fi
 
 # `--` (#1363): the same config value as the fetch above. Without it a
 # slash-less dash-led ref (`-f`, `--orphan`) skips the fetch arm and parses as
