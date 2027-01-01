@@ -13,6 +13,7 @@
 #   pins           the from-file recipe is present, so an empty file cannot pass
 #
 # ship-issue/deferred-findings.md has its own pins in validate-shared-tmp-body.sh.
+# Commit, PR and comment text in the workflow plugin is scanned by validate-message-scan.sh.
 
 set -uo pipefail
 
@@ -55,16 +56,6 @@ ALLOWED='{dir}
 <name>
 <label>
 <category-label>'
-
-# join_continuations <file>: the file, with each `\` continuation on one line.
-join_continuations() {
-    command awk '
-        { line = line $0 }
-        /\\$/ { sub(/\\$/, " ", line); next }
-        { print line; line = "" }
-        END { if (line != "") print line }
-    ' "$1"
-}
 
 # inline_text <file>: every command line, with `\` continuations joined, that takes
 # issue text as an argument. A short flag counts only on a gh/glab issue command,
@@ -433,112 +424,6 @@ test_ci_dead_end_payload_reaches_the_feed() {
     done
 }
 
-# message_commands <file>: every command, continuations joined, that puts a commit message
-# or a PR or MR title or body in the command itself, or a gate name outside single quotes
-# (#1954). `git commit -F` and `-F title=@file` pass, and so does a mention of a bare flag.
-message_commands() { join_continuations "$1" | message_scan; }
-message_scan() {
-    command awk '
-        { sub(/^[[:space:]]+/, ""); hit = 0 }
-        /git (.* )?(commit|merge|tag) / && /[[:space:]](-[a-zA-Z]*m|--message)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
-        /(gh|glab) (pr|mr|issue) (create|new|edit|update|merge|accept) / {
-            if ($0 ~ /[[:space:]](-[tbd]|--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
-            if ($0 ~ /[[:space:]]-[tbd][\047"{<$]/) hit = 1
-        }
-        # Text on stdin comes from a heredoc or a pipe in the same command.
-        /git (.* )?(commit|merge|tag) |(gh|glab) (pr|mr|issue) (create|new|edit|update|merge|accept) |(gh|glab) api / {
-            if ($0 ~ /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)-([[:space:]`]|$)/) hit = 1
-        }
-        # For gh, -m is --merge.
-        /glab mr (merge|accept) / && /[[:space:]]-m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
-        /(gh|glab) api .*\/(pulls|merge_requests|issues)/ && /[[:space:]=\047"](title|body|description|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
-        /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
-        hit { print }
-    '
-}
-
-# The only messages that a command may hold: each is fixed, apart from numbers and the name
-# of an agent branch.
-KNOWN_MESSAGES=' --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"
- -F title='"'"'Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})'"'"'
- -m "sync: merge orchestrator updates"
- -m '"'"'merge(<agent-branch>): agent work'"'"'
- -m '"'"'sync: merge orchestrator updates'"'"
-
-# unknown_messages <file>: message_commands that still hold text without the known messages.
-# Only the message is taken out, so text added after one is still found.
-unknown_messages() {
-    message_commands "$1" | while IFS= read -r line; do
-        while IFS= read -r known; do
-            line="${line/"$known"/}"
-        done <<<"$KNOWN_MESSAGES"
-        command printf '%s\n' "$line"
-    done | message_scan
-}
-
-test_no_message_is_in_a_command() {
-    local path n=0
-    while IFS= read -r path; do
-        n=$((n + 1))
-        assert_equals "" "$(unknown_messages "$path")" "${path#"$PLUGINS/"} puts no message in a command"
-    done < <(command find "$PLUGINS/workflow" -name '*.md' | LC_ALL=C sort)
-    assert_equals yes "$([ "$n" -gt 50 ] && echo yes)" "the workflow plugin's files were read"
-}
-
-test_message_scan_fires() {
-    local f="$WORKDIR/message.md" line
-    while IFS= read -r line; do
-        command printf '%b\n' "$line" >"$f"
-        assert_not_empty "$(unknown_messages "$f")" "fires on: $line"
-    done <<'EOF'
-gh pr create --base '{base}' --title "{type}({scope}): {description}" --body-file x
-glab mr create --target-branch '{base}' \\\n  --title "{type}({scope}): {description}"
-gh pr create --base '{base}' \\\n  --fill-first --body "$(cat <<'END'
-gh pr create -t '{description}' -F x
-gh pr edit {pr} --title='{description}'
-gh pr merge {pr} --squash --subject "{title}"
-glab mr merge {pr} --squash-message "{title}"
-glab mr update {pr} -d "{body}"
-glab mr merge {pr} -m "{title}"
-glab mr accept {pr} -m'{title}'
-gh pr new -t"{title}" -F x
-gh issue edit {N} --title "{title}"
-glab issue new -t "{title}"
-git tag -a v1 -m "{title}"
-git commit -F - <<'END'
-git commit --file=- <<END
-gh pr create --fill-first --body-file - <<'END'
-gh api -X PATCH repos/o/r/pulls/5 -F title=@- <<'END'
-gh api -X PATCH repos/o/r/pulls/5 --input - <<'END'
-gh pr edit {pr} -b "{body}"
-glab mr update {pr} --description "{body}"
-glab mr merge {pr} --message "{title}"
-gh api -X PATCH repos/o/r/pulls/5 -f body="{body}"
-gh api -X PUT repos/o/r/pulls/5/merge -f commit_message='{title}'
-glab api -X PUT projects/:id/merge_requests/5/merge -f squash_commit_message='{title}'
-glab api -X PUT projects/:id/merge_requests/5/merge -f merge_commit_message='{title}'
-gh issue create --title "{title}" --body-file x
-run `git commit -m "fix({scope}): {summary}"` now
-git commit -am '{summary}'
-git -C x commit --message="{summary}"
-git merge --no-ff x -m "merge(x): {title}"
-gh api -X PATCH repos/{owner}/{repo}/pulls/{pr} -f title="{title}"
-gh api -X PUT repos/o/r/pulls/5/merge -f commit_title='{title}'
-glab api projects/:id/merge_requests -F 'description={body}'
-add `--ignore-check "{merge_gate_check}"` so that
---ignore-check {merge_gate_check}
-gh issue create --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})" --body "{body}"
-git merge --no-ff <agent-branch> -m 'merge(<agent-branch>): agent work' -m "{summary}"
-git merge x -m "sync: merge orchestrator updates" && gh pr create --title "{title}"
-glab api projects/:id/issues -F title='Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})' -F description="{body}"
-EOF
-    command printf '%s\n' "git commit -F x" "git commit --amend -F x" "gh pr create --base '{base}' --fill-first --body-file x" \
-        "gh pr merge 5 --squash --match-head-commit {head}" "gh pr merge 5 -m --match-head-commit {head}" "--ignore-check '{merge_gate_check}'" \
-        "glab api projects/:id/merge_requests -F title=@x -F description=@y" \
-        'never with `-m`' >"$f"
-    assert_equals "" "$(unknown_messages "$f")" "the from-file spellings pass"
-}
-
 SHIP="$PLUGINS/workflow/skills/ship-issue"
 # ship_recipe <file> <prefix>: the one recipe in that file that starts with <prefix>.
 ship_recipe() {
@@ -823,8 +708,6 @@ run_test test_every_feed_command_is_known "every feed command is a known one"
 run_test test_ci_dead_end_payload_reaches_the_feed "the CI dead-end payload reaches the feed"
 run_test test_ship_text_comes_from_files "ship-issue takes commit and PR text from files"
 run_test test_ship_recipes_keep_the_title "the ship recipes keep a hostile title and run none of it"
-run_test test_no_message_is_in_a_command "no workflow recipe puts a message or title in a command"
-run_test test_message_scan_fires "the message scan fires on each old spelling"
 run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"

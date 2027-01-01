@@ -126,6 +126,7 @@ run_stage "Shared-/tmp body gate behavior" bash "$SCRIPT_DIR/validate-shared-tmp
 # The instruction files that create or edit issues pass the title and body as
 # files, never as shell arguments (#1849).
 run_stage "Issue text stays out of shell commands" bash "$SCRIPT_DIR/validate-issue-text-recipes.sh"
+run_stage "Commit, PR and comment text stays out of shell commands" bash "$SCRIPT_DIR/validate-message-scan.sh"
 # The ONLINE half of that same contract (#938). The gate above is offline by
 # construction and therefore blind to the drift that CAUSED #921 — a label deleted
 # or renamed in the repo changes nothing under plugins/**. That direction needs
