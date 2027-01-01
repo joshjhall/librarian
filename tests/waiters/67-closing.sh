@@ -313,4 +313,39 @@ test_closing_matcher_fails() {
     assert_exit 3 "$RC" "found, but nothing is named -> 3: $ERR"
     assert_contains "$ERR" "lost what closes an issue" "and says so"
     assert_not_contains "$(mg_calls)" "--method PUT" "and not merged"
+    command printf '#!/usr/bin/env bash\n[ "$1" != policy ] || { echo policy=other; exit 0; }\nexec "%s" "$@"\n' \
+        "$WF_SCRIPTS/closing-keywords.sh" >"$m/closing-keywords.sh"
+    run_mg
+    assert_exit 3 "$RC" "a policy it does not know -> 3: $ERR"
+    assert_contains "$ERR" "printed an unknown policy: other" "and names it"
+    assert_not_contains "$(mg_calls)" "--method PUT" "unknown policy: not merged"
+}
+
+# The parser's answers fall short after the API reads went well: never "nothing closes".
+# The stub does the real work first, so that no later check can stop the run instead.
+test_closing_parser_fails() {
+    local m="$WF_SB/mutant-closing-py" cmd does
+    mutant_copy "$m"
+    # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
+    local WAITERS="$m"
+    cl_case
+    while IFS='|' read -r cmd does; do
+        command cat >"$m/gitlab-merge-paths.py" <<PY
+import subprocess, sys
+real = [sys.executable, "-I", "$WF_SCRIPTS/gitlab-merge-paths.py", *sys.argv[1:]]
+done = subprocess.run(real, stdout=subprocess.PIPE, text=True)
+if sys.argv[1] == "$cmd":
+    $does
+print(done.stdout, end="")
+sys.exit(done.returncode)
+PY
+        run_mg
+        assert_exit 3 "$RC" "$cmd: $does -> 3: $ERR"
+        assert_not_contains "$(mg_calls)" "--method PUT" "$cmd: $does: not merged"
+    done <<'ROWS'
+closing|sys.exit(3)
+closing|sys.exit(print("commits=2"))
+text|sys.exit(3)
+text|sys.exit(print("other=1"))
+ROWS
 }

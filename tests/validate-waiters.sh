@@ -191,6 +191,7 @@ run_fragment_test test_closing_shown_places "closing: all are counted, at most 2
 run_fragment_test test_closing_batch_goes_on "closing: the rest of the batch goes on"
 run_fragment_test test_closing_tool_errors "closing: a failed or malformed read -> 3"
 run_fragment_test test_closing_matcher_fails "closing: a failed match is never a pass"
+run_fragment_test test_closing_parser_fails "closing: a parser that falls short is never a pass"
 run_fragment_test test_merged_batch_passed "merged batch: pipeline and deploy green -> 0"
 run_fragment_test test_merged_batch_failed "merged batch: red pipeline or deploy -> 1"
 run_fragment_test test_merged_batch_waiting "merged batch: unsettled -> 9"
