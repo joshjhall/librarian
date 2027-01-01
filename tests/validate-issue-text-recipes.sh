@@ -436,38 +436,38 @@ test_ci_dead_end_payload_reaches_the_feed() {
 # message_commands <file>: every command, continuations joined, that puts a commit message
 # or a PR or MR title or body in the command itself, or a gate name outside single quotes
 # (#1954). `git commit -F` and `-F title=@file` pass, and so does a mention of a bare flag.
-message_commands() {
-    join_continuations "$1" | command awk '
+message_commands() { join_continuations "$1" | message_scan; }
+message_scan() {
+    command awk '
         { sub(/^[[:space:]]+/, ""); hit = 0 }
         /git (.* )?(commit|merge) / && /[[:space:]](-[a-zA-Z]*m|--message)[[:space:]=]*[^`[:space:]]/ { hit = 1 }
         /(gh|glab) (pr|mr) (create|new|edit|update|merge) / {
             if ($0 ~ /[[:space:]](-[tbd]|--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
         }
-        /(gh|glab) issue create / && /[[:space:]](-t|--title)[[:space:]=]/ { hit = 1 }
+        /(gh|glab) issue create / && /[[:space:]](-[tbd]|--title|--body|--description)[[:space:]=]/ { hit = 1 }
         /(gh|glab) api .*\/(pulls|merge_requests|issues)/ && /[[:space:]=\047"](title|body|description|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
         /--ignore-check[[:space:]=]+[{"<$]/ { hit = 1 }
         hit { print }
     '
 }
 
-# The only commands that may hold their text: it is fixed, apart from numbers and the name
+# The only messages that a command may hold: each is fixed, apart from numbers and the name
 # of an agent branch.
-# shellcheck disable=SC2016  # the backticks are markdown
-KNOWN_MESSAGES='gh issue create --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"
-glab api projects/:id/issues -F title='"'"'Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})'"'"'
-git merge <orchestrator-branch> -m "sync: merge orchestrator updates"
-1. **Merge**: `git merge --no-ff <agent-branch> -m '"'"'merge(<agent-branch>): agent work'"'"'`
-`git checkout <branch>; git merge "$ORCH_BRANCH" -m '"'"'sync: merge orchestrator updates'"'"'`; on conflict'
+KNOWN_MESSAGES=' --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})"
+ -F title='"'"'Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})'"'"'
+ -m "sync: merge orchestrator updates"
+ -m '"'"'merge(<agent-branch>): agent work'"'"'
+ -m '"'"'sync: merge orchestrator updates'"'"
 
-# unknown_messages <file>: message_commands that do not start with a known one.
+# unknown_messages <file>: message_commands that still hold text without the known messages.
+# Only the message is taken out, so text added after one is still found.
 unknown_messages() {
     message_commands "$1" | while IFS= read -r line; do
-        ok=no
         while IFS= read -r known; do
-            case "$line" in "$known"*) ok=yes ;; esac
+            line="${line/"$known"/}"
         done <<<"$KNOWN_MESSAGES"
-        [ "$ok" = yes ] || command printf '%s\n' "$line"
-    done
+        command printf '%s\n' "$line"
+    done | message_scan
 }
 
 test_no_message_is_in_a_command() {
@@ -503,6 +503,10 @@ gh api -X PUT repos/o/r/pulls/5/merge -f commit_title='{title}'
 glab api projects/:id/merge_requests -F 'description={body}'
 add `--ignore-check "{merge_gate_check}"` so that
 --ignore-check {merge_gate_check}
+gh issue create --title "Deferred review finding {n} from PR #{pr_number} (review cycle {cycle})" --body "{body}"
+git merge --no-ff <agent-branch> -m 'merge(<agent-branch>): agent work' -m "{summary}"
+git merge x -m "sync: merge orchestrator updates" && gh pr create --title "{title}"
+glab api projects/:id/issues -F title='Deferred review finding {n} from MR !{pr_number} (review cycle {cycle})' -F description="{body}"
 EOF
     command printf '%s\n' "git commit -F x" "git commit --amend -F x" "gh pr create --base '{base}' --fill-first --body-file x" \
         "gh pr merge 5 --squash --match-head-commit {head}" "--ignore-check '{merge_gate_check}'" \

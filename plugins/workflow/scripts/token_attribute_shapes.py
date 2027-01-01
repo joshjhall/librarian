@@ -164,6 +164,7 @@ _SCAN_SCRIPT = re.compile(
     r"(^|/)(pre-review-gates\.sh|patterns\.(sh|py)|plan-lens\.sh|split-verify\.\w+)$"
 )
 _SKILL_DOC = re.compile(r"(^|/)(skills|agents)/.*\.md$")
+_SOURCE_BRANCH = re.compile(r"(-[fF]|--(raw-)?field=)?source_branch=")
 _CAPTURED = re.compile(r"(^|/)tool-results/|\.(log|output)$")
 
 
@@ -206,7 +207,7 @@ def _creates_mr(args: list[str]) -> bool:
         if method.replace("=", "").upper() in ("-XGET", "--METHODGET"):
             return False
     return any(a.endswith("/merge_requests") for a in args) and any(
-        a.startswith("source_branch=") for a in args
+        _SOURCE_BRANCH.match(a) for a in args
     )
 
 

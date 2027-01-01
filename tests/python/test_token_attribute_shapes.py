@@ -243,6 +243,10 @@ def test_a_self_doubling_variable_stays_small():
         ("gh api projects/:id/merge_requests -f source_branch=b", False),
         ("glab api projects/:id/pipelines -f source_branch=b", False),
         *(
+            (f"glab api projects/:id/merge_requests {flag}source_branch=b", True)
+            for flag in ("-f", "-F", "--field=", "--raw-field=", "--field ")
+        ),
+        *(
             (f"glab api {get} projects/:id/merge_requests -f source_branch=b", False)
             for get in ("-X GET", "-XGET", "--method GET", "--method=get")
         ),
