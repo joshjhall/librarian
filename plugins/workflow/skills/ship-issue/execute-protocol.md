@@ -470,9 +470,10 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    (#815, `next-issue/worktree-safe-recipes.md`).
 
 1. **Comment on the issue** with the commit SHA:
-   - **Agent mode** (branch matches `^agent`):
-     - GitHub: `gh issue comment {N} --body "Agent {branch} committed fix. Ready for orchestrator review. Commit: {sha}"`
-     - GitLab: `glab issue note {N} --message "Agent {branch} committed fix. Ready for orchestrator review. Commit: {sha}"`
+   - **Agent mode** (branch matches `^agent`). Keep the single quotes, and leave out a
+     `{branch}` that holds a `'` (`base-branch.md` § *Writing the name into a command*):
+     - GitHub: `gh issue comment {N} --body 'Agent {branch} committed fix. Ready for orchestrator review. Commit: {sha}'`
+     - GitLab: `glab issue note {N} --message 'Agent {branch} committed fix. Ready for orchestrator review. Commit: {sha}'`
    - **Normal mode**:
      - GitHub: `gh issue comment {N} --body "Fix committed locally (not yet pushed). Commit: {sha}"`
      - GitLab: `glab issue note {N} --message "Fix committed locally (not yet pushed). Commit: {sha}"`

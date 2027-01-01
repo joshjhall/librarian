@@ -1,9 +1,20 @@
 # shellcheck shell=bash
 # Scan a markdown recipe file for the text an agent would put into a command.
 #
-# Shared by validate-shared-tmp-body.sh (#1437) and validate-issue-text-recipes.sh
-# (#1849), which both check that no untrusted text reaches a shell argument. These
-# functions only list what they find. Each suite decides what is allowed.
+# Shared by validate-shared-tmp-body.sh (#1437), validate-issue-text-recipes.sh
+# (#1849) and validate-message-scan.sh (#1962), which all check that no
+# untrusted text reaches a shell argument. These functions only list what
+# they find. Each suite decides what is allowed.
+
+# join_continuations <file>: the file, with each `\` continuation on one line.
+join_continuations() {
+    command awk '
+        { line = line $0 }
+        /\\$/ { sub(/\\$/, " ", line); next }
+        { print line; line = "" }
+        END { if (line != "") print line }
+    ' "$1"
+}
 
 # fence_markers <file>: the distinct code-fence lines, unindented, on one line.
 # fence_placeholders reads only three-backtick fences, so a live test pins this
