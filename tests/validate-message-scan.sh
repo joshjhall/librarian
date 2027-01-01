@@ -287,8 +287,10 @@ test_every_spelling_fires() {
 # posts one through the API. A command is a code span or a whole fenced line.
 posting_commands() {
     join_continuations "$1" | command awk '
+        /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
         {
-            n = split($0, part, "`")
+            # In a fence a backtick is shell, so the line stays whole.
+            if (fence) { n = 1; part[1] = $0 } else n = split($0, part, "`")
             for (i = 1; i <= n; i++) {
                 c = " " part[i] " "
                 gsub(/[[:space:]]+/, " ", c)
@@ -351,6 +353,8 @@ gh issue \\\n  comment {N} --body-file x
 gh api repos/o/r/issues/5/comments --input {file}
 gh api graphql -F query=@q
 glab api projects/:id/merge_requests/5/discussions -F body=@x
+```bash\n  gh issue comment {N} --body-file {file} `cmd`\n```
+```bash\nx\n```\nrun `gh pr close {pr}` next
 EOF
 }
 
