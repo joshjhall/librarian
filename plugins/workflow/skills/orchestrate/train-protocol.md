@@ -248,7 +248,7 @@ of it. Leave them open, and report each with the reason.
    `next-issue/batch-scope.md` § *After the merge*. If the first script printed
    `policy=forbid`, or `{base}` is not the forge's default branch, the issue stays
    open: `ship-issue/closing-keywords.md` § *After a
-   merge under `Refs`*. If the pin is refused, the head moved: start over. If
+   merge that leaves the issue open*. If the pin is refused, the head moved: start over. If
    the base moved (`merge-queue.sh classify {pr}` says `behind`), run Phase R on
    it, push with the `armed`-chained command in § *Drive the loop* (Phase R never
    pushes), and start over with `--rebased 'origin/{base}'`. Take such PRs **one at

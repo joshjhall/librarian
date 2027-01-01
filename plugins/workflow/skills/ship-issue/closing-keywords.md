@@ -56,42 +56,39 @@ run the check yourself, and disarm on any exit but `0`.
 - `forge: #N` with no other hit: the issue was linked by hand. Only a person should
   unlink it, in the PR's **Development** box. Stop and say so.
 
-## After a merge under `Refs`
+## After a merge that leaves the issue open
 
-The issue stays open on purpose, and a person closes it. Without a status label,
-`/workflow:next-issue` would pick it again, so keep `status/pr-pending` where a
-protocol says to remove the in-flight labels. For each issue:
+A merge, or a direct push, closes nothing in two cases:
+
+- **`trailer=Refs`:** a person closes the issue.
+- **`{base}` is not the forge's default branch:** a keyword acts only when it reaches
+  that branch, so the issue closes later. `gh repo view --json defaultBranchRef`
+  (GitLab: `glab repo view`) names the default branch.
+
+Without a status label, `/workflow:next-issue` would pick the issue again, so keep
+`status/pr-pending` where a protocol says to remove the in-flight labels. Do this for
+each issue, every member of a batch included:
 
 ```bash
 <skill-base-dir>/../../scripts/label-transition.sh set {N} \
     --add status/pr-pending --remove status/in-progress
 ```
 
-Then comment: "Merged in PR #{pr}. This repo closes issues by hand: close this one
-when you accept the work, and remove `status/pr-pending`." A direct push names the
-commit in place of the PR. Say the same in the completion summary.
+Then comment, and say the same in the completion summary. Write the text to a file and
+pass it with `--body-file`, because a branch name can hold shell characters:
 
-### A base that is not the forge's default branch
+- `trailer=Refs`: "Merged in PR #{pr}. This repo closes issues by hand: close this one
+  when you accept the work, and remove `status/pr-pending`."
+- Another base: "Merged into {base} in PR #{pr}. This issue closes when that reaches the
+  default branch: remove `status/pr-pending` then."
 
-A keyword acts only when it reaches the default branch, so a merge into another base
-closes nothing yet, even under `trailer=Closes`. Ask after every merge or direct push:
+After a direct push, write "in commit {sha}" in place of "in PR #{pr}".
 
-```bash
-<skill-base-dir>/../../scripts/tracks.sh check-closed {N} --wait 60
-```
-
-On exit `1` with an issue this work completes in `open=`, compare `{base}` with
-`gh repo view --json defaultBranchRef` (`glab repo view`). If they differ, do the label
-step above for that issue, and comment: "Merged into `{base}` in PR #{pr}. This issue
-closes when that reaches the default branch." If they are the same, report the issue as
-still open. Any other exit: say that it is unknown whether the issue closed.
-
-In both cases:
+What an open issue means to the other protocols, in both cases:
 
 - **Batch:** `tracks.sh check-closed` reports every member as open. That is
   expected, so skip it.
 - **Teardown:** an open issue does not mean that the work is undelivered. The merged
   PR is the evidence. After a direct push it is that comment, and the commit it names
   being on the base.
-- **Lanes and dependents:** an issue that waits for this one waits until a person
-  closes it.
+- **Lanes and dependents:** an issue that waits for this one waits until it is closed.

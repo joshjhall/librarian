@@ -217,9 +217,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
      tree, so a failed local checkout can never strand the label swap (the exact
      half-finish issue #225 reports):
 
-     a. **Clear the in-flight status labels.** Under `trailer=Refs` the issue stays
-     open: do `closing-keywords.md` § *After a merge under `Refs`* in place of a and b.
-     Do the same when `{base}` is not the forge's default branch (its next section has the check).
+     a. **Clear the in-flight status labels.** Under `trailer=Refs`, or when
+     `{base}` is not the forge's default branch, the issue stays open: do
+     `closing-keywords.md` § *After a merge that leaves the issue open* in place of a and b.
      Otherwise the merge has already landed by
      the time this step runs, so the `Closes #{N}` in the PR body is closing the
      issue right now — do **NOT** add `status/pr-pending` here. That label means
@@ -430,7 +430,7 @@ Proceed with the steps below only when the review ran and came back `clean`, and
 
 1. **Remove `status/in-progress` label**. Under `trailer=Refs`, or when
    `{base}` is not the forge's default branch, the push closes nothing:
-   do `closing-keywords.md` § *After a merge under `Refs`* here, then delete the state file
+   do `closing-keywords.md` § *After a merge that leaves the issue open* here, then delete the state file
    and skip the other steps:
 
    - GitHub: `gh issue edit {N} --remove-label "status/in-progress"`
