@@ -217,6 +217,68 @@ test_premise_titles_come_from_a_file() {
     done
 }
 
+# comment_commands <file>: every line that posts an issue comment, unindented.
+comment_commands() {
+    command awk '
+        /(gh|glab) issue (comment|note)/ || /(gh|glab) api .*\/(comments|notes)/ {
+            sub(/^[[:space:]]+/, ""); print
+        }
+    ' "$1"
+}
+
+# comment_recipes <body-file>: the only comment commands a planning recipe may hold.
+comment_recipes() {
+    command printf '%s\n' "gh issue comment {N} --body-file $1" \
+        "glab api projects/:id/issues/{N}/notes -F body=@$1"
+}
+
+# A plan or an escalation can quote the issue, and often holds backticks (#1915).
+# Comparing whole lines also catches a heredoc or `$(cat ...)`, which inline_text misses.
+test_planning_comments_come_from_a_file() {
+    local f body path
+    while IFS='|' read -r f body; do
+        path="$PLUGINS/workflow/skills/next-issue/$f"
+        assert_equals "" "$(inline_text "$path")" "$f passes no comment text as an argument"
+        assert_equals "$(comment_recipes "$body")" "$(comment_commands "$path")" \
+            "$f posts its comment only from $body"
+        assert_equals "yes" "$(has_fixed "$path" "With the \`Write\` tool, write")" \
+            "$f writes the comment with the Write tool"
+        assert_equals "yes" "$(has_fixed "$path" "rm -f $body")" "$f removes $body"
+        # Joined onto one line, because the sentence wraps.
+        command tr -s ' \n' ' ' <"$path" >"$WORKDIR/joined.md"
+        assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+            'put `>` and a space before every line that starts with `/`')" \
+            "$f keeps GitLab quick actions out of the comment"
+    done <<'EOF'
+phase2-plan.md|.claude/tmp/plan-comment-{N}.md
+escalation-protocol.md|.claude/tmp/escalation-comment-{N}.md
+EOF
+}
+
+# Add each inline spelling to the recipe. The comparison must see it.
+test_planning_comment_check_fires() {
+    local f="$WORKDIR/comment.md" want line
+    want="$(comment_recipes x.md)"
+    comment_recipes x.md | command sed 's/^/     /' >"$f"
+    assert_equals "$want" "$(comment_commands "$f")" "the from-file recipes pass"
+    while IFS= read -r line; do
+        {
+            comment_recipes x.md
+            command printf '%s\n' "$line"
+        } >"$f"
+        assert_equals "differs" "$([ "$want" = "$(comment_commands "$f")" ] || echo differs)" \
+            "fires on: $line"
+    done <<'EOF'
+gh issue comment {N} --body "..."      # GitHub
+glab issue note {N} --message "..."    # GitLab
+reading the issue can match it to the feed line (`gh issue comment {N}
+gh issue comment {N} --body-file - <<'END'
+gh issue comment {N} --body-file x.md --body "$(cat x.md)"
+gh api repos/{owner}/{repo}/issues/{N}/comments -f body="..."
+glab api projects/:id/issues/{N}/notes -f body="..."
+EOF
+}
+
 # Without the Write tool the agent could only build the files through the shell.
 test_agents_can_write_the_files() {
     local f
@@ -331,6 +393,8 @@ test_unread_fence_scan_fires() {
 run_test test_live_files_take_no_inline_text "the four files take no inline title or body"
 run_test test_live_files_post_from_files "the four files create and edit issues from files"
 run_test test_premise_titles_come_from_a_file "the planning recipes check a title from a file"
+run_test test_planning_comments_come_from_a_file "the planning recipes post comments from a file"
+run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"
 run_test test_guard_allows_the_agent_recipes "bash-guard allows both agents' recipes"
 run_test test_inline_text_scan_fires "the inline-text scan fires on each old spelling"

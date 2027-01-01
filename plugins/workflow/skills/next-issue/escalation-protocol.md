@@ -245,8 +245,32 @@ Read the run's level from `autonomy_level` in the state file (see
 
   3. Post the full payload (decision + options + recommendation) as an **issue
      comment** for traceability, prefixing it with the `{GATE_ID}` so a human
-     reading the issue can match it to the feed line (`gh issue comment {N}
-     --body …` / `glab issue note {N} --message …`).
+     reading the issue can match it to the feed line. **Never put the payload in
+     the command, even in quotes**: a backtick or `$(...)` in it would run as
+     shell (#1915).
+
+     With the `Write` tool, write it to `.claude/tmp/escalation-comment-{N}.md`
+     (an absolute path, so put the current directory in front). If it refuses
+     because an earlier escalation left the file, `Read` it, then write again. On
+     GitLab, put `>` and a space before every line that starts with `/`, which
+     GitLab would run as a quick action. Post only after the write succeeds. On
+     GitHub:
+
+     ```bash
+     gh issue comment {N} --body-file .claude/tmp/escalation-comment-{N}.md
+     ```
+
+     On GitLab:
+
+     ```bash
+     glab api projects/:id/issues/{N}/notes -F body=@.claude/tmp/escalation-comment-{N}.md
+     ```
+
+     Once that succeeds, remove the file, in a command of its own:
+
+     ```bash
+     rm -f .claude/tmp/escalation-comment-{N}.md
+     ```
 
   4. For a **lone `/workflow:next-issue`** with no orchestrator, also surface the payload
      **inline** and block the interactive session (there is no orchestrator to
@@ -293,8 +317,8 @@ Read the run's level from `autonomy_level` in the state file (see
      the human answers, not *whether* one must.
 
 - **L4 — auto-select the recommendation and continue.** Record the payload (an
-  issue comment / run summary for traceability), select the **recommended**
-  option, and proceed — **unless it is a dead-end.** An L4 escalation resolves
+  issue comment, posted from a file as in step 3 above, or the run summary),
+  select the **recommended** option, and proceed — **unless it is a dead-end.** An L4 escalation resolves
   `disposition=auto`, so it **never mints a gate-id and never calls `consume`**:
   there is no human to broker for, and the golem stays fully hands-off exactly as
   before. The inbox is reached only on the human-gated paths (L1–L3 escalation,
