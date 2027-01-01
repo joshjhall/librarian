@@ -243,7 +243,7 @@ notify_commands() {
 # other than as a bare code span in prose. Fences are not parsed, so none can hide one.
 scratch_commands() {
     join_continuations "$1" | command sed -E 's/`[.]claude\/tmp\/[^` ]*`//g' | command awk '
-        /(plan-comment|escalation-comment|escalation-notify|premise-title)[-.]/ {
+        /(plan-comment|escalation-comment|escalation-notify|dead-end-notify|premise-title)[-.]/ {
             sub(/^[[:space:]]+/, ""); print
         }
     '
@@ -303,6 +303,56 @@ test_escalation_feed_line_comes_from_a_file() {
         "the check sees the old piped spelling"
 }
 
+# A check name comes from the branch under test, so the CI dead-end has the same risk (#1949).
+DEAD_END_RECIPE='<skill-base-dir>/../../hooks/golem-notify.sh < .claude/tmp/dead-end-notify-{N}.json'
+test_ci_dead_end_comes_from_a_file() {
+    local path="$PLUGINS/workflow/skills/ship-issue/ci-monitor-protocol.md" f="$WORKDIR/dead-end.md"
+    assert_equals "$DEAD_END_RECIPE" "$(notify_commands "$path")" \
+        "the feed hook reads the dead-end only from a file"
+    assert_equals "$DEAD_END_RECIPE
+rm -f .claude/tmp/dead-end-notify-{N}.json" "$(scratch_commands "$path")" \
+        "ci-monitor-protocol.md only sends and removes its scratch file"
+    assert_equals '{"message":"DEAD-END: CI check {check} red after ci-fixer cap — see summary"}' \
+        "$(command grep -F '{check}' "$path" | command sed 's/^ *//')" \
+        "the check name appears only in the payload"
+    command tr -s ' \n' ' ' <"$path" >"$WORKDIR/joined.md"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" \
+        'Then `Write` this one line to `.claude/tmp/dead-end-notify-{N}.json`')" \
+        "the recipe writes the payload with the Write tool"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
+        "the recipe ignores the scratch directory before writing to it"
+    assert_equals "yes" "$(has_fixed "$WORKDIR/joined.md" 'write each `"` as `\"` and each `\` as `\\`')" \
+        "the recipe escapes the characters that would break the JSON"
+    command printf '%s\n' "  printf '%s' '{\"message\":\"DEAD-END: CI check {check} red\"}' \\" \
+        '    | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
+    assert_contains "$(notify_commands "$f")" "{check}" "the check sees the old piped spelling"
+}
+
+# notify_text_tokens <file>: the placeholders in its feed commands that are not a
+# number or a path.
+notify_text_tokens() {
+    notify_commands "$1" | command sed 's/[$]{CLAUDE_PLUGIN_ROOT}//g' |
+        command grep -oE '[{][A-Za-z_ -]+[}]|<[a-z][^>]*>|[$`]' |
+        command grep -vxF -e '{N}' -e '{cap}' -e '<skill-base-dir>' || true
+}
+
+# Every other feed recipe in the plugin, including one added later (#1949).
+test_no_feed_command_carries_text() {
+    local f="$WORKDIR/feed-cmd.md" path seen=0
+    while IFS= read -r path; do
+        # A prose mention in a code span is not a command.
+        command sed 's/`[^`]*golem-notify[.]sh`//g' "$path" >"$f"
+        [ -z "$(notify_commands "$f")" ] || seen=$((seen + 1))
+        assert_equals "" "$(notify_text_tokens "$f")" "${path#"$PLUGINS"/} puts no text in a feed command"
+    done <<EOF
+$(command grep -rlF --include='*.md' 'hooks/golem-notify.sh' "$PLUGINS/workflow")
+EOF
+    assert_equals "yes" "$([ "$seen" -ge 3 ] && echo yes)" "the scan read the three known recipes (saw $seen)"
+    command printf '%s\n' "printf '%s' '{\"message\":\"DEAD-END: {check}\"}' \\" \
+        '  | <skill-base-dir>/../../hooks/golem-notify.sh' >"$f"
+    assert_equals "{check}" "$(notify_text_tokens "$f")" "fires on a check name in a piped payload"
+}
+
 # The pins above do not prove the template is valid JSON, and the hook reports broken JSON
 # as a plain permission gate. So fill it in and send it through the real hook.
 # send_feed_payload <json>: the feed line the hook writes for it. `env -i` keeps a live
@@ -345,6 +395,26 @@ test_escalation_payload_reaches_the_feed() {
         "a quote in the decision loses the escalation, which is why the recipe bans it"
 }
 
+test_ci_dead_end_payload_reaches_the_feed() {
+    local path="$PLUGINS/workflow/skills/ship-issue/ci-monitor-protocol.md" template name escaped line
+    if ! command -v jq >/dev/null 2>&1; then
+        skip_test "jq not available (the hook only rejects broken JSON with jq)"
+        return 0
+    fi
+    template="$(command grep '^ *{"message":' "$path" | command sed 's/^ *//')"
+    name="it's \"x\" \\ \$(y)"
+    # The recipe's own rule: `\` as `\\` and `"` as `\"`.
+    escaped="$(command printf '%s' "$name" | command sed 's/[\\"]/\\&/g')"
+    line="$(send_feed_payload "${template%%"{check}"*}$escaped${template#*"{check}"}")"
+    assert_equals "dead-end" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "the hook reads the template as a dead-end"
+    assert_equals "DEAD-END: CI check $name red after ci-fixer cap — see summary" \
+        "$(command printf '%s' "$line" | command jq -r .message)" "the check name arrives unchanged"
+    line="$(send_feed_payload "${template%%"{check}"*}$name${template#*"{check}"}")"
+    assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
+        "an unescaped name loses the dead-end, which is why the recipe escapes it"
+}
+
 # Posting from a file is no help if the shell built that file. The only commands that may
 # name one read it or remove it.
 test_scratch_files_are_not_written_by_the_shell() {
@@ -367,6 +437,7 @@ test_scratch_files_are_not_written_by_the_shell() {
         assert_equals "$line" "$(scratch_commands "$f")" "fires on: $line"
     done <<'EOF'
 printf '%s' '{"message":"<one-line decision>"}' > .claude/tmp/escalation-notify-{N}.json
+printf '%s' '{"message":"DEAD-END: {check}"}' > .claude/tmp/dead-end-notify-{N}.json
 cat > .claude/tmp/plan-comment-{N}.md <<'END'
 echo "..." | tee .claude/tmp/escalation-comment-{N}.md
 printf '%s' '<title>' > .claude/tmp/premise-title.txt
@@ -523,6 +594,9 @@ run_test test_premise_titles_come_from_a_file "the planning recipes check a titl
 run_test test_planning_comments_come_from_a_file "the planning recipes post comments from a file"
 run_test test_escalation_feed_line_comes_from_a_file "the escalation feed line comes from a file"
 run_test test_escalation_payload_reaches_the_feed "the escalation payload reaches the feed"
+run_test test_ci_dead_end_comes_from_a_file "the CI dead-end feed line comes from a file"
+run_test test_no_feed_command_carries_text "no feed command carries text"
+run_test test_ci_dead_end_payload_reaches_the_feed "the CI dead-end payload reaches the feed"
 run_test test_scratch_files_are_not_written_by_the_shell "no command builds a scratch file from text"
 run_test test_planning_comment_check_fires "the comment check fires on inline text"
 run_test test_agents_can_write_the_files "both agents have the Write tool"

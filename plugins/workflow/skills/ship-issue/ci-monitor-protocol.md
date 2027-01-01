@@ -324,11 +324,31 @@ iteration counter by hand.
     run, so the human does not redo them), and *options that remain* (e.g. the
     test expectation may be wrong; re-scope; ship-with-failing-CI is NOT an
     option). Surface it on the feed as a `dead-end` event so the orchestrator
-    flags it distinctly (message begins `DEAD-END:`):
+    flags it distinctly (message begins `DEAD-END:`). **The check name never goes
+    in the command, even in quotes**: it comes from the branch under test, and an
+    apostrophe in it ends the string, so the rest runs as shell (#1949).
+
+    If `.claude/tmp/.gitignore` does not exist, `Write` it with the one line `*`.
+    Then `Write` this one line to `.claude/tmp/dead-end-notify-{N}.json`. In the
+    check name, write each `"` as `\"` and each `\` as `\\`: the hook cannot read
+    broken JSON, and would report a plain permission gate instead.
+
+    ```json
+    {"message":"DEAD-END: CI check {check} red after ci-fixer cap — see summary"}
+    ```
+
+    `Write` needs an absolute path, so put the current directory in front. If it
+    refuses because an earlier dead-end left the file, `Read` it, then write again.
+    Send it only after the write succeeds:
 
     ```bash
-    printf '%s' '{"message":"DEAD-END: CI check {check} red after ci-fixer cap — see summary"}' \
-      | <skill-base-dir>/../../hooks/golem-notify.sh
+    <skill-base-dir>/../../hooks/golem-notify.sh < .claude/tmp/dead-end-notify-{N}.json
+    ```
+
+    Then remove it, in a command of its own:
+
+    ```bash
+    rm -f .claude/tmp/dead-end-notify-{N}.json
     ```
 
     Substitute `<skill-base-dir>` per `next-issue/worktree-safe-recipes.md`
