@@ -33,6 +33,11 @@
 # signed in, on MR 4898, because they need a login. `real_size` is a STRING ("6"). The
 # raw file endpoint is not here: it answers with the file, not JSON.
 #
+# `commits` (#1931) is GET projects/<id>/repository/commits?ref_name=<from>..<to> and
+# `issues` is GET projects/<id>/merge_requests/<iid>/closes_issues, both measured
+# 2027-01-01 against gitlab.com, project gitlab-org/cli. A commit in this list has no
+# `last_pipeline` and no `status`, which the `commit` row has.
+#
 # Re-measure (any readable project/MR; widen, never narrow, on a new field):
 #   k() { python3 -c 'import json,sys;d=json.load(sys.stdin);d=d[0] if isinstance(d,list) else d;print(" ".join(sorted(d)))'; }
 #   glab api 'projects/gitlab-org%2Fcli/merge_requests/4798' | k
@@ -53,4 +58,6 @@ merge_ref	commit_id
 compare	commit commits compare_same_ref compare_timeout diffs web_url
 mr_versions	base_commit_sha created_at head_commit_sha id merge_request_id patch_id_sha real_size start_commit_sha state
 mr_version	base_commit_sha commits created_at diffs head_commit_sha id merge_request_id patch_id_sha real_size start_commit_sha state
+commits	author_email author_name authored_date committed_date committer_email committer_name created_at extended_trailers id message parent_ids short_id title trailers web_url
+issues	assignee assignees author blocking_issues_count closed_at closed_by confidential created_at description discussion_locked downvotes due_date id iid issue_type labels merge_requests_count milestone project_id start_date state task_completion_status time_stats title type updated_at upvotes user_notes_count web_url weight
 error	message

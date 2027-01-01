@@ -408,12 +408,15 @@ branch (#1911). `scripts/closing-keywords.sh` reads it from the base branch too.
 - It runs before each push and each merge, and before auto-merge is turned on. The words
   are those that GitHub or GitLab documents, so a GitLab project with its own closing
   pattern is covered only through the forge's list for the MR.
+- `merge-when-green.sh`, the GitLab batch, checks the same things over the GitLab API
+  (#1931). An MR that would close an issue ends as `skipped-blocked detail=closes-issue`.
 - A merged issue keeps `status/pr-pending`, so that `/workflow:next-issue` does not pick it
   again. Whoever closes it removes the label.
-- **Not covered:** a person who merges by hand, `merge-when-green.sh` (#1931), this repo's
+- **Not covered:** a person who merges by hand, this repo's
   own `bin/release.sh`, whose commit and PR text name no issue, fixed text
-  in a GitLab squash template, a Jira key such as `Closes ABC-1` in a commit, and a PR whose
-  title, body or linked issues change after auto-merge is turned on.
+  in a GitLab squash template, a Jira key such as `Closes ABC-1` in a commit, a PR whose
+  title, body or linked issues change after auto-merge is turned on, and an issue linked
+  by hand after the batch's check.
 
 ## Moving from the YAML files
 

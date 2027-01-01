@@ -117,6 +117,9 @@ unless you run from a checkout on the same instance.
   `human-merge` changes a path that its target branch reserves in
   `review.human_merge_paths`: leave it open, and give the user its `paths=`. Do the same
   for `detail=human-merge-unknown:…`, where nobody could tell. No flag overrides either.
+  `skipped-blocked detail=closes-issue` would close an issue where the target branch sets
+  `merge.closing_keywords = "forbid"`. `in=` names each place and stderr quotes the words.
+  Reword them, or unlink a `forge:` issue. A reworded commit is a new sha to review.
   A `head-moved` line with `merge_sha=` was merged at a commit you did
   not review: check it by hand. The merge is pinned to the expected sha, so GitLab refuses a head
   that moved. An MR that does not target the default branch is `skipped-blocked`

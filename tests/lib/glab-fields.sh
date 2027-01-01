@@ -36,10 +36,12 @@ glab_field_kind() {
         merge_requests/*/versions/*/*) printf '%s' - ;;
         merge_requests/*/versions/*) printf 'mr_version' ;;
         merge_requests/*/merge_ref) printf 'merge_ref' ;;
+        merge_requests/*/closes_issues) printf 'issues' ;;
         merge_requests/*/*) printf '%s' - ;;
         merge_requests/*) printf 'mr' ;;
         pipelines) printf 'pipelines' ;;
         pipelines/*/jobs) printf 'jobs' ;;
+        repository/commits) printf 'commits' ;;
         repository/commits/*/*) printf '%s' - ;;
         repository/commits/*) printf 'commit' ;;
         repository/branches/*/*) printf '%s' - ;;

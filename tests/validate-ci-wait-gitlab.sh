@@ -674,11 +674,13 @@ mr projects/42/merge_requests/7
 mr projects/group%2Frepo/merge_requests/7
 mr projects/:id/merge_requests/7/merge
 mr_pipelines projects/:id/merge_requests/7/pipelines
+issues projects/:id/merge_requests/7/closes_issues
 - projects/:id/merge_requests/7/approvals
 - projects/:id/merge_requests/7/notes/3
 pipelines projects/:id/pipelines
 jobs projects/:id/pipelines/11/jobs
 - projects/:id/pipelines/11
+commits projects/:id/repository/commits?ref_name=abc..def&per_page=100
 commit projects/:id/repository/commits/abc
 - projects/:id/repository/commits/abc/statuses
 project projects/:id

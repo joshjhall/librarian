@@ -54,6 +54,7 @@ source_fragments "$SCRIPT_DIR/waiters" \
     50-cmd.sh \
     60-merge-when-green.sh \
     65-human-merge.sh \
+    67-closing.sh \
     70-merged-batch.sh \
     90-mutation.sh
 
@@ -176,6 +177,19 @@ run_fragment_test test_human_merge_retarget "human merge: a retarget is checked 
 run_fragment_test test_human_merge_batch_goes_on "human merge: the rest of the batch goes on"
 run_fragment_test test_human_merge_tool_errors "human merge: a failed read -> 3"
 run_fragment_test test_human_merge_matcher_fails "human merge: a failed match is never a pass"
+run_fragment_test test_closing_each_source "closing: each place that can close an issue holds the merge"
+run_fragment_test test_closing_nothing_to_close "closing: an MR that closes nothing merges"
+run_fragment_test test_closing_allowed "closing: unset or allow: as before, with no extra request"
+run_fragment_test test_closing_reads_the_target "closing: the target branch's policy decides"
+run_fragment_test test_closing_unusable_policy "closing: an unusable value stops the merge"
+run_fragment_test test_closing_with_human_merge "closing: both settings in one librarian.toml"
+run_fragment_test test_closing_no_commits "closing: an empty list of commits is not a pass"
+run_fragment_test test_closing_edited_before_the_merge "closing: an edited title or description is checked again"
+run_fragment_test test_closing_every_page "closing: every page of commits counts"
+run_fragment_test test_closing_shown_places "closing: all are counted, at most 20 named"
+run_fragment_test test_closing_batch_goes_on "closing: the rest of the batch goes on"
+run_fragment_test test_closing_tool_errors "closing: a failed or malformed read -> 3"
+run_fragment_test test_closing_matcher_fails "closing: a failed match is never a pass"
 run_fragment_test test_merged_batch_passed "merged batch: pipeline and deploy green -> 0"
 run_fragment_test test_merged_batch_failed "merged batch: red pipeline or deploy -> 1"
 run_fragment_test test_merged_batch_waiting "merged batch: unsettled -> 9"
@@ -193,5 +207,6 @@ run_fragment_test test_mutation_reducer_tool_error_to_pending "mutation: reducer
 
 run_fragment_test test_mutation_unpinned_merge "mutation: an unpinned merge fails the suite"
 run_fragment_test test_mutation_no_human_merge_check "mutation: a merge without the human-merge check fails the suite"
+run_fragment_test test_mutation_no_closing_check "mutation: a merge without the closing check fails the suite"
 
 generate_report

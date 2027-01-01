@@ -1,16 +1,24 @@
 # shellcheck shell=bash
-# gitlab-merge-policy — must a human merge this GitLab MR? (#1898)
+# gitlab-merge-policy — may this GitLab MR be merged here? (#1898, #1931)
 # Sourced by merge-when-green.sh, after gitlab-batch.sh.
 #
-# merge-policy.sh (#1387) answers that from a clone. A batch has none, so this file asks
-# the GitLab API for the same facts and lets merge-policy.sh match them. All of it is
-# read at the tip of the MR's target branch, never from the MR:
+# Must a human merge it (review.human_merge_paths), and would it close an issue where that
+# is forbidden (merge.closing_keywords)? merge-policy.sh (#1387) and closing-keywords.sh
+# (#1911) answer that from a clone. A batch has none, so this file asks the GitLab API for
+# the same facts and lets those two match them. Both settings are read at the tip of the
+# MR's target branch, never from the MR:
 #
-#   1. the target's tip, and librarian.toml there. Without human_merge_paths it stops
+#   1. the target's tip, and librarian.toml there. With neither setting it stops
 #      here: three reads, or two without the file.
+#
+# For human_merge_paths:
 #   2. what the MR changes: its diff version for the pinned sha.
 #   3. what the merge changes: GitLab's trial merge of that sha into that tip, compared
 #      with the tip. It finds a file that the target moved since.
+#
+# For closing_keywords = "forbid":
+#   4. the commits from that tip to the pinned sha, and the issues that GitLab says the MR
+#      closes. The title and the description are in the MR as last read.
 #
 # One difference from merge-policy.sh: GitLab compares an MR with one merge base, and a
 # head can have several. Step 3 still covers everything that would land.
@@ -54,13 +62,14 @@ EOT
     command printf '%s' "$out"
 }
 
-# policy_mr I TARGET — check a green, mergeable MR against the human_merge_paths of
-# TARGET, its url-encoded target branch, and record a state when it must not be merged
-# now. Returns 1 when it may be.
+# policy_mr I TARGET — check a green, mergeable MR against the settings of TARGET, its
+# url-encoded target branch, and record a state when it must not be merged now. Returns 1
+# when it may be.
 policy_mr() {
     local i="$1" ep="projects/${GB_ENC[$1]}" sha="${GB_SHA[$1]}" d="$WL_WORK/policy.$1"
-    local mr tip chain config version trial ans rc=0
+    local mr tip chain config closing ans rc=0
     mr="$ep/merge_requests/${GB_MR[$i]}"
+    command rm -f "$d.text"
 
     gb_get "$ep/repository/branches/$2" "$d.branch.json"
     tip="$(gm_get commit branch "$d.branch.json")" || exit 3
@@ -83,8 +92,20 @@ policy_mr() {
         return 0
     fi
     [ "$rc" -eq 0 ] && ans="$(wl_val patterns "$ans")" || wl_die_tool "merge-policy.sh patterns failed (exit $rc)"
-    [ "$ans" != 0 ] || return 1
+    closing="$("$WL_DIR/closing-keywords.sh" policy --toml "$d.toml" 3>&-)" &&
+        closing="$(wl_val policy "$closing")" || wl_die_tool "closing-keywords.sh policy failed"
+    [ "$ans" = 0 ] || ! reserved_mr || return 0
+    case "$closing" in
+        allow | unset) return 1 ;;
+        forbid) closing_mr ;;
+        *) wl_die_tool "closing-keywords.sh printed an unknown policy: $closing" ;;
+    esac
+}
 
+# reserved_mr — policy_mr's part for human_merge_paths. Reads its variables, and returns as
+# it does.
+reserved_mr() {
+    local chain version trial ans rc=0
     chain="$(gb_chain "policy.$i.versions" "$mr/versions")" || exit 3
     version="$(gm_get version version --sha "$sha" --page-size "$GB_PAGE_SIZE" --max-pages "$GB_MAX_PAGES" --chain "$chain")" || exit 3
     if [ "$version" = - ]; then
@@ -125,4 +146,54 @@ policy_mr() {
         4:*) gm_unknown "$i" cannot-match ;;
         *) wl_die_tool "merge-policy.sh match failed (exit $rc): $ans" ;;
     esac
+}
+
+# closing_mr — policy_mr's part for closing_keywords = "forbid". Reads its variables, and
+# returns as it does.
+closing_mr() {
+    local commits issues doc="$WL_WORK/mr.$i.json" ans found line n=0 shown="" rc=0
+    commits="$(gb_chain "policy.$i.commits" "$ep/repository/commits?ref_name=$tip..$sha")" || exit 3
+    issues="$(gb_chain "policy.$i.issues" "$mr/closes_issues")" || exit 3
+    ans="$(gm_py closing --sha "$sha" --mr "$doc" --commits "$commits" --issues "$issues" \
+        --page-size "$GB_PAGE_SIZE" --max-pages "$GB_MAX_PAGES" --out "$d.texts")" || exit 3
+    if [ "$(wl_val commits "$ans" || true)" = - ]; then
+        # The MR was merged meanwhile, or GitLab does not know the range.
+        gb_set "$i" waiting "detail=closing-check:no-commits-for-this-sha"
+        return 0
+    fi
+    issues="$(wl_val issues "$ans")" || wl_die_tool "the parser printed no issues: $ans"
+    found="$("$WL_DIR/closing-keywords.sh" match --texts "$d.texts" 3>&-)" || rc=$?
+    case "$rc:$(wl_val closing "$found" || true)" in
+        0:none | 1:found) ;;
+        *) wl_die_tool "closing-keywords.sh match failed (exit $rc): $found" ;;
+    esac
+    if [ "$issues" != - ]; then found="$found"$'\n'"hit=forge: ${issues//,/$'\n'hit=forge: }"; fi
+    while IFS= read -r line; do
+        case "$line" in hit=*) line="${line#hit=}" ;; *) continue ;; esac
+        command printf '%s: %s!%s would close an issue: %s\n' "$WL_NAME" "${GB_PROJ[$i]}" "${GB_MR[$i]}" "$line" >&2
+        n=$((n + 1))
+        [ "$n" -le 20 ] || continue
+        # `commit SHA: TEXT` is shown as commit:SHA, and `forge: #N` as forge:#N.
+        case "$line" in forge:*) ;; *) line="${line%%: *}" ;; esac
+        line="${line/: /:}"
+        shown="$shown${shown:+,}${line/ /:}"
+    done <<EOT
+$found
+EOT
+    if [ "$n" -gt 0 ]; then
+        gb_set "$i" skipped-blocked "detail=closes-issue matched=$n in=$shown"
+        return 0
+    fi
+    # For text_changed.
+    gm_get text text "$doc" >"$d.text" || exit 3
+    return 1
+}
+
+# text_changed I — was the MR's title or description edited since closing_mr read them?
+# Always "no" where closing keywords are allowed.
+text_changed() {
+    local now
+    [ -e "$WL_WORK/policy.$1.text" ] || return 1
+    now="$(gm_get text text "$WL_WORK/mr.$1.json")" || exit 3
+    [ "$now" != "$(command cat "$WL_WORK/policy.$1.text")" ]
 }

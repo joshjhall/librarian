@@ -12,7 +12,7 @@
 #
 # Sourced, not executed: dispatched by tests/validate-waiters.sh.
 
-WF_TOOL_ERROR_SETS="wait_merged_tool_error_cases wait_container_tool_error_cases wait_http_tool_error_cases wait_cmd_tool_error_cases merge_batch_tool_error_cases human_merge_tool_error_cases merged_batch_tool_error_cases"
+WF_TOOL_ERROR_SETS="wait_merged_tool_error_cases wait_container_tool_error_cases wait_http_tool_error_cases wait_cmd_tool_error_cases merge_batch_tool_error_cases human_merge_tool_error_cases closing_tool_error_cases merged_batch_tool_error_cases"
 WF_REDUCER_ERROR_SETS="wait_merged_reducer_error_cases wait_container_reducer_error_cases"
 WF_REDUCERS="github-runs.py container-health.py"
 
@@ -110,5 +110,22 @@ test_mutation_no_human_merge_check() {
     local WAITERS="$m"
     mh_reserved
     assert_exit 0 "$RC" "without the check the reserved MR merges"
+    assert_contains "$(mg_calls)" "--method PUT" "so the held case cannot pass"
+}
+
+# #1931: so must a merge that skips the closing check.
+test_mutation_no_closing_check() {
+    local m="$WF_SB/mutant-closes"
+    mutant_copy "$m"
+    command sed 's/forbid) closing_mr ;;/forbid) return 1 ;;/' \
+        "$WF_SCRIPTS/gitlab-merge-policy.sh" >"$m/gitlab-merge-policy.sh"
+    ! command cmp -s "$WF_SCRIPTS/gitlab-merge-policy.sh" "$m/gitlab-merge-policy.sh" || {
+        _fail "the closing mutation did not apply — update the mutation"
+        return
+    }
+    # shellcheck disable=SC2034  # read by run_waiter (dynamic scope)
+    local WAITERS="$m"
+    cl_closes
+    assert_exit 0 "$RC" "without the check the MR that closes an issue merges"
     assert_contains "$(mg_calls)" "--method PUT" "so the held case cannot pass"
 }

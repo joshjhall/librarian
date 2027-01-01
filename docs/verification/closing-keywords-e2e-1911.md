@@ -43,8 +43,36 @@ git log -1 --format=%B origin/main
 Expect the state `OPEN`, the label `status/pr-pending`, and `Refs #{N}` with no closing
 keyword in the squash commit.
 
+## VERIFIED: live, GitLab batch checks, read-only (2027-01-01, #1931)
+
+`merge-when-green.sh` has no clone, so it asks the GitLab API. The same requests were made
+by hand for four open MRs of `gitlab-org/cli`, and their answers went through
+`gitlab-merge-paths.py closing` and `closing-keywords.sh match`. Two of the four:
+
+```text
+== !4898 state=opened commits=3 issues=1
+commits=3
+issues=#8592
+closing=found
+hit=commit bff28a2f85fd: Closes https://gitlab.com/gitlab-org/cli/-/issues/8592
+hit=pr-body: Closes https://gitlab.com/gitlab-org/cli/-/issues/8592
+match exit=1
+== !4897 state=opened commits=1 issues=1
+commits=1
+issues=#7855
+closing=found
+hit=pr-body: Closes #7855
+match exit=1
+```
+
+So real commit lists, MR texts and `closes_issues` answers are read. No merge was asked
+for, and `merge-when-green.sh` itself was not run.
+
 ## DEFERRED: GitLab
 
-The GitLab answers are canned. On a GitLab project with the same setting, run
-`closing-keywords.sh check` with `--pr` for an MR that says `Closes #N`, and expect both
-`hit=pr-body:` and `hit=forge:`.
+- With a clone, the GitLab answers are canned. On a GitLab project whose default branch has
+  `closing_keywords = "forbid"`, run `closing-keywords.sh check` with `--pr` for an MR that
+  says `Closes #N`, and expect both `hit=pr-body:` and `hit=forge:`.
+- In the batch, put that MR and one that closes nothing in a file for `merge-when-green.sh`.
+  Expect `state=skipped-blocked detail=closes-issue` for the first, which stays open, and
+  `state=merged` for the second.

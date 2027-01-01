@@ -409,11 +409,73 @@ test_usage() {
     for args in "" "routes" "policy" "policy --base main" "policy --base origin/" "policy --base origin/main --pr 1" \
         "check --base origin/main" "check --base origin/main --head HEAD" "check --base origin/main --head abc" \
         "check --base origin/main --head $sha --pr x" "check --base origin/main --head $sha --platform bitbucket" \
+        "policy --toml" "policy --toml f --base origin/main" "check --toml f --head $sha" "match" "match --texts" \
+        "match --texts f --base origin/main" "match --toml f" "policy --texts f" \
         "check --base origin/main --head $sha extra" "check --base origin/main --head"; do
         # shellcheck disable=SC2086
         ask $args
         failed 2 "usage: '$args'" "Usage:"
     done
+}
+
+# The forms for a caller without a clone (#1931). They must not need a repo, so each runs
+# outside one.
+bare() {
+    RC=0
+    OUT="$(cd "$SANDBOX" && "$CK" "$@" 2>"$SANDBOX/err")" || RC=$?
+    ERR="$(command cat "$SANDBOX/err")"
+}
+
+test_policy_from_a_file() {
+    local toml want
+    while IFS='|' read -r toml want; do
+        command printf 'schema_version = 1\n%b' "$toml" >"$SANDBOX/base.toml"
+        bare policy --toml "$SANDBOX/base.toml"
+        assert_exit 0 "$RC" "policy --toml: '$toml'"
+        assert_equals "$want" "$(command printf '%s' "$OUT" | command tr '\n' ' ')" "policy --toml: '$toml': output"
+    done <<'ROWS'
+|policy=unset trailer=Closes
+[merge]\nclosing_keywords = "allow"\n|policy=allow trailer=Closes
+[merge]\nclosing_keywords = "forbid"\n|policy=forbid trailer=Refs
+ROWS
+    for toml in '[merge]\nclosing_keywords = "sometimes"\n' 'garbage\n'; do
+        command printf 'schema_version = 1\n%b' "$toml" >"$SANDBOX/base.toml"
+        bare policy --toml "$SANDBOX/base.toml"
+        assert_exit 4 "$RC" "policy --toml: '$toml'"
+        assert_equals "" "$OUT" "policy --toml: '$toml': no policy"
+    done
+    bare policy --toml "$SANDBOX/gone.toml"
+    assert_exit 4 "$RC" "a file that is not there is not 'unset'"
+    assert_equals "" "$OUT" "and no policy is printed"
+}
+
+test_match_texts() {
+    local t="$SANDBOX/texts"
+    command printf 'commit 0123\nfeat: x\n\nRefs #1\0pr-title\nfeat: x\0pr-body\n\0' >"$t"
+    bare match --texts "$t"
+    assert_exit 0 "$RC" "no keyword, and an empty description: $ERR"
+    assert_equals "closing=none" "$OUT" "no keyword: output"
+    # `Implements` is a word of GitLab's only. A keyword's reference may be on the next line.
+    command printf 'commit 0123\nx\n\nImplements #1\0pr-title\nfeat: x\0pr-body\nCloses\n#2, fixes #3\0' >"$t"
+    bare match --texts "$t"
+    assert_exit 1 "$RC" "two texts of three have a keyword"
+    assert_equals $'closing=found\nhit=commit 0123: Implements #1\nhit=pr-body: Closes #2' "$OUT" "each is named once"
+    # The source is not part of the text.
+    command printf 'closes #9\nfeat: x\0' >"$t"
+    bare match --texts "$t"
+    assert_exit 0 "$RC" "a source is not searched"
+}
+
+test_match_unreadable() {
+    local t="$SANDBOX/texts" body
+    for body in '' 'pr-title\nfeat: x' 'pr-title\nfeat: x\0pr-body\nClo' 'pr-title\0' '\nfeat: x\0' '\0'; do
+        command printf "$body" >"$t"
+        bare match --texts "$t"
+        failed 3 "match: '$body'" "$t"
+    done
+    command rm -f "$t"
+    bare match --texts "$t"
+    failed 3 "match: no such file" "cannot read"
 }
 
 # The policy holds only where it is asked for: each push and merge site must.
@@ -474,6 +536,9 @@ run_test test_gitlab_mr "GitLab: description and the issues it closes"
 run_test test_unreadable_is_no_pass "what cannot be read is not a pass"
 run_test test_unusable_config "an unusable librarian.toml"
 run_test test_usage "usage errors"
+run_test test_policy_from_a_file "without a clone: the policy of a librarian.toml"
+run_test test_match_texts "without a clone: the keywords in a list of texts"
+run_test test_match_unreadable "without a clone: a list that is cut short is not a pass"
 run_test test_every_site_asks "every push and merge site asks"
 
 generate_report
