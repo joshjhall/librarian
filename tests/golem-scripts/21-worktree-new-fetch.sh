@@ -315,6 +315,18 @@ EOF
     _fetch_run "$sb" 89 5 "$sb/net-bin" origin/other
     assert_true "[ $RUN_RC -ne 0 ]" "another missing base fails too"
     assert_not_contains "$RUN_STDERR" "no origin/main" "but that advice is for the default only"
+
+    # An origin that has a main this clone never fetched: the fetch creates the ref, so
+    # the look has to come after it.
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git init -q --bare "$sb/remote.git"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" remote set-url origin "$sb/remote.git"
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" config --local --unset protocol.allow
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" push -q --no-verify origin HEAD:refs/heads/main
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" update-ref -d refs/remotes/origin/main
+    _fetch_run "$sb" 88 5
+    assert_exit 0 "$RUN_RC" "the fetch gets origin/main: not refused"
+    assert_not_contains "$RUN_STDERR" "no origin/main" "and no advice to set the base"
+    assert_true "[ -d \"$sb/.worktrees/issue-88\" ]" "the worktree is created"
 }
 
 # Only a configured remote is fetched (#1388): a repo's librarian.toml may set the
