@@ -308,8 +308,11 @@ out="$(cd "$sb" && : >ran)" || rc=$?
 if (cd -- "$sb" && : >ran); then :; fi
 (cd -- $sb; : >ran) || true
 (cd -P $sb; : >ran) || true
+cat < <(cd "$sb"; : >ran)
 cd "$sb" || true; : >ran
 EOT
+    # The last one ended its suite, so nothing there cleared the record.
+    command rm -f "$SANDBOX"/librarian-cd-refused.*
     suite ':' '(cd "$sb" && : >ran) || true'
     assert_true "[ $RC -ne 0 ]" "a refusal before the first test fails the suite"
     # No test is left to fail here, so generate_report has to count it.
@@ -356,6 +359,10 @@ test_refusal_marker_is_safe() {
     OUT="$(bounded_run 60 env TMPDIR="$SANDBOX" bash -c \
         'ln -s stale "$TMPDIR/librarian-cd-refused.$$" && exec bash "$1"' _ "$SANDBOX/suite.sh" 2>&1)" || true
     assert_contains "$OUT" "Passed:  1" "a record left by an earlier run is cleared"
+    OUT="$(bounded_run 60 env TMPDIR="$SANDBOX" bash -c \
+        'mkdir "$TMPDIR/librarian-cd-refused.$$" && exec bash "$1"' _ "$SANDBOX/suite.sh" 2>&1)" || true
+    assert_contains "$OUT" "Passed:  0" "one that cannot be cleared fails every test"
+    command rmdir "$SANDBOX"/librarian-cd-refused.*
     suite "(PATH=; cd \"\$sb\"; : >ran) 2>/dev/null || true"
     assert_contains "$OUT" "refused cd to an empty path at" "a test that cuts PATH still leaves the record"
     suite "mkdir stub; : >stub/ln; chmod +x stub/ln; (PATH=\"\$PWD/stub:\$PATH\"; $refuse) 2>/dev/null"

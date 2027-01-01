@@ -48,12 +48,13 @@ export GIT_ALLOW_PROTOCOL=file
 # only, is an unquoted empty path, and would go to $HOME. Each stops the shell it runs
 # in, whatever follows.
 #
-# Callers often discard a subshell's status, so a refusal there also leaves
-# $CD_REFUSED, which run_test and generate_report turn into a failure. `$$` is the
-# suite's own PID even in a subshell, so the two agree on the name. The name can be
-# guessed, so the record is a symlink whose target is the message: making or reading one
-# never opens what someone else put there, and anything there fails the test. The path
-# is absolute because a test may change directory first.
+# Callers often discard a subshell's status, so a refusal also leaves $CD_REFUSED,
+# which run_test and generate_report turn into a failure. It does so at the top level
+# too, because BASH_SUBSHELL is 0 inside `<(...)` in bash 3.2. `$$` is the suite's own
+# PID even in a subshell, so the two agree on the name. The name can be guessed, so the
+# record is a symlink whose target is the message: making or reading one never opens
+# what someone else put there, and anything there fails the test. The path is absolute
+# because a test may change directory first.
 #
 # Not exported: a script under test keeps the real `cd`. What this cannot reach
 # (`git -C`, `bash -c`, a file with no harness) spells the path `${x:?}`, and
@@ -77,10 +78,8 @@ cd() {
     if [ -z "$_path" ]; then
         _arg="refused cd to an empty path at ${BASH_SOURCE[1]:-?}:${BASH_LINENO[0]:-?}"
         printf '%s\n' "$_arg" >&2
-        if [ "$BASH_SUBSHELL" -gt 0 ]; then
-            # -p: a test may have cut PATH or stubbed ln. Given a directory, ln would write in it.
-            [ -d "$CD_REFUSED" ] || (command -p ln -s "$_arg" "$CD_REFUSED") 2>/dev/null || true
-        fi
+        # -p: a test may have cut PATH or stubbed ln. Given a directory, ln would write in it.
+        [ -d "$CD_REFUSED" ] || (command -p ln -s "$_arg" "$CD_REFUSED") 2>/dev/null || true
         exit 97
     fi
     # shellcheck disable=SC2164 # the caller handles the status, as with the builtin
