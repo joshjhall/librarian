@@ -230,14 +230,15 @@ _pr_only_a_release() {
     return 1
 }
 
-# _pr_visible — copy stdin with control and invisible characters as `?`: what a human is
-# asked to judge must not be able to move the cursor, hide or change order on a UTF-8
-# terminal. (One that obeys single bytes 80-9F obeys those inside letters too.) The sed
-# part is UTF-8, byte by byte: U+0080-9F and AD, 061C, 200B-F, 2028-2E, 2060-6F, FEFF, E0000-7F.
+# _pr_visible — copy stdin with control, bidi, zero-width, variation and tag characters as
+# `?`: on a UTF-8 terminal, what a human is asked to judge cannot use them to move the
+# cursor, change order or carry hidden data. Letters that look blank, such as U+3164, stay.
+# (A terminal that obeys single bytes 80-9F obeys those inside letters too.) The sed part is
+# UTF-8: U+0080-9F and AD, 061C, 200B-F, 2028-2E, 2060-6F, FE00-F, FEFF, E0000-E0FFF.
 _pr_visible() {
     local wide
     wide="$(command printf 's/%b/?/g;' '\0302[\0200-\0237\0255]' '\0330\0234' '\0342\0200[\0213-\0217\0250-\0256]' \
-        '\0342\0201[\0240-\0257]' '\0357\0273\0277' '\0363\0240[\0200\0201][\0200-\0277]')"
+        '\0342\0201[\0240-\0257]' '\0357\0270[\0200-\0217]' '\0357\0273\0277' '\0363\0240[\0200-\0277][\0200-\0277]')"
     LC_ALL=C command tr '\000-\010\013-\037\177' '[?*]' | LC_ALL=C command sed "$wide"
 }
 

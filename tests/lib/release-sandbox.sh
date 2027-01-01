@@ -333,7 +333,7 @@ case "$1 $2" in
         [ -f "$PR_SB/forge_answers" ] || exit 1
         case "$*" in
             *rules/branches*) echo '[]' ;;
-            "api graphql "*" b=main "*mergeQueue*)
+            "api graphql -F o={owner} -F n={repo} -f b=main "*mergeQueue*)
                 queue="$(cat "$PR_SB/queue" 2>/dev/null || echo '{"data":{"repository":{"mergeQueue":null}}}')"
                 printf '%s\n' "$queue" | jq -r "$q"
                 ;;
