@@ -1,7 +1,8 @@
 """setup_redact: hide the secret part of a URL in text that setup prints (#1385).
 
 A webhook's URL often holds its token, so only the scheme and the host are shown. An
-event sink can also be written without a scheme, so its strings are found by key too.
+event sink can also be written without a scheme, so its strings are found by key too,
+and a comment is cut at the first word that could be one.
 """
 
 from __future__ import annotations
@@ -28,15 +29,9 @@ _URL = re.compile(
     re.IGNORECASE,
 )
 _HOST = re.compile(r"(?:[\w.-]+|\[[0-9a-f:.]+\])(?::\d+)?", re.IGNORECASE)
-# A host and the start of its path or query, with no scheme, as in a commented-out sink.
-_BARE = re.compile(
-    r"(?<![^\s\"'(\[,=#])(?P<before>[^\s\"']*?[@:<])?"
-    r"(?P<host>(?:(?:[\w-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|localhost"
-    r"|\[[0-9a-f:.]+\])(?::\d+)?|[\w-]+:\d+)[/?#](?=\S)",
-    re.IGNORECASE,
-)
-# Any word with a path or query. Too wide for most comments, which may name a file.
-_PATH = re.compile(r"[^\s\"']*[/?](?=\S)")
+# A word in a comment that could be an event sink without its scheme. A file name can
+# look the same, and is hidden too: telling the two apart would miss some hosts.
+_WORD = re.compile(r"(?<![^\s\"'])(?:[^\s\"']*[/?@:]|[^\s\"']+#)(?=[^\s\"'])")
 _CONTINUED = re.compile(r"\\[ \t]*\r?\n\s*")
 _KEY_END = re.compile(r"[ \t]*[=.]")
 _ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2}))")
@@ -73,60 +68,35 @@ def _hide(text: str) -> str | None:
     return f"{plain[: url.start()]}{url['scheme']}://{host}/{HIDDEN}"
 
 
-def _hide_comment(text: str, near_sinks: bool) -> str | None:
-    """As _hide(), and it also finds a host with a path but no scheme.
-
-    Near the sinks, or if the comment names them, any word with a path is hidden.
-    """
+def _hide_comment(text: str) -> str | None:
+    """As _hide(), and it also hides from the first word that could be a sink."""
     plain = _decoded(text)
-    full, bare = _URL.search(plain), _BARE.search(plain)
-    path = _PATH.search(plain) if near_sinks or "sinks" in plain else None
-    # The earliest one decides. On a tie, the one that can still show the host.
-    found = [match for match in (full, bare, path) if match is not None]
-    first = min(found, key=lambda match: match.start(), default=None)
-    if first is None or first is full:
+    text_at = len(plain) - len(plain.lstrip("#"))
+    marks, plain = plain[:text_at], plain[text_at:]
+    url, word = _URL.search(plain), _WORD.search(plain)
+    if word is None or (url is not None and url.start() <= word.start()):
         return _hide(text)
-    shown = HIDDEN
-    if first is bare:
-        # As in _hide(), a user name and the start of a password can look like a host.
-        odd = ":" in bare["host"] and "@" in plain[bare.end() :]
-        if not odd and (bare["before"] or "@").endswith("@"):
-            shown = f"{bare['host']}/{HIDDEN}"
-    return plain[: first.start()] + shown
+    return f"{marks}{plain[: word.start()]}{HIDDEN}"
 
 
-Span = tuple[int, int]
+def _sinks(text: str) -> list[tuple[int, int]]:
+    """Where the statements that set events.sinks are, as offsets in TEXT.
 
-
-def _sinks(text: str) -> tuple[list[Span], list[Span]]:
-    """Offsets of the statements that set events.sinks, and of the [events] tables.
-
-    Text that cannot be read as statements counts as both, so that nothing is missed.
+    Text that cannot be read as statements counts as one, so that nothing is missed.
     """
     try:
         found = setup_toml.statements(text.replace("\r\n", "\n").split("\n"))
     except setup_toml.CannotEdit:
-        return [(0, len(text))], [(0, len(text))]
+        return [(0, len(text))]
     starts = [0]
     for line in text.split("\n"):
         starts.append(starts[-1] + len(line) + 1)
-    sinks = []
+    spans = []
     for item in found:
         body = item.data if item.table == "events" else item.data.get("events")
         if not item.header and isinstance(body, dict) and "sinks" in body:
-            sinks.append((starts[item.start], starts[item.end]))
-    headers = [item for item in found if item.header]
-    ends = [starts[item.start] for item in headers[1:]] + [len(text)]
-    tables = [
-        (starts[item.start], end)
-        for item, end in zip(headers, ends, strict=False)
-        if item.table == "events"
-    ]
-    return sinks, [*sinks, *tables]
-
-
-def _within(at: int, spans: list[Span]) -> bool:
-    return any(start <= at < end for start, end in spans)
+            spans.append((starts[item.start], starts[item.end]))
+    return spans
 
 
 def url(value: str) -> str:
@@ -139,19 +109,20 @@ def url(value: str) -> str:
 
 def toml(text: str) -> str:
     """TOML text with its URLs and event sinks hidden. It keeps the number of lines."""
-    sinks, near = _sinks(text)
+    sinks = _sinks(text)
 
     def token(match: re.Match[str]) -> str:
         raw = match[0]
         end = ""
         if raw[0] == "#":
-            hidden = _hide_comment(raw, _within(match.start(), near))
+            hidden = _hide_comment(raw)
         else:
             end = raw[:3] if raw[:3] in ('"""', "'''") else raw[0]
             hidden = _hide(raw)
             # A quoted key is a string too, and is no secret.
             is_key = _KEY_END.match(text, match.end()) is not None
-            if _within(match.start(), sinks) and not is_key:
+            inside = any(start <= match.start() < stop for start, stop in sinks)
+            if inside and not is_key:
                 value = raw[len(end) : -len(end)]
                 if url(value) == HIDDEN:
                     hidden = end + HIDDEN

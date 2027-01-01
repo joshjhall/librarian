@@ -99,8 +99,8 @@ SETUP plan --set 'golem.level=3' --set 'merge.method=squash'
 
 - `changes=0`: both files already say this. Tell the user and go to step 4.
 - Otherwise show the whole diff and any `note:` line, and ask whether to write it. The
-  diff shows only the scheme and host of a URL. On a new host or repo a file is created
-  even with no answers in it.
+  diff shows only the scheme and host of a URL, and `(hidden)` for the rest of a comment
+  that may hold one. On a new host or repo a file is created even with no answers in it.
 
 After a yes, run `apply` with the same flags and the digest that `plan` printed:
 

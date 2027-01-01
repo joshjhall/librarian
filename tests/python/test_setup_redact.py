@@ -81,6 +81,7 @@ def test_toml_hides_every_url_and_keeps_the_line_count(text, shown):
             "[events]\n\"sinks\" = [\n  '(hidden)',\n]\n[a]\nb = 'h/x'\n",
         ),
         ('events.sinks = ["h/s3cret"]\n', 'events.sinks = ["(hidden)"]\n'),
+        ('"events".sinks = ["h/s3cret"]\n', '"events".sinks = ["(hidden)"]\n'),
         (
             'events = { "sinks" = ["h/s3cret?u=https://i"] }\n',
             'events = { "sinks" = ["(hidden)"] }\n',
@@ -101,43 +102,40 @@ def test_toml_hides_a_sink_that_has_no_scheme(text, shown, end):
 @pytest.mark.parametrize(
     ("text", "shown"),
     [
-        ('# sinks = ["h.example/s3cret"]', '# sinks = ["h.example/(hidden)'),
-        ("#h.example:80/s3cret", "#h.example:80/(hidden)"),
-        ("# localhost:80/s3cret", "# localhost:80/(hidden)"),
-        ("# me:s3cret@h.example/x", "# h.example/(hidden)"),
-        ("# h.example/s3cret https://i/x", "# h.example/(hidden)"),
+        ('# sinks = ["h.example/s3cret"]', '# sinks = ["(hidden)'),
+        (
+            "[a]\n# sinks = [\n#  'h/s3cret',\n# ]",
+            "[a]\n# sinks = [\n#  '(hidden)\n# ]",
+        ),
+        ("#h.example:80/s3cret", "#(hidden)"),
+        ("#https://h.example/s3cret", "#https://h.example/(hidden)"),
+        ("## [::1]:80/s3cret", "## (hidden)"),
+        ("# 10.1.2.3/s3cret", "# (hidden)"),
+        ("# h.example?k=s3cret", "# (hidden)"),
+        ("# h.example#s3cret", "# (hidden)"),
+        ("# h.example./s3cret", "# (hidden)"),
+        ("# s3cret@h.example", "# (hidden)"),
+        ("# me:s3cret@h.example", "# (hidden)"),
+        ("# url:https://h.example/s3cret", "# (hidden)"),
+        (r"# h.example\u002fs3cret", "# (hidden)"),
+        ("# h.example/s3cret https://i/x", "# (hidden)"),
         ("# https://i/x h.example/s3cret", "# https://i/(hidden)"),
-        ("# 10.1.2.3:80/s3cret", "# 10.1.2.3:80/(hidden)"),
-        ("# 10.1.2.3/s3cret", "# 10.1.2.3/(hidden)"),
-        ("# '[::1]:80/s3cret'", "# '[::1]:80/(hidden)"),
-        ("# localhost/s3cret", "# localhost/(hidden)"),
-        ("# h.example?k=s3cret", "# h.example/(hidden)"),
-        ("# h.example#s3cret", "# h.example/(hidden)"),
-        ("# url:h.example/s3cret", "# (hidden)"),
-        ("# <h.example/s3cret>", "# (hidden)"),
-        ("# me:12/s3cret@h.example", "# (hidden)"),
-        ("# sinks: intranet/s3cret", "# sinks: (hidden)"),
-        (
-            "[events]\n# 'intranet/s3cret'\n[a]\n# see docs/a.md\n",
-            "[events]\n# '(hidden)\n[a]\n# see docs/a.md\n",
-        ),
-        (
-            "events.sinks = [  # intranet/s3cret\n]\n# see docs/a.md\n",
-            "events.sinks = [  # (hidden)\n]\n# see docs/a.md\n",
-        ),
+        ("# the sink: h/s3cret  # old", "# the sink: (hidden)"),
+        # A file name cannot be told from a host.
+        ("# see docs/a.md", "# see (hidden)"),
     ],
 )
-def test_toml_hides_a_path_after_a_host_in_a_comment(text, shown):
+def test_toml_cuts_a_comment_at_a_word_that_could_be_a_sink(text, shown):
     assert sr.toml(text) == shown
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "# .github/workflows/ and docs/a.md, 1.5/2\n",
+        "# why: #1385? it isn't 'on' / off & so on.\n",
         "# See https://h.example.\n",
         'a = "https://h.example/"\n',
-        'a = ""\nb = """"""\nc = "x\\u0041"  # note: a//b\n',
+        'a = ""\nb = """"""\nc = "x\\u0041"  # note: a / b\n',
         "level = 3\n",
     ],
 )
