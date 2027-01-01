@@ -263,6 +263,9 @@ run_stage "devcontainer post-create .codegraph link" bash "$SCRIPT_DIR/validate-
 # auto-discovery — the path the pre-commit hook takes. Exits 77 where gitleaks
 # is absent (CI does not install it; the hook is local). ~1s.
 run_stage "gitleaks config allowlist" bash "$SCRIPT_DIR/validate-gitleaks-config.sh"
+# taplo.toml's excludes (#1856). Exits 77 where taplo is absent (CI does not
+# install it). <1s.
+run_stage "taplo config excludes" bash "$SCRIPT_DIR/validate-taplo-config.sh"
 
 # Python unit tests (#1409): pytest over tests/python/ via the pinned uv path,
 # plus the runner's resolution self-tests. Measured locally ~2s with a warm uv

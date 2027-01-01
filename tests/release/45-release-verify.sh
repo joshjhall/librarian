@@ -99,11 +99,19 @@ test_release_verify_gh_absent() {
 
 test_release_verify_timeout_still_running() {
     need_jq || return 0
-    local sb out rc=0
+    local sb out rc=0 t0 took
     make_bin_sandbox sb
     gh_fixture_run "$sb" in_progress ""
-    out="$(run_verify "$sb" 2)" || rc=$?
+    # Polls fall at 0, 300 and 600, so the count pins the deadline. They would
+    # on a real clock too, so the elapsed time is what pins the fake one: it must
+    # be shorter than a single real pause (#1852).
+    t0=$SECONDS
+    out="$(RV_INTERVAL=300 run_verify "$sb" 600)" || rc=$?
+    took=$((SECONDS - t0))
     assert_exit 2 "$rc" "deadline passes mid-run → exit 2, not 1"
+    assert_equals 3 "$(command grep -c '^run ' "$sb/gh_calls")" "polls at 0s, 300s and 600s, then stops"
+    assert_true "[ $took -lt 300 ]" "ran on the fake clock, not in real time (took ${took}s)"
+    assert_contains "$out" "after 600s" "names the deadline that passed"
     assert_contains "$out" "STILL RUNNING" "says the run is still running"
     assert_contains "$out" "It has NOT failed" "distinguishes still-running from failed"
     assert_contains "$out" "gh run watch 42" "says how to keep watching"
@@ -173,7 +181,7 @@ test_release_verify_unresolvable_tag() {
 
 test_release_verify_polls_until_complete() {
     need_jq || return 0
-    local sb out rc=0
+    local sb out rc=0 t0
     make_bin_sandbox sb
     # Polling path: the run is not listed on the first poll, then appears in
     # progress, then `run view` reports it completed. Every other case starts
@@ -184,7 +192,11 @@ test_release_verify_polls_until_complete() {
     command sed 's/"status":"completed","conclusion":"success"/"status":"in_progress","conclusion":""/' \
         "$sb/ghfx/done.json" >"$sb/ghfx/run_view.1.json"
     command sed 's/^/[/; s/$/]/' "$sb/ghfx/run_view.1.json" >"$sb/ghfx/run_list.2.json"
-    out="$(run_verify "$sb" 30)" || rc=$?
+    # The one case on the real clock, so the real pause is covered too. It ends
+    # on the fixture sequence. 600s is only a limit that load cannot reach.
+    t0=$SECONDS
+    out="$(RV_CLOCK=real run_verify "$sb" 600)" || rc=$?
+    assert_true "[ $((SECONDS - t0)) -ge 2 ]" "waited the interval between polls"
     assert_exit 0 "$rc" "a run that completes on a later poll verifies"
     assert_contains "$out" "Release v9.9.9 published:" "reports the verified release"
     assert_true "grep -q '^run view 42' '$sb/gh_calls'" "switched from run list to run view once the run was found"
@@ -359,16 +371,18 @@ test_release_verify_gh_call_times_out() {
     # gh hangs on `run list` past RELEASE_VERIFY_CALL_BOUND. bounded_run returns
     # 124 and gh_call rewrites that into a readable error, which must reach the
     # deadline report. The stub would answer green after its sleep, so a bound
-    # that never fired shows up as exit 0, and as a ~10s case.
+    # that never fired shows up as exit 0, and as a ~30s case. The bound is real
+    # time, so the gap between 1s and 30s is what keeps this safe under load.
+    # A deadline of 0 allows exactly one poll.
     gh_fixture_published "$sb" 9.9.9
-    command printf '10\n' >"$sb/ghfx/run_list.sleep"
+    command printf '30\n' >"$sb/ghfx/run_list.sleep"
     t0=$SECONDS
-    out="$(RELEASE_VERIFY_CALL_BOUND=1 run_verify "$sb" 1)" || rc=$?
+    out="$(RELEASE_VERIFY_CALL_BOUND=1 run_verify "$sb" 0)" || rc=$?
     took=$((SECONDS - t0))
     assert_exit 2 "$rc" "a gh call past the bound, then the deadline → exit 2"
     assert_contains "$out" "last gh error: gh run list did not answer within 1s" "the 124 is rewritten into the reported gh error"
     assert_not_contains "$out" "Release v9.9.9 published:" "a hung gh never reads as verified"
-    assert_true "[ $took -lt 8 ]" "the bound cut the 10s call short (took ${took}s)"
+    assert_true "[ $took -lt 25 ]" "the bound cut the 30s call short (took ${took}s)"
 }
 
 test_release_verify_failed_jobs_unlistable() {

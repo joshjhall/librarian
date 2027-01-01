@@ -58,6 +58,11 @@ esac
 . "$_vp_dir/../../bounded-run.sh"
 unset _vp_dir
 
+# _vp_pause <seconds> — the wait between two polls. Its own function so a test
+# can advance a fake clock here instead of waiting (run_verify in
+# tests/lib/release-sandbox.sh, #1852).
+_vp_pause() { command sleep "$1"; }
+
 # Subshell body: the stderr temp file is cleaned up by an EXIT trap scoped to
 # this call, and every `exit` below is this function's return status.
 verify_ci_release() (
@@ -174,7 +179,7 @@ EOF
             fi
             not_verified "no release.yml run for $tag at ${sha}, created since the push, observed within ${timeout}s${last_err:+ (last gh error: $last_err)}"
         fi
-        command sleep "$interval"
+        _vp_pause "$interval"
     done
 
     if [ "$conclusion" != "success" ]; then
