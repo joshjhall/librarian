@@ -1170,7 +1170,7 @@ test_launch_print_quotes_worktree_path() {
     plant_tmux_stub "$sb"
     repo="$sb/"'my $HOME "x`id` o'\''b'
     command mkdir -p "$repo"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$repo" init -q 2>/dev/null || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${repo:?}" init -q 2>/dev/null || return 1
     run_in "$repo" "$LAUNCH" print 5
     assert_exit 0 "$RUN_RC" "print exits 0 in a repo with a metacharacter path"
     TMUX='' TMUX_TMPDIR="${SANDBOX_TMUX_DIR:-$sb/.tmux}" PATH="$sb/bin:$PATH" TMUX_STUB_ARGV_LOG="$sb/argv.log" \
@@ -1191,7 +1191,7 @@ test_launch_escapes_tmux_formats_in_worktree_path() {
     repo="$sb/"'a#Sb#{pid}##c#[d##[e#(id)#'
     want="$sb/"'a##Sb##{pid}####c#[d##[e##(id)##/.worktrees/issue-7'
     command mkdir -p "$repo"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$repo" init -q 2>/dev/null || return 1
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${repo:?}" init -q 2>/dev/null || return 1
 
     run_in "$repo" "$LAUNCH" print 7
     assert_exit 0 "$RUN_RC" "print exits 0 in a repo with # in its path"

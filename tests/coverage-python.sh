@@ -439,7 +439,7 @@ while IFS= read -r py; do
                 "$py" "$WORKDIR/ai-nonexistent-list-XYZ.txt" >/dev/null 2>&1 || true
             # Relative `plugins/`-prefixed path -> _plugins_dir_for's relative arm
             # (run cd'd into $FIXDIR so the path stays relative). (#348)
-            (cd "$FIXDIR" && run_coverage run --parallel-mode \
+            (cd "${FIXDIR:?}" && run_coverage run --parallel-mode \
                 --source="$PLUGINS_DIR" "$py" "$AICFG_REL_LIST" >/dev/null 2>&1) || true
             ;;
         */check-docs-staleness/patterns.py)
@@ -459,14 +459,14 @@ while IFS= read -r py; do
             ;;
         */check-docs-examples/patterns.py)
             # Git-rooted: cd into the sandbox so `git rev-parse` resolves there.
-            (cd "$DOCS_SB" && run_coverage run --parallel-mode \
+            (cd "${DOCS_SB:?}" && run_coverage run --parallel-mode \
                 --source="$PLUGINS_DIR" "$py" "$DOCS_SB_LIST" >/dev/null 2>&1) || true
             run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
                 "$py" "$FILE_LIST" >/dev/null 2>&1 || true
             ;;
         */check-docs-organization/patterns.py)
             # Git-rooted + min-files/depth boundaries driven via env.
-            (cd "$DOCS_SB" && CHECK_ORG_MIN_FILES=3 CHECK_ORG_README_DEPTH=2 \
+            (cd "${DOCS_SB:?}" && CHECK_ORG_MIN_FILES=3 CHECK_ORG_README_DEPTH=2 \
                 run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
                 "$py" "$DOCS_SB_LIST" >/dev/null 2>&1) || true
             run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
@@ -545,20 +545,20 @@ fi
 for docs_port in check-docs-examples check-docs-organization; do
     dp="$PLUGINS_DIR/review-audit/skills/$docs_port/patterns.py"
     [ -f "$dp" ] || continue
-    (cd "$DOCS_SB" && PATH="" "$@" run --parallel-mode \
+    (cd "${DOCS_SB:?}" && PATH="" "$@" run --parallel-mode \
         --source="$PLUGINS_DIR" "$dp" "$DOCS_SB_LIST" >/dev/null 2>&1) || true
 done
 set --
 
 # check-docs-examples reads .md content in scan_file — an unreadable .md that
 # passes isfile() drives its per-file OSError arm (run inside the sandbox).
-(cd "$DOCS_SB" &&
+(cd "${DOCS_SB:?}" &&
     run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
         "$PLUGINS_DIR/review-audit/skills/check-docs-examples/patterns.py" \
         "$DOCS_UNREAD_LIST" >/dev/null 2>&1) || true
 
 # organization: root-level path skip, ghost-subdir skip, and listdir-OSError arm.
-(cd "$DOCS_SB" && CHECK_ORG_MIN_FILES=3 \
+(cd "${DOCS_SB:?}" && CHECK_ORG_MIN_FILES=3 \
     run_coverage run --parallel-mode --source="$PLUGINS_DIR" \
     "$PLUGINS_DIR/review-audit/skills/check-docs-organization/patterns.py" \
     "$DOCS_ORG_EDGE_LIST" >/dev/null 2>&1) || true

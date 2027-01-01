@@ -22,3 +22,7 @@ run_stage "Pre-scan bash<->python differential" bash "$SCRIPT_DIR/validate-presc
 run_stage "Shellcheck (bundled shell scripts)" bash "$SCRIPT_DIR/lint-shellcheck.sh"
 run_stage "Shellcheck gate: several files at once" bash "$SCRIPT_DIR/validate-shellcheck-gate.sh"
 run_stage "Lint-gate integrity (resolution + skip reporting)" bash "$SCRIPT_DIR/validate-lint-gates.sh"
+
+# No test command can run in the real checkout through an empty sandbox path
+# (#1926): a source scan, plus the harness's `cd` guard and git transport limit. ~1s.
+run_stage "Sandbox paths refuse to be empty" bash "$SCRIPT_DIR/lint-sandbox-entry.sh"

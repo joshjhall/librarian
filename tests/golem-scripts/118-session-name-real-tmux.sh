@@ -187,7 +187,7 @@ test_session_real_tmux_hash_in_repo_path_opens_worktree() {
         repo="$sb/$name"
         want="$repo/.worktrees/issue-7"
         command mkdir -p "$repo"
-        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$repo" init -q 2>/dev/null || return 1
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${repo:?}" init -q 2>/dev/null || return 1
         sess="$(sb_session "$repo" 7)"
 
         _rt_launch_real "$repo" 7 "$sb/.tmux"

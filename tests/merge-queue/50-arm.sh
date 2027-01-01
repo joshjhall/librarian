@@ -120,7 +120,7 @@ test_arm_reads_back_and_rearms_once() {
 test_arm_refuses_a_human_merge_path() {
     local out rc=0 head p
     arm_repo 'schema_version = 1\n[review]\nhuman_merge_paths = ["/gate.sh"]\n'
-    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    head="$(command git -C "${ARM_REPO:?}" rev-parse HEAD)"
     for p in github gitlab; do
         reset_logs
         arm_states armed
@@ -179,8 +179,8 @@ test_arm_refuses_a_human_merge_path() {
 test_arm_refuses_a_closing_keyword() {
     local out rc head want
     arm_repo 'schema_version = 1\n[merge]\nclosing_keywords = "forbid"\n'
-    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Closes #12'
-    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    command git -C "${ARM_REPO:?}" commit -q --amend -m 'change' -m 'Closes #12'
+    head="$(command git -C "${ARM_REPO:?}" rev-parse HEAD)"
     reset_logs
     printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
     arm_states armed
@@ -212,8 +212,8 @@ test_arm_refuses_a_closing_keyword() {
     assert_contains "$(command cat "$SB/arm.err")" "may have closed an issue" "but the caller is told"
     assert_contains "$out" "hit=commit ${head:0:12}: Closes #12" "and by what"
 
-    command git -C "$ARM_REPO" commit -q --amend -m 'change' -m 'Refs #12'
-    head="$(command git -C "$ARM_REPO" rev-parse HEAD)"
+    command git -C "${ARM_REPO:?}" commit -q --amend -m 'change' -m 'Refs #12'
+    head="$(command git -C "${ARM_REPO:?}" rev-parse HEAD)"
     reset_logs
     printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"
     arm_states armed
@@ -233,7 +233,7 @@ test_arm_refuses_a_closing_keyword() {
 
     # The base has all of the branch, so there is no commit to check. That is fine only
     # when the PR has merged.
-    command git -C "$ARM_REPO" update-ref refs/remotes/origin/main HEAD
+    command git -C "${ARM_REPO:?}" update-ref refs/remotes/origin/main HEAD
     for want in "merged 0 merged" "unarmed 3 "; do
         reset_logs
         printf '{"title":"t","body":"","closingIssuesReferences":[]}\n' >"$SB/gh_pr_json"

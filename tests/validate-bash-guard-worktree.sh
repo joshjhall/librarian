@@ -86,17 +86,17 @@ git_clean() {
 
 MAIN_DIR="$FIXTURE/repo"
 command mkdir -p "$MAIN_DIR"
-git_clean -C "$MAIN_DIR" init -q
-git_clean -C "$MAIN_DIR" config user.email "test@example.com"
-git_clean -C "$MAIN_DIR" config user.name "Test"
+git_clean -C "${MAIN_DIR:?}" init -q
+git_clean -C "${MAIN_DIR:?}" config user.email "test@example.com"
+git_clean -C "${MAIN_DIR:?}" config user.name "Test"
 printf 'seed\n' >"$MAIN_DIR/seed.txt"
-git_clean -C "$MAIN_DIR" add seed.txt
-git_clean -C "$MAIN_DIR" -c commit.gpgsign=false commit -qm seed
+git_clean -C "${MAIN_DIR:?}" add seed.txt
+git_clean -C "${MAIN_DIR:?}" -c commit.gpgsign=false commit -qm seed
 
 WT_DIR="$MAIN_DIR/.worktrees/issue-1"
 WT2_DIR="$MAIN_DIR/.worktrees/issue-2"
-git_clean -C "$MAIN_DIR" worktree add -q -b feature/issue-1 "$WT_DIR" >/dev/null 2>&1
-git_clean -C "$MAIN_DIR" worktree add -q -b feature/issue-2 "$WT2_DIR" >/dev/null 2>&1
+git_clean -C "${MAIN_DIR:?}" worktree add -q -b feature/issue-1 "$WT_DIR" >/dev/null 2>&1
+git_clean -C "${MAIN_DIR:?}" worktree add -q -b feature/issue-2 "$WT2_DIR" >/dev/null 2>&1
 
 # Canonicalize (mktemp under /tmp may be a symlink to /private/tmp on macOS); the
 # hook resolves roots with `cd … && pwd`, so compare against the same.
@@ -272,13 +272,13 @@ test_deny_tilde_path_to_worktree() {
         skip_test "could not create a sandbox under HOME"
         return 0
     }
-    git_clean -C "$sb" init -q
-    git_clean -C "$sb" config user.email "test@example.com"
-    git_clean -C "$sb" config user.name "Test"
+    git_clean -C "${sb:?}" init -q
+    git_clean -C "${sb:?}" config user.email "test@example.com"
+    git_clean -C "${sb:?}" config user.name "Test"
     printf 'x\n' >"$sb/f"
-    git_clean -C "$sb" add f
-    git_clean -C "$sb" -c commit.gpgsign=false commit -qm s
-    git_clean -C "$sb" worktree add -q -b tilde-wt "$sb/wt" >/dev/null 2>&1
+    git_clean -C "${sb:?}" add f
+    git_clean -C "${sb:?}" -c commit.gpgsign=false commit -qm s
+    git_clean -C "${sb:?}" worktree add -q -b tilde-wt "$sb/wt" >/dev/null 2>&1
     rel="${sb#"$HOME"/}"
 
     # Control: the ABSOLUTE path to this worktree must deny. Without it a `~`
@@ -391,11 +391,11 @@ test_deny_repeated_dashC_chains() {
     # never exercising the historically-real failure: denying by NAMING an
     # unrelated but real worktree (#662 review cycle 3 caught exactly this
     # incomplete fixture).
-    git_clean -C "$MAIN_DIR" worktree add -q -b chain-real "$MAIN_DIR/a/b" >/dev/null 2>&1 || {
+    git_clean -C "${MAIN_DIR:?}" worktree add -q -b chain-real "$MAIN_DIR/a/b" >/dev/null 2>&1 || {
         skip_test "could not build the chained-C fixture (a/b)"
         return 0
     }
-    git_clean -C "$MAIN_DIR" worktree add -q -b chain-decoy "$MAIN_DIR/b" >/dev/null 2>&1 || {
+    git_clean -C "${MAIN_DIR:?}" worktree add -q -b chain-decoy "$MAIN_DIR/b" >/dev/null 2>&1 || {
         skip_test "could not build the chained-C decoy (b)"
         return 0
     }
@@ -422,7 +422,7 @@ test_failopen_chain_poisoned_by_later_var() {
     # the chain accumulated from an earlier LITERAL operand decided about a tree
     # the command may never touch — a wrong-tree DENY here (it named `a/b`).
     # The whole invocation must fall back to the cwd-only fail-open path.
-    run_guard "$MAIN_DIR" 'git -C a/b -C "$var" reset --hard'
+    run_guard "$MAIN_DIR" 'git -C a/b -C "$var" reset --hard' # lint-allow-unguarded-sandbox: text for the guard to classify, never run
     assert_equals "allow" "$(decision "$GUARD_OUT")" \
         "an unresolvable LATER \`-C\` poisons the whole chain (fail-open, not a stale wrong-tree deny)"
 }
@@ -435,7 +435,7 @@ test_failopen_chain_poisoned_by_earlier_var() {
     # successful capture rather than merely be set by the last one), and an
     # off-by-one that only poisoned on the final operand would pass the sibling
     # test while failing this one (#662 review cycle 4).
-    run_guard "$MAIN_DIR" 'git -C "$var" -C .worktrees/issue-1 reset --hard'
+    run_guard "$MAIN_DIR" 'git -C "${var:?}" -C .worktrees/issue-1 reset --hard'
     assert_equals "allow" "$(decision "$GUARD_OUT")" \
         "an unresolvable EARLIER \`-C\` still poisons the chain (flag survives a later literal)"
 }
@@ -482,13 +482,13 @@ test_deny_tilde_mid_chain() {
         skip_test "could not create a sandbox under HOME"
         return 0
     }
-    git_clean -C "$sb" init -q
-    git_clean -C "$sb" config user.email "test@example.com"
-    git_clean -C "$sb" config user.name "Test"
+    git_clean -C "${sb:?}" init -q
+    git_clean -C "${sb:?}" config user.email "test@example.com"
+    git_clean -C "${sb:?}" config user.name "Test"
     printf 'x\n' >"$sb/f"
-    git_clean -C "$sb" add f
-    git_clean -C "$sb" -c commit.gpgsign=false commit -qm s
-    git_clean -C "$sb" worktree add -q -b midchain-wt "$sb/wt" >/dev/null 2>&1
+    git_clean -C "${sb:?}" add f
+    git_clean -C "${sb:?}" -c commit.gpgsign=false commit -qm s
+    git_clean -C "${sb:?}" worktree add -q -b midchain-wt "$sb/wt" >/dev/null 2>&1
     rel="${sb#"$HOME"/}"
 
     run_guard "$MAIN_DIR" "git -C a -C ~/$rel/wt reset --hard"
@@ -657,7 +657,7 @@ test_failopen_unresolvable_dashC_var() {
     # The `-C` side of the same gap — pinned separately because `-C` and `cd`
     # capture through DIFFERENT code paths (the git global-option scanner vs the
     # segment-head case), so a fix to one does not imply the other.
-    assert_decision "$MAIN_DIR" 'wt=/x; git -C "$wt" reset --hard' allow \
+    assert_decision "$MAIN_DIR" 'wt=/x; git -C "${wt:?}" reset --hard' allow \
         "an unresolvable \`-C \$var\` falls back to cwd (documented gap, allow)"
 }
 test_failopen_unresolvable_dashC_cmdsubst() {
@@ -681,13 +681,13 @@ test_failopen_tilde_user_form() {
 test_worktree_rm_still_works() {
     local sb="$FIXTURE/rmrepo"
     command mkdir -p "$sb"
-    git_clean -C "$sb" init -q
-    git_clean -C "$sb" config user.email "test@example.com"
-    git_clean -C "$sb" config user.name "Test"
+    git_clean -C "${sb:?}" init -q
+    git_clean -C "${sb:?}" config user.email "test@example.com"
+    git_clean -C "${sb:?}" config user.name "Test"
     printf 'a\n' >"$sb/a"
-    git_clean -C "$sb" add a
-    git_clean -C "$sb" -c commit.gpgsign=false commit -qm a
-    git_clean -C "$sb" worktree add -q -b feature/issue-77 "$sb/.worktrees/issue-77" >/dev/null 2>&1
+    git_clean -C "${sb:?}" add a
+    git_clean -C "${sb:?}" -c commit.gpgsign=false commit -qm a
+    git_clean -C "${sb:?}" worktree add -q -b feature/issue-77 "$sb/.worktrees/issue-77" >/dev/null 2>&1
 
     local out rc=0
     out="$(cd "$sb" &&
@@ -700,7 +700,7 @@ test_worktree_rm_still_works() {
     assert_equals "0" "$rc" "worktree-rm.sh exits 0 (teardown path still works, AC#4)"
     assert_true "[ ! -e \"$sb/.worktrees/issue-77\" ]" "worktree-rm.sh removed the worktree"
     local br
-    br="$(git_clean -C "$sb" branch --list feature/issue-77)"
+    br="$(git_clean -C "${sb:?}" branch --list feature/issue-77)"
     assert_output_empty "$br" "worktree-rm.sh deleted the branch"
     assert_contains "$out" "removed worktree" "worktree-rm.sh reported the removal"
 
@@ -954,19 +954,19 @@ test_failopen_worktree_remove_space_in_path() {
     # way unnoticed.
     local sb="$FIXTURE/spacerepo"
     command mkdir -p "$sb"
-    git_clean -C "$sb" init -q
-    git_clean -C "$sb" config user.email "test@example.com"
-    git_clean -C "$sb" config user.name "Test"
+    git_clean -C "${sb:?}" init -q
+    git_clean -C "${sb:?}" config user.email "test@example.com"
+    git_clean -C "${sb:?}" config user.name "Test"
     printf 'x\n' >"$sb/f"
-    git_clean -C "$sb" add f
-    git_clean -C "$sb" -c commit.gpgsign=false commit -qm s
-    git_clean -C "$sb" worktree add -q -b spacewt "$sb/my wt" >/dev/null 2>&1
+    git_clean -C "${sb:?}" add f
+    git_clean -C "${sb:?}" -c commit.gpgsign=false commit -qm s
+    git_clean -C "${sb:?}" worktree add -q -b spacewt "$sb/my wt" >/dev/null 2>&1
     local sbc
     sbc="$(cd "$sb" && pwd)"
 
     # Control FIRST: the same worktree via a space-free path must DENY, so an
     # allow below is attributable to the space and not to a broken sandbox.
-    git_clean -C "$sb" worktree add -q -b nospacewt "$sb/nospace" >/dev/null 2>&1
+    git_clean -C "${sb:?}" worktree add -q -b nospacewt "$sb/nospace" >/dev/null 2>&1
     assert_decision "$sbc" "git worktree remove --force $sbc/nospace" deny \
         "control: a space-FREE path in the same repo DENIES"
     assert_decision "$sbc" "git worktree remove --force \"$sbc/my wt\"" allow \

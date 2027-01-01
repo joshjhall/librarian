@@ -68,12 +68,12 @@ g() {
 # mk_repo <dir> <content>: one seed commit, then one commit changing f.txt.
 mk_repo() {
     command mkdir -p "$1"
-    g -C "$1" init -q
+    g -C "${1:?}" init -q
     command printf 'seed %s\n' "$2" >"$1/f.txt"
-    g -C "$1" add f.txt
-    g -C "$1" commit -qm seed
+    g -C "${1:?}" add f.txt
+    g -C "${1:?}" commit -qm seed
     command printf 'changed %s\n' "$2" >"$1/f.txt"
-    g -C "$1" commit -qam change
+    g -C "${1:?}" commit -qam change
 }
 REPO_A="$SANDBOX/a/proj"
 REPO_B="$SANDBOX/b/proj"
@@ -521,7 +521,7 @@ test_two_repos_never_share_an_issue() {
 # #1472: the writer runs in a linked worktree, the remover in the main checkout.
 test_a_worktree_and_its_main_checkout_agree() {
     local d wt="$REPO_A/.worktrees/issue-91"
-    g -C "$REPO_A" worktree add -q "$wt" -b w91 2>/dev/null
+    g -C "${REPO_A:?}" worktree add -q "$wt" -b w91 2>/dev/null
     command mkdir -p "$wt/sub"
     RS_CWD="$wt/sub" rs bash "$RS" init --issue 91
     d="$(val dir "$OUT")"
@@ -534,7 +534,7 @@ test_a_worktree_and_its_main_checkout_agree() {
     # From a submodule of that worktree, repo_root answers the WORKTREE, not the
     # main checkout. A gitlink in the index is all git needs to see a submodule.
     mk_repo "$wt/sm" sm
-    g -C "$wt" add sm 2>/dev/null
+    g -C "${wt:?}" add sm 2>/dev/null
     RS_CWD="$wt/sm" rs bash "$RS" init --issue 91
     assert_equals "$BASE_A/solo-91" "$(val dir "$OUT")" \
         "a submodule of a linked worktree keys by the main checkout"
@@ -570,7 +570,7 @@ test_convergence_reads_both_cycles_from_the_keyed_dir() {
 legacy() {
     command mkdir -p "$LEGACY/$1"
     command printf 'x\n' >"$LEGACY/$1/cycle1.json"
-    [ "$2" = "-" ] || g -C "$2" diff HEAD~1 HEAD >"$LEGACY/$1/diff.txt"
+    [ "$2" = "-" ] || g -C "${2:?}" diff HEAD~1 HEAD >"$LEGACY/$1/diff.txt"
 }
 
 test_remove_takes_a_legacy_dir_only_on_proof() {
@@ -587,7 +587,7 @@ test_remove_takes_a_legacy_dir_only_on_proof() {
 
     # One foreign blob among our own is still foreign.
     legacy golem-94 "$REPO_A"
-    g -C "$REPO_B" diff HEAD~1 HEAD >>"$LEGACY/golem-94/diff.txt"
+    g -C "${REPO_B:?}" diff HEAD~1 HEAD >>"$LEGACY/golem-94/diff.txt"
     legacy solo-94 -
     rs bash "$RS" remove --issue 94
     assert_true "[ -d '$LEGACY/golem-94' ]" "a partly foreign diff proves nothing"
@@ -597,10 +597,10 @@ test_remove_takes_a_legacy_dir_only_on_proof() {
 
     # The empty blob exists in every repo; and an indented `index` line is file
     # CONTENT, not a header. Neither is evidence.
-    empty="$(g -C "$REPO_A" hash-object -w -t blob /dev/null)"
+    empty="$(g -C "${REPO_A:?}" hash-object -w -t blob /dev/null)"
     legacy golem-95 -
     command printf 'index 0000000..%s\n index %s\n' "$empty" \
-        "$(g -C "$REPO_A" rev-parse --short HEAD~1:f.txt)..$(g -C "$REPO_A" rev-parse --short HEAD:f.txt)" \
+        "$(g -C "${REPO_A:?}" rev-parse --short HEAD~1:f.txt)..$(g -C "${REPO_A:?}" rev-parse --short HEAD:f.txt)" \
         >"$LEGACY/golem-95/diff.txt"
     rs bash "$RS" remove --issue 95
     assert_contains "$OUT" "nothing in it proves" "an empty blob or a content line is not proof"
@@ -621,12 +621,12 @@ test_remove_takes_a_legacy_dir_only_on_proof() {
 test_remove_spares_a_clones_legacy_dir() {
     local clone="$SANDBOX/clone" old new id
     g clone -q "$REPO_A" "$clone"
-    g -C "$clone" reset -q --hard HEAD~1
+    g -C "${clone:?}" reset -q --hard HEAD~1
     command printf 'divergent\n' >"$clone/f.txt"
-    g -C "$clone" commit -qam divergent
+    g -C "${clone:?}" commit -qam divergent
     legacy golem-98 "$clone"
-    old="$(g -C "$REPO_A" rev-parse --short HEAD~1:f.txt)"
-    new="$(g -C "$REPO_A" rev-parse --short HEAD:f.txt)"
+    old="$(g -C "${REPO_A:?}" rev-parse --short HEAD~1:f.txt)"
+    new="$(g -C "${REPO_A:?}" rev-parse --short HEAD:f.txt)"
     assert_contains "$(command cat "$LEGACY/golem-98/diff.txt")" "index $old.." \
         "the fixture's old-side blob is one repo A has"
     legacy solo-98 -
@@ -648,7 +648,7 @@ test_remove_spares_a_clones_legacy_dir() {
         assert_true "[ -d '$LEGACY/golem-99' ]" "the dir survives id '$id'"
     done
     # A linked diff.txt is not this dir's own evidence.
-    g -C "$REPO_A" diff HEAD~1 HEAD >"$SANDBOX/owned.diff"
+    g -C "${REPO_A:?}" diff HEAD~1 HEAD >"$SANDBOX/owned.diff"
     command rm -f "$LEGACY/golem-99/diff.txt"
     command ln -s "$SANDBOX/owned.diff" "$LEGACY/golem-99/diff.txt"
     rs bash "$RS" remove --issue 99
@@ -667,13 +667,13 @@ test_remove_ignores_submodule_entries_in_a_legacy_diff() {
     legacy golem-100 -
     {
         command printf '%s\n%s\n%s\n' "$bump" "$add" "$del"
-        g -C "$REPO_A" diff HEAD~1 HEAD
+        g -C "${REPO_A:?}" diff HEAD~1 HEAD
     } >"$LEGACY/golem-100/diff.txt"
     # The same entries before a foreign diff must not hide it.
     legacy solo-100 -
     {
         command printf '%s\n%s\n%s\n' "$bump" "$add" "$del"
-        g -C "$REPO_B" diff HEAD~1 HEAD
+        g -C "${REPO_B:?}" diff HEAD~1 HEAD
     } >"$LEGACY/solo-100/diff.txt"
     rs bash "$RS" remove --issue 100
     assert_contains "$OUT" "removed=$LEGACY/golem-100" "submodule entries do not make our diff foreign"
@@ -706,17 +706,17 @@ test_legacy_ownership_reads_only_the_named_repo() {
     # A partial clone fetches a missing blob when asked for its full id. Its
     # remote holds these; the clone itself must not count as holding them.
     local partial="$SANDBOX/partial" new
-    g -C "$REPO_A" config uploadpack.allowFilter true
-    g -C "$REPO_A" config uploadpack.allowAnySHA1InWant true
+    g -C "${REPO_A:?}" config uploadpack.allowFilter true
+    g -C "${REPO_A:?}" config uploadpack.allowAnySHA1InWant true
     g clone -q --no-checkout --filter=blob:none "file://$REPO_A" "$partial"
     legacy golem-104 -
-    g -C "$REPO_A" diff --full-index HEAD~1 HEAD >"$LEGACY/golem-104/diff.txt"
+    g -C "${REPO_A:?}" diff --full-index HEAD~1 HEAD >"$LEGACY/golem-104/diff.txt"
     rs bash "$RS" remove --issue 104 --root "$partial"
     assert_contains "$OUT" "refusing to remove $LEGACY/golem-104: it is a legacy unqualified dir holding another repo's diff" \
         "blobs only the promisor remote has are not this clone's"
     assert_true "[ -d '$LEGACY/golem-104' ]" "the dir survives a partial clone's teardown"
     # Control: without the guard the same query does fetch the blob.
-    new="$(g -C "$REPO_A" rev-parse HEAD:f.txt)"
+    new="$(g -C "${REPO_A:?}" rev-parse HEAD:f.txt)"
     assert_true "g -C '$partial' cat-file -e '$new^{blob}'" "the fixture can lazy-fetch"
 }
 

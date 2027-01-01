@@ -26,7 +26,7 @@ export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 CLAUDE_CONFI
 command printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' >"$GIT_CONFIG_GLOBAL"
 
 REPO="$SANDBOX/repo"
-g() { command git -C "$REPO" "$@"; }
+g() { command git -C "${REPO:?}" "$@"; }
 
 # base TOML [FILE…] — a new repo whose origin/main holds TOML (printf %b) and the files.
 base() {

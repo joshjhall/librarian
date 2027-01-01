@@ -254,7 +254,7 @@ run_install_step() {
     if [ "$tool" = typos ]; then
         command printf '#!/usr/bin/env sh\necho typos-cli %s\n' "$3" >"$LH/typos"
         command chmod +x "$LH/typos"
-        command tar -czf "$LH/asset" -C "$LH" ./typos
+        command tar -czf "$LH/asset" -C "${LH:?}" ./typos
     fi
     command printf '%s=9.8.7\n' "$tool" >"$LH/versions"
     command printf '%s-x86_64 %s\n' "$tool" "${2:-$(command sha256sum "$LH/asset" | command cut -d' ' -f1)}" >"$LH/sha"

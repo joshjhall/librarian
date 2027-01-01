@@ -127,21 +127,21 @@ test_redirected_root_fails_open_loudly() {
         skip_test "redirect fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" init -q 2>/dev/null || {
+    git_clean -C "${poisoned:?}" init -q 2>/dev/null || {
         skip_test "redirect fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" config user.email "test@example.com"
-    git_clean -C "$poisoned" config user.name "Test"
+    git_clean -C "${poisoned:?}" config user.email "test@example.com"
+    git_clean -C "${poisoned:?}" config user.name "Test"
     printf 'x\n' >"$poisoned/f"
-    git_clean -C "$poisoned" add f 2>/dev/null
-    git_clean -C "$poisoned" -c commit.gpgsign=false commit -qm s 2>/dev/null
-    git_clean -C "$poisoned" worktree add -q -b feature/issue-61 \
+    git_clean -C "${poisoned:?}" add f 2>/dev/null
+    git_clean -C "${poisoned:?}" -c commit.gpgsign=false commit -qm s 2>/dev/null
+    git_clean -C "${poisoned:?}" worktree add -q -b feature/issue-61 \
         "$poisoned/.worktrees/issue-61" >/dev/null 2>&1 || {
         skip_test "redirect fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" worktree add -q -b feature/issue-62 \
+    git_clean -C "${poisoned:?}" worktree add -q -b feature/issue-62 \
         "$poisoned/.worktrees/issue-62" >/dev/null 2>&1 || {
         skip_test "redirect fixture unavailable"
         return 0
@@ -152,18 +152,18 @@ test_redirected_root_fails_open_loudly() {
     ppeer="$pmain/.worktrees/issue-62"
 
     # Remove the trustworthy pointer so the poisonable fallback is what runs...
-    gd="$(git_clean -C "$pwt" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    gd="$(git_clean -C "${pwt:?}" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
     [ -n "$gd" ] && [ -f "$gd/gitdir" ] || {
         skip_test "no gitdir pointer to remove in this git"
         return 0
     }
     command rm -f "$gd/gitdir"
     # ...then redirect it somewhere that does NOT contain cwd.
-    git_clean -C "$pwt" config extensions.worktreeConfig true 2>/dev/null || {
+    git_clean -C "${pwt:?}" config extensions.worktreeConfig true 2>/dev/null || {
         skip_test "worktreeConfig unsupported in this git"
         return 0
     }
-    git_clean -C "$pwt" config --worktree core.worktree "$pmain/elsewhere" 2>/dev/null || {
+    git_clean -C "${pwt:?}" config --worktree core.worktree "$pmain/elsewhere" 2>/dev/null || {
         skip_test "per-worktree config unsupported in this git"
         return 0
     }
@@ -171,7 +171,7 @@ test_redirected_root_fails_open_loudly() {
     # ARM CHECK — without a real redirect the guard would deny for the ordinary
     # reason and this case would assert nothing.
     local top
-    top="$(git_clean -C "$pwt" rev-parse --show-toplevel 2>/dev/null || true)"
+    top="$(git_clean -C "${pwt:?}" rev-parse --show-toplevel 2>/dev/null || true)"
     if [ "$top" != "$pmain/elsewhere" ]; then
         skip_test "core.worktree redirect did not take here"
         return 0

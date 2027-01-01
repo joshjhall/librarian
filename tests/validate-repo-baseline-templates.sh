@@ -405,31 +405,31 @@ test_rendered_ci_pins() {
 commit_repo() {
     local d="$1" o="$1.origin" b
     sgit init -q -b main "$o"
-    sgit -C "$o" config user.email t@example.com
-    sgit -C "$o" config user.name t
-    sgit -C "$o" config commit.gpgsign false
+    sgit -C "${o:?}" config user.email t@example.com
+    sgit -C "${o:?}" config user.name t
+    sgit -C "${o:?}" config commit.gpgsign false
     command cp "$TEMPLATES/core/conform.yaml.tmpl" "$o/.conform.yaml"
-    sgit -C "$o" add -A
-    sgit -C "$o" commit -q -m "chore: base"
-    sgit -C "$o" checkout -q -b clean
-    sgit -C "$o" commit -q --allow-empty -m "feat: clean change"
-    sgit -C "$o" checkout -q -b topic main
-    sgit -C "$o" commit -q --allow-empty -m "forgot the hooks"
-    sgit -C "$o" commit -q --allow-empty -m "fix: good tip"
-    sgit -C "$o" checkout -q -b stacked
-    sgit -C "$o" commit -q --allow-empty -m "feat: stacked change"
-    sgit -C "$o" checkout -q -b merged main
-    sgit -C "$o" commit -q --allow-empty -m "feat: before the merge"
-    sgit -C "$o" merge -q --no-ff -m "Merge branch 'clean' into merged" clean
-    sgit -C "$o" checkout -q main
-    sgit -C "$o" commit -q --allow-empty -m "unrelated base commit"
+    sgit -C "${o:?}" add -A
+    sgit -C "${o:?}" commit -q -m "chore: base"
+    sgit -C "${o:?}" checkout -q -b clean
+    sgit -C "${o:?}" commit -q --allow-empty -m "feat: clean change"
+    sgit -C "${o:?}" checkout -q -b topic main
+    sgit -C "${o:?}" commit -q --allow-empty -m "forgot the hooks"
+    sgit -C "${o:?}" commit -q --allow-empty -m "fix: good tip"
+    sgit -C "${o:?}" checkout -q -b stacked
+    sgit -C "${o:?}" commit -q --allow-empty -m "feat: stacked change"
+    sgit -C "${o:?}" checkout -q -b merged main
+    sgit -C "${o:?}" commit -q --allow-empty -m "feat: before the merge"
+    sgit -C "${o:?}" merge -q --no-ff -m "Merge branch 'clean' into merged" clean
+    sgit -C "${o:?}" checkout -q main
+    sgit -C "${o:?}" commit -q --allow-empty -m "unrelated base commit"
     sgit clone -q "$o" "$d"
-    sgit -C "$d" config user.email t@example.com
-    sgit -C "$d" config user.name t
-    sgit -C "$d" config commit.gpgsign false
+    sgit -C "${d:?}" config user.email t@example.com
+    sgit -C "${d:?}" config user.name t
+    sgit -C "${d:?}" config commit.gpgsign false
     for b in clean topic merged; do
-        sgit -C "$d" checkout -q -b "merge-$b" origin/main
-        sgit -C "$d" merge -q --no-ff -m "Merge $b into main" "origin/$b"
+        sgit -C "${d:?}" checkout -q -b "merge-$b" origin/main
+        sgit -C "${d:?}" merge -q --no-ff -m "Merge $b into main" "origin/$b"
     done
 }
 
@@ -441,7 +441,7 @@ run_commit_step() {
     local repo="$1" at="$2" body="$3" rc=0 path="$WORKDIR/stub-conform:$PATH"
     shift 3
     [ "${CONFORM_REAL:-0}" = 1 ] && path="$PATH"
-    sgit -C "$repo" checkout -q --detach "$at"
+    sgit -C "${repo:?}" checkout -q --detach "$at"
     (cd "$repo" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" -uBASH_ENV \
         -uCI_MERGE_REQUEST_DIFF_BASE_SHA -uCI_MERGE_REQUEST_SOURCE_BRANCH_SHA \
         PATH="$path" "$@" bash -eo pipefail -c "$body") >"$WORKDIR/commit-step.log" 2>&1 || rc=$?
@@ -454,9 +454,9 @@ commit_step_cases() {
     for b in clean topic merged; do
         want=1
         [ "$b" = clean ] && want=0
-        tip="$(sgit -C "$d" rev-parse "origin/$b")"
-        merge="$(sgit -C "$d" rev-parse "merge-$b")"
-        base="$(sgit -C "$d" merge-base origin/main "$tip")"
+        tip="$(sgit -C "${d:?}" rev-parse "origin/$b")"
+        merge="$(sgit -C "${d:?}" rev-parse "merge-$b")"
+        base="$(sgit -C "${d:?}" merge-base origin/main "$tip")"
         assert_equals "$want" "$(run_commit_step "$d" "$merge" "$gh")" \
             "$label: GitHub PR, $b branch"
         assert_equals "$want" "$(run_commit_step "$d" "$tip" "$gl" CI_COMMIT_SHA="$tip" \
@@ -468,14 +468,14 @@ commit_step_cases() {
     done
 
     # An MR into a non-default branch: only the MR's own base excludes topic's bad commit.
-    base="$(sgit -C "$d" rev-parse origin/topic)"
-    tip="$(sgit -C "$d" rev-parse origin/stacked)"
+    base="$(sgit -C "${d:?}" rev-parse origin/topic)"
+    tip="$(sgit -C "${d:?}" rev-parse origin/stacked)"
     assert_equals 0 "$(run_commit_step "$d" "$tip" "$gl" CI_COMMIT_SHA="$tip" \
         CI_MERGE_REQUEST_DIFF_BASE_SHA="$base")" "$label: GitLab honors the MR's own base"
 
     # A protected branch or a tag keeps its merge commits for good, so a check
     # there could never go green again.
-    tip="$(sgit -C "$d" rev-parse origin/merged)"
+    tip="$(sgit -C "${d:?}" rev-parse origin/merged)"
     assert_equals 0 "$(run_commit_step "$d" "$tip" "$gl" CI_COMMIT_SHA="$tip")" \
         "$label: GitLab does not re-check history outside an MR pipeline"
     assert_contains "$(command cat "$WORKDIR/commit-step.log")" "merge request pipelines only" "$label: ...and says so"
@@ -895,9 +895,9 @@ test_live_hooks_pass() {
     local repo="$WORKDIR/live" rc
     command mkdir -p "$repo"
     sgit init -q -b main "$repo"
-    sgit -C "$repo" config user.email t@example.com
-    sgit -C "$repo" config user.name t
-    sgit -C "$repo" config commit.gpgsign false
+    sgit -C "${repo:?}" config user.email t@example.com
+    sgit -C "${repo:?}" config user.name t
+    sgit -C "${repo:?}" config commit.gpgsign false
     render_to "$repo" --slices shell,python --ci github,gitlab >/dev/null
     command mkdir -p "$repo/bin" "$repo/tests"
     command printf '#!/usr/bin/env bash\nset -euo pipefail\necho "hello ${1:-world}"\n' >"$repo/bin/hello.sh"
@@ -908,11 +908,11 @@ test_live_hooks_pass() {
     command printf '# Sample\n\nA sample repo.\n' >"$repo/README.md"
 
     (cd "$repo" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" lefthook install >/dev/null 2>&1)
-    sgit -C "$repo" add -A
+    sgit -C "${repo:?}" add -A
     rc=0
     (cd "$repo" && sgit commit -q -m "feat: initial scaffold" >"$WORKDIR/live-commit.log" 2>&1) || rc=$?
     assert_equals "0" "$rc" "A clean shell+python render commits through its pre-commit and commit-msg hooks"
-    assert_equals "" "$(sgit -C "$repo" status --porcelain)" "The commit hooks leave the tree clean (no formatter rewrites)"
+    assert_equals "" "$(sgit -C "${repo:?}" status --porcelain)" "The commit hooks leave the tree clean (no formatter rewrites)"
     rc=0
     (cd "$repo" && /usr/bin/env "${GIT_SCRUB[@]/#/-u}" lefthook run pre-push >"$WORKDIR/live-push.log" 2>&1) || rc=$?
     assert_equals "0" "$rc" "The rendered pre-push hook passes"
@@ -928,7 +928,7 @@ test_live_hooks_pass() {
     # Negative control: the same hooks must REJECT a lint error, or the green
     # above proves only that nothing ran.
     command printf 'import os\n' >"$repo/bin/bad.py"
-    sgit -C "$repo" add bin/bad.py
+    sgit -C "${repo:?}" add bin/bad.py
     rc=0
     (cd "$repo" && sgit commit -q -m "feat: add unused import" >/dev/null 2>&1) || rc=$?
     assert_true "[ \"$rc\" -ne 0 ]" "The rendered pre-commit hook rejects a ruff finding"

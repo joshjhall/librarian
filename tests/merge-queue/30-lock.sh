@@ -175,8 +175,8 @@ test_worktrees_share_one_lock() {
     r="$SB/wtrepo"
     command rm -rf "$r"
     git init -q "$r"
-    git -C "$r" commit -q --allow-empty -m root
-    git -C "$r" worktree add -q "$r/.worktrees/issue-9" -b feature/issue-9
+    git -C "${r:?}" commit -q --allow-empty -m root
+    git -C "${r:?}" worktree add -q "$r/.worktrees/issue-9" -b feature/issue-9
     out1="$(cd "$r" && mq status)"
     out2="$(cd "$r/.worktrees/issue-9" && mq acquire 9 --wait 0)"
     assert_equals "$(kv "$out1" path)" "$(kv "$out2" path)" "main checkout and worktree resolve one lock path"

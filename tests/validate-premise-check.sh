@@ -91,7 +91,7 @@ new_sandbox() {
     local __out="$1" dir
     dir="$(command mktemp -d "$WORKDIR/sandbox.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" init -q 2>/dev/null || return 1
+        git -C "${dir:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$dir/stub-bin"
     printf -v "$__out" '%s' "$dir"
 }
@@ -718,7 +718,7 @@ echo "[]"
 exit 0'
 
     # GitHub remote -> gh
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" remote add origin \
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" remote add origin \
         "https://github.com/example/repo.git" 2>/dev/null
     run_premise_no_platform "$sb" exists --title "some tracked thing"
     local who=""
@@ -728,7 +728,7 @@ exit 0'
 
     # GitLab remote -> glab
     command rm -f "$sb/who.txt"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" remote set-url origin \
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" remote set-url origin \
         "https://gitlab.com/example/repo.git" 2>/dev/null
     run_premise_no_platform "$sb" exists --title "some tracked thing"
     who=""

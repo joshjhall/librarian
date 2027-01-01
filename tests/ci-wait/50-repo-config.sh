@@ -400,7 +400,7 @@ STUB
                     cfg_git commit -q -m sub && cfg_git update-ref refs/remotes/origin/main HEAD
                 ;;
             missing) # a partial or damaged clone: the tree is there, the file is not
-                blob="$(command git -C "$CFG_MAIN" rev-parse HEAD:.claude/ci-wait.yml)"
+                blob="$(command git -C "${CFG_MAIN:?}" rev-parse HEAD:.claude/ci-wait.yml)"
                 command rm -f "${CFG_MAIN:?}/.git/objects/${blob:0:2}/${blob:2}"
                 ;;
         esac

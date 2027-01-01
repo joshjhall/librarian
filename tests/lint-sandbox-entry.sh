@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# Test sandboxes refuse an empty path (#1926).
+#
+# `cd ""` and `git -C ""` both succeed and stay in the current directory, so a
+# test whose sandbox variable came back empty runs its command in the real
+# checkout. Two guards prevent that:
+#   - tests/lib/hermetic-env.sh replaces `cd` in every suite that loads the harness;
+#   - everything that function cannot reach spells the path `"${x:?}"`.
+#
+# The scan reports each site with neither guard:
+#   1. `-C "$x"`, for git and for any wrapper around it;
+#   2. `cd "$x"` or `cd $x` where the harness function is absent: a file that never
+#      loads the harness, a library or fragment such a file names, or the body of a
+#      `-c '…'` string, which another shell runs;
+#   3. `command cd` or `builtin cd` on a path like that, which skips the function.
+#
+# Only a path that is nothing but the variable counts: an empty "$x/sub" is "/sub",
+# which is not the checkout. $REPO_ROOT, $PROJECT_ROOT and $SCRIPT_DIR are the
+# checkout by design.
+#
+# Not seen: a script a test writes to a file and then runs, and a path from a
+# command substitution.
+#
+# Deliberate exception: `# lint-allow-unguarded-sandbox: <reason>` on the line.
+# The reason is required.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# shellcheck source=tests/lib/harness.sh
+source "$SCRIPT_DIR/lib/harness.sh"
+
+test_suite "Test sandboxes refuse an empty path (#1926)"
+
+SANDBOX="$(command mktemp -d "${TMPDIR:-/tmp}/lint-sandbox-entry.XXXXXX")"
+trap 'command rm -rf "$SANDBOX"' EXIT
+
+# Below the real count (650+), so a broken scan fails and a removed test does not.
+MIN_GUARDED=400
+
+# scan_files HARNESS FILE... — print `bad<TAB>file:line: text` per unguarded site
+# and `ok` per `-C "${x:?}"`. HARNESS is 1 when those files' shells have the function.
+scan_files() {
+    local harness="$1"
+    shift
+    [ "$#" -gt 0 ] || return 0
+    command awk -v harness="$harness" '
+    function fixed_root(name) {
+        gsub(/[^A-Za-z0-9_]/, "", name)
+        return name == "REPO_ROOT" || name == "PROJECT_ROOT" || name == "SCRIPT_DIR"
+    }
+    function report() {
+        if ($0 !~ /# lint-allow-unguarded-sandbox: *[^ ]/) print "bad\t" FILENAME ":" FNR ": " $0
+    }
+    # The variable at the start of TEXT when it is the whole path, else "".
+    function whole_variable(text,    name) {
+        if (match(text, /^"[$]([{][A-Za-z0-9_]+[}]|[A-Za-z0-9_]+)"/)) return substr(text, 1, RLENGTH)
+        if (match(text, /^[$]([{][A-Za-z0-9_]+[}]|[A-Za-z0-9_]+)/)) {
+            name = substr(text, 1, RLENGTH)
+            if (substr(text, RLENGTH + 1) ~ /^([ \t;&|)]|$)/) return name
+        }
+        return ""
+    }
+    function quotes(text) { return gsub(/\047/, "", text) }
+    FNR == 1 { in_string = 0 }
+    /^[ \t]*#/ { next }
+    {
+        text = $0
+        while (match(text, /(^|[^A-Za-z0-9_-])-C +"[$][^"]*"/)) {
+            token = substr(text, RSTART, RLENGTH)
+            text = substr(text, RSTART + RLENGTH)
+            sub(/^.*-C +/, "", token)
+            if (token ~ /^"[$][{][A-Za-z0-9_]+:[?][^}]*[}]"$/) print "ok"
+            else if (whole_variable(token) != "" && !fixed_root(token)) report()
+        }
+
+        text = $0
+        seen = ""
+        while (match(text, /(^|[^A-Za-z0-9_.-])cd +(-- +)?/)) {
+            before = seen substr(text, 1, RSTART)
+            seen = seen substr(text, 1, RSTART + RLENGTH - 1)
+            text = substr(text, RSTART + RLENGTH)
+            path = whole_variable(text)
+            if (path == "" || fixed_root(path)) continue
+            other_shell = in_string || (before ~ /-[a-z]*c +\047/ && quotes(before) % 2)
+            if (!harness || other_shell || before ~ /(command|builtin) *$/) report()
+        }
+
+        # A `-c` string that opens at the end of a line runs to the next quote.
+        if (in_string) { if ($0 ~ /\047/) in_string = 0 }
+        else if ($0 ~ /-[a-z]*c +\047[^\047]*$/) in_string = 1
+    }
+    ' "$@"
+}
+
+LOADS_HARNESS='^[[:space:]]*(source|\.) .*lib/(harness|hermetic-env)\.sh'
+
+# scan_tree ROOT — set BAD to the violations under ROOT and GUARDED to the count
+# of guarded -C sites.
+#
+# A file has the `cd` function when it loads the harness. A library or fragment has
+# no shebang and takes the function from the file that sources it, so it lacks one
+# when a top-level suite without the harness names it.
+scan_tree() {
+    local file name named first loaders bare="" row
+    local with=() without=()
+    loaders=$'\n'"$(command grep -rlE "$LOADS_HARNESS" "$1" --include='*.sh')"$'\n'
+    for file in "$1"/*.sh; do
+        case "$loaders" in *$'\n'"$file"$'\n'*) continue ;; esac
+        bare="$bare$(command grep -v '^[[:space:]]*#' "$file" || true)"$'\n'
+    done
+    while IFS= read -r file; do
+        name="${file#"$1"/}"
+        case "$loaders" in
+            *$'\n'"$file"$'\n'*)
+                with+=("$file")
+                continue
+                ;;
+        esac
+        # hermetic-env.sh defines the function, so it holds the one real builtin.
+        [ "$name" != lib/hermetic-env.sh ] || continue
+        IFS= read -r first <"$file" || true
+        case "$name" in
+            lib/*) ;;
+            */*) name="${name%%/*}" ;;
+        esac
+        # bash 3.2 parses this pattern only from a variable.
+        named="/${name//./[.]}([^A-Za-z0-9_.-]|\$)"
+        if [ "${first#\#!}" != "$first" ] || [[ "$bare" =~ $named ]]; then
+            without+=("$file")
+        else
+            with+=("$file")
+        fi
+    done < <(command find "$1" -type f -name '*.sh' | command sort)
+
+    BAD=""
+    GUARDED=0
+    while IFS= read -r row; do
+        case "$row" in
+            ok) GUARDED=$((GUARDED + 1)) ;;
+            bad*) row="${row#bad?}" && BAD="$BAD${row#"$1"/}"$'\n' ;;
+        esac
+    done < <(scan_files 1 ${with[@]+"${with[@]}"} && scan_files 0 ${without[@]+"${without[@]}"} | command sort)
+}
+
+test_sites_are_guarded() {
+    scan_tree "$SCRIPT_DIR"
+    assert_equals "" "$BAD" \
+        "every sandbox path is guarded (write \"\${x:?}\", or load tests/lib/harness.sh)"
+    assert_true "[ $GUARDED -ge $MIN_GUARDED ]" "the scan found $GUARDED guarded sites (floor $MIN_GUARDED)"
+}
+
+# verdict HARNESS TEXT — "bad", "ok" or "" for a one-snippet file.
+verdict() {
+    command printf '%s\n' "$2" >"$SANDBOX/snippet"
+    scan_files "$1" "$SANDBOX/snippet" | command cut -f1 | command sort -u
+}
+
+# Fixtures write @ for $, so this file does not trip its own scan.
+test_scan_fires() {
+    local text
+    while IFS= read -r text; do
+        text="${text//@/$}"
+        assert_equals "bad" "$(verdict 1 "$text")" "flagged in a suite: $text"
+    done <<'EOT'
+git -C "@sb" commit -qm x
+command git -C "@{sb}" status
+g -C "@1" init -q
+git -c user.name=t -C "@sb" add .
+git -C "@REPO_ROOT" log; git -C "@sb" log
+git -C "@sb" log # lint-allow-unguarded-sandbox:
+(command cd "@sb" && run)
+(builtin cd -- "@sb" && run)
+bash -c 'cd "@1" && run' _ "@sb"
+env X=1 "@BASH" -ec 'true; cd @1; run' _ "@sb"
+EOT
+    text="bash -c '"$'\n'"    cd \"\$1\" && run"$'\n'"' _ x"
+    assert_equals "bad" "$(verdict 1 "$text")" "flagged on a later line of a -c string"
+    while IFS= read -r text; do
+        text="${text//@/$}"
+        assert_equals "bad" "$(verdict 0 "$text")" "flagged without the harness: $text"
+    done <<'EOT'
+(cd "@sb" && run)
+cd @sb || exit 1
+    cd "@{sb}" &&
+EOT
+}
+
+test_scan_stays_quiet() {
+    local text
+    while IFS= read -r text; do
+        text="${text//@/$}"
+        assert_not_contains "$(verdict 1 "$text")" "bad" "not flagged in a suite: $text"
+    done <<'EOT'
+(cd "@sb" && run)
+git -C "@{sb:?}" commit
+git -C "@{1:?no sandbox}" commit
+git -C "@sb/sub" commit
+git -C "@REPO_ROOT" log
+# git -C "@sb" commit
+git -C "@sb" log # lint-allow-unguarded-sandbox: a documented reason
+bash -c 'cd "@{1:?}" && run' _ "@sb"
+bash -c 'run' && cd "@sb"
+EOT
+    while IFS= read -r text; do
+        text="${text//@/$}"
+        assert_equals "" "$(verdict 0 "$text")" "not flagged without the harness: $text"
+    done <<'EOT'
+(cd "@{sb:?}" && run)
+cd "@REPO_ROOT"
+cd "@sb/sub"
+ROOT="@(cd "@SCRIPT_DIR/.." && pwd)"
+EOT
+}
+
+# The harness exemption follows who sources a file, so each route is a fixture.
+test_harness_detection() {
+    local t="$SANDBOX/tree" line='(cd "$sb" && run)'
+    command mkdir -p "$t/lib" "$t/frags" "$t/bare-frags"
+    command printf '%s\n' '#!/usr/bin/env bash' '. "$D/lib/harness.sh"' '. "$D/lib/good.sh"' "$line" >"$t/suite.sh"
+    command printf '%s\n' '#!/usr/bin/env bash' '# lib/good.sh' '. "$D/lib/shared.sh"' \
+        'for f in "$D"/bare-frags/*.sh; do . "$f"; done' "$line" >"$t/bare.sh"
+    command printf '%s\n' "$line" | command tee "$t/lib/good.sh" "$t/lib/shared.sh" \
+        "$t/frags/a.sh" "$t/bare-frags/a.sh" >/dev/null
+    command printf '%s\n' '#!/usr/bin/env bash' "$line" >"$t/frags/run.sh"
+    scan_tree "$t"
+    assert_equals "bare-frags/a.sh:1: $line
+bare.sh:5: $line
+frags/run.sh:2: $line
+lib/shared.sh:1: $line" "${BAD%$'\n'}" "only the files whose shell lacks the function are reported"
+}
+
+# suite BODY — run a suite with one test in a child, from a directory holding
+# nothing. OUT and RC are its output and status.
+suite() {
+    command rm -rf "$SANDBOX/cwd"
+    command mkdir -p "$SANDBOX/cwd"
+    command printf '%s\n' '#!/usr/bin/env bash' ". \"$SCRIPT_DIR/lib/harness.sh\"" 'sb=""' \
+        "case_body() { $1" '}' "${2:-}" 'run_test case_body "the case"' 'generate_report' >"$SANDBOX/suite.sh"
+    RC=0
+    OUT="$(cd "$SANDBOX/cwd" && TMPDIR="$SANDBOX" bash "$SANDBOX/suite.sh" 2>&1)" || RC=$?
+}
+
+test_guard_stops_the_command() {
+    local body
+    while IFS= read -r body; do
+        suite "$body"
+        assert_true "[ ! -e '$SANDBOX/cwd/ran' ]" "the command did not run: $body"
+        assert_true "[ $RC -ne 0 ]" "the suite failed: $body"
+        assert_contains "$OUT" "refused cd to an empty path at $SANDBOX/suite.sh:" "the site is named: $body"
+    done <<'EOT'
+(cd "$sb" && : >ran)
+(cd "$sb"; : >ran) || true
+(cd $sb; : >ran) 2>/dev/null || true
+out="$(cd "$sb" && : >ran)" || rc=$?
+if (cd -- "$sb" && : >ran); then :; fi
+cd "$sb" || true; : >ran
+EOT
+    suite ':' '(cd "$sb" && : >ran) || true'
+    assert_true "[ $RC -ne 0 ]" "a refusal outside any test fails the suite"
+    # Without the function the same command does run, or the cases above prove nothing.
+    suite '(builtin cd "$sb" && : >ran)' # lint-allow-unguarded-sandbox: the unguarded control
+    assert_true "[ -e '$SANDBOX/cwd/ran' ]" "control: the builtin runs the command in the current directory"
+    assert_equals "0" "$RC" "control: and the suite passes"
+}
+
+test_guard_leaves_other_paths_alone() {
+    command mkdir -p "$SANDBOX/a dir"
+    suite "(cd '$SANDBOX/a dir' && : >made) && ! (cd /no/such/dir 2>/dev/null) && (cd / && cd - >/dev/null && : >ran)"
+    assert_equals "0" "$RC" "a real path, a missing one and \`cd -\` behave as the builtin"
+    assert_true "[ -e '$SANDBOX/a dir/made' ] && [ -e '$SANDBOX/cwd/ran' ]" "and both commands ran"
+    assert_equals "" "$(command find "$SANDBOX" -name 'librarian-cd-refused.*')" "no marker is left behind"
+}
+
+test_git_stays_local() {
+    local out
+    command git init -q "$SANDBOX/repo"
+    assert_true "command git ls-remote 'file://$SANDBOX/repo'" "file:// is allowed"
+    # .invalid never resolves, so even a broken guard makes no connection.
+    out="$(command git ls-remote https://host.invalid/x.git 2>&1)" || true
+    assert_contains "$out" "transport 'https' not allowed" "https is refused before any connection"
+    out="$(command git ls-remote ssh://host.invalid/x.git 2>&1)" || true
+    assert_contains "$out" "transport 'ssh' not allowed" "ssh is refused before any connection"
+}
+
+run_test test_sites_are_guarded "every sandbox entry under tests/ is guarded"
+run_test test_scan_fires "the scan flags each unguarded spelling"
+run_test test_scan_stays_quiet "the scan accepts guarded paths and reasoned exceptions"
+run_test test_harness_detection "a file without the harness is scanned as such"
+run_test test_guard_stops_the_command "an empty cd runs nothing and fails the test"
+run_test test_guard_leaves_other_paths_alone "every other cd is unchanged"
+run_test test_git_stays_local "git reaches local repositories only"
+
+generate_report

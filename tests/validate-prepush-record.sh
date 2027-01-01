@@ -31,7 +31,7 @@ trap 'command rm -rf "$SANDBOX"' EXIT
 R="$SANDBOX/repo"
 BARE="$SANDBOX/remote.git"
 gg() { env "${GIT_SCRUB[@]/#/-u}" git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
-g() { gg -C "$R" "$@"; }
+g() { gg -C "${R:?}" "$@"; }
 
 gg init -q --bare "$BARE"
 gg init -q "$R"
@@ -87,7 +87,7 @@ seed() {
     g push -q origin ":refs/prepush/$1" 2>/dev/null || :
     write "$@" >/dev/null
 }
-remote_refs() { gg -C "$BARE" for-each-ref --format='%(refname)' "$@"; }
+remote_refs() { gg -C "${BARE:?}" for-each-ref --format='%(refname)' "$@"; }
 
 AB="$(paths ab plugins/a.sh "plugins/b c.sh")"
 A="$(paths a plugins/a.sh)"

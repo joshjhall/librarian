@@ -68,7 +68,7 @@ install_alone() {
 assert_alone_stage_is_clean() {
     local stager="$1" repo="$FIXTURE/$2" out rc=0 ignored=0
     git init -q "$repo"
-    git -C "$repo" check-ignore -q .claude/tmp/x || ignored=$?
+    git -C "${repo:?}" check-ignore -q .claude/tmp/x || ignored=$?
     assert_equals "1" "$ignored" "control: the fresh repo does not ignore .claude/tmp"
 
     out="$(cd "$repo" && "$stager" stage codebase-audit 2>&1)" || rc=$?
@@ -77,7 +77,7 @@ assert_alone_stage_is_clean() {
     assert_not_contains "$out" "warning" "no warning on the success path"
     assert_true "command cmp -s '$AUDIT_SKILL/workflow.js' '$repo/.claude/tmp/harness/codebase-audit.workflow.js'" \
         "the staged file is codebase-audit's harness"
-    assert_equals "" "$(git -C "$repo" status --porcelain 2>&1)" \
+    assert_equals "" "$(git -C "${repo:?}" status --porcelain 2>&1)" \
         "git status --porcelain is empty after staging"
 }
 

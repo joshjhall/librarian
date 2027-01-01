@@ -21,7 +21,7 @@ new_named_sandbox() {
     local __out="$1" name="$2" dir="$WORKDIR/$2"
     command mkdir -p "$dir" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" init -q 2>/dev/null || return 1
+        git -C "${dir:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$dir/.worktrees/.status"
     printf -v "$__out" '%s' "$dir"
 }

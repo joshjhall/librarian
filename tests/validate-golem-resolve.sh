@@ -75,7 +75,7 @@ new_sandbox() {
     local __out="$1" dir
     dir="$(command mktemp -d "$WORKDIR/sandbox.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" init -q 2>/dev/null || return 1
+        git -C "${dir:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$dir/.worktrees/.status"
     printf -v "$__out" '%s' "$dir"
 }
@@ -245,7 +245,7 @@ test_resolved_carries_launch_repo_key() {
     local sb want feed
     new_sandbox sb
     want="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" -c \
-        'cd "$1" && . "$2" && golem_repo_id' _ "$sb" "${RESOLVE%/*}/config.sh")"
+        'cd "${1:?}" && . "$2" && golem_repo_id' _ "$sb" "${RESOLVE%/*}/config.sh")"
     assert_not_empty "$want" "golem_repo_id resolves in the sandbox (vacuity guard)"
     feed="$sb/.worktrees/.status/feed.jsonl"
     RESOLVE_RC=0
@@ -282,7 +282,7 @@ test_unresolvable_repo_key_still_emits() {
         command printf '\ngolem_repo_id() { : >"%s/overridden"; %s; }\n' \
             "$tree" "$body" >>"$tree/scripts/config.sh"
         # The hook writes its feed under the cwd's repo, so the tree is one.
-        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$tree" init -q 2>/dev/null
+        /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${tree:?}" init -q 2>/dev/null
         command mkdir -p "$tree/.worktrees/.status"
         run_resolve_tree "$tree" jq 7
         assert_equals "0" "$RESOLVE_RC" "[$body] helper exits 0 with no repo key"

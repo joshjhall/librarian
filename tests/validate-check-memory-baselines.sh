@@ -86,11 +86,11 @@ EOF
 memory-missing-why 1
 EOF
 
-    command git -C "$dir" init -q 2>/dev/null
-    command git -C "$dir" config user.email test@example.com
-    command git -C "$dir" config user.name Test
-    command git -C "$dir" add -A 2>/dev/null
-    command git -C "$dir" commit -qm initial 2>/dev/null
+    command git -C "${dir:?}" init -q 2>/dev/null
+    command git -C "${dir:?}" config user.email test@example.com
+    command git -C "${dir:?}" config user.name Test
+    command git -C "${dir:?}" add -A 2>/dev/null
+    command git -C "${dir:?}" commit -qm initial 2>/dev/null
 
     printf -v "$__out" '%s' "$dir"
 }
@@ -172,7 +172,7 @@ type: feedback
 Body with no why sections.
 EOF
     index_line "$repo" gamma.md Gamma
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -203,7 +203,7 @@ test_adding_the_why_sections_passes() {
     # sections its type requires. That is the mutation's other direction.
     conformant_memory "$repo/.claude/memory/gamma.md" gamma
     index_line "$repo" gamma.md Gamma
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -222,7 +222,7 @@ test_conformant_memory_needs_no_bump() {
 
     conformant_memory "$repo/.claude/memory/delta.md" delta
     index_line "$repo" delta.md Delta
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -249,7 +249,7 @@ type: project
 No why sections here either.
 EOF
     index_line "$repo" epsilon.md Epsilon
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -269,7 +269,7 @@ test_unindexed_memory_is_blocked_as_an_orphan() {
 
     conformant_memory "$repo/.claude/memory/zeta.md" zeta
     # Deliberately NO index_line.
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -289,7 +289,7 @@ test_commit_without_memory_changes_is_untouched() {
 
     command mkdir -p "$repo/src"
     command printf 'print("hello")\n' >"$repo/src/app.py"
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -317,7 +317,7 @@ type: feedback
 No why sections.
 EOF
     index_line "$repo" eta.md Eta
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -341,7 +341,7 @@ test_deletion_leaving_a_dangling_index_is_blocked() {
     make_repo repo
 
     # Remove alpha.md but leave its MEMORY.md pointer in place.
-    command git -C "$repo" rm -q "$repo/.claude/memory/alpha.md" 2>/dev/null
+    command git -C "${repo:?}" rm -q "$repo/.claude/memory/alpha.md" 2>/dev/null
 
     run_guard "$repo"
 
@@ -357,11 +357,11 @@ test_deletion_with_its_index_line_removed_passes() {
     local repo=""
     make_repo repo
 
-    command git -C "$repo" rm -q "$repo/.claude/memory/alpha.md" 2>/dev/null
+    command git -C "${repo:?}" rm -q "$repo/.claude/memory/alpha.md" 2>/dev/null
     command grep -v 'alpha.md' "$repo/.claude/memory/MEMORY.md" \
         >"$repo/.claude/memory/MEMORY.md.new"
     command mv "$repo/.claude/memory/MEMORY.md.new" "$repo/.claude/memory/MEMORY.md"
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -392,7 +392,7 @@ type: feedback
 No why sections.
 EOF
     index_line "$repo" theta.md Theta
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     # Now fix the WORKTREE copy only — the index still holds the broken one.
     conformant_memory "$repo/.claude/memory/theta.md" theta
@@ -412,7 +412,7 @@ test_broken_worktree_with_clean_index_passes() {
 
     conformant_memory "$repo/.claude/memory/iota.md" iota
     index_line "$repo" iota.md Iota
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     command cat >"$repo/.claude/memory/iota.md" <<'EOF'
 ---
@@ -452,7 +452,7 @@ type: feedback
 Body with no why sections.
 EOF
     index_line "$repo" 'café.md' Cafe
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -506,7 +506,7 @@ type: feedback
 Body with no why sections.
 EOF
     index_line "$repo" mu.md Mu
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo" TMPDIR="$hostile"
 
@@ -544,7 +544,7 @@ type: feedback
 Body with no why sections.
 EOF
     index_line "$repo" nu.md Nu
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     # Raise the allowance on DISK only — never staged.
     command printf '# test baseline\n\nmemory-missing-why 2\n' \
@@ -572,7 +572,7 @@ EOF
     index_line "$repo" xi.md Xi
     command printf '# test baseline\n\nmemory-missing-why 2\n' \
         >"$repo/tests/okf-bundle.baseline"
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard_default_baseline "$repo"
 
@@ -654,7 +654,7 @@ test_a_tool_failure_is_not_reported_as_memory_findings() {
 
     conformant_memory "$repo/.claude/memory/omicron.md" omicron
     index_line "$repo" omicron.md Omicron
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     # A gate that fails the way the real one does when its scanner crashes.
     command cat >"$repo/tests/crash-gate.sh" <<'EOF'
@@ -704,8 +704,8 @@ test_deleting_the_baseline_does_not_fall_back_to_disk() {
     # rather than a caught bug.) Stage the deletion last, and never with -A.
     conformant_memory "$repo/.claude/memory/pi.md" pi
     index_line "$repo" pi.md Pi
-    command git -C "$repo" add -A 2>/dev/null
-    command git -C "$repo" rm -q --cached "$repo/tests/okf-bundle.baseline" 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
+    command git -C "${repo:?}" rm -q --cached "$repo/tests/okf-bundle.baseline" 2>/dev/null
 
     run_guard_default_baseline "$repo"
 
@@ -737,7 +737,7 @@ EOF
     index_line "$repo" rho.md Rho
     conformant_memory "$repo/.claude/memory/sigma.md" sigma
     # sigma deliberately gets NO index line.
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo"
 
@@ -762,7 +762,7 @@ test_deleting_the_whole_bundle_passes() {
     local repo=""
     make_repo repo
 
-    command git -C "$repo" rm -q -r "$repo/.claude/memory" 2>/dev/null
+    command git -C "${repo:?}" rm -q -r "$repo/.claude/memory" 2>/dev/null
 
     run_guard "$repo"
 
@@ -782,7 +782,7 @@ test_missing_gate_fails_loud() {
 
     conformant_memory "$repo/.claude/memory/kappa.md" kappa
     index_line "$repo" kappa.md Kappa
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     run_guard "$repo" MEMORY_BASELINE_GATE="$repo/tests/does-not-exist.sh"
 
@@ -802,7 +802,7 @@ test_broken_gate_is_distinguished_from_findings() {
 
     conformant_memory "$repo/.claude/memory/lambda.md" lambda
     index_line "$repo" lambda.md Lambda
-    command git -C "$repo" add -A 2>/dev/null
+    command git -C "${repo:?}" add -A 2>/dev/null
 
     # A gate that exits 2 the way the real one does on a bad argument.
     command printf '#!/usr/bin/env bash\nexit 2\n' >"$repo/tests/broken-gate.sh"

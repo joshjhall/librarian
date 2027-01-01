@@ -32,6 +32,7 @@ def scrub_env(monkeypatch) -> None:
     """
     for name in [*OKF_ENV, *(n for n in os.environ if n.startswith("GIT_"))]:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
 
 
 def write_bundle(root: Path, files: dict[str, str]) -> Path:
@@ -68,6 +69,7 @@ def git(root: Path, *args: str) -> str:
     env = {
         "PATH": os.environ["PATH"],
         "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ALLOW_PROTOCOL": "file",
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_AUTHOR_NAME": "t",
         "GIT_AUTHOR_EMAIL": "t@example.com",

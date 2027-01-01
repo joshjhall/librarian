@@ -69,9 +69,9 @@ _uv_project() {
     for f in "$@"; do
         command printf '# %s\n' "$f" >"$dir/$f"
     done
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$dir" add .gitignore "$@" 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${dir:?}" add .gitignore "$@" 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" -c commit.gpgsign=false commit -qm uv-project 2>/dev/null
+        git -C "${dir:?}" -c commit.gpgsign=false commit -qm uv-project 2>/dev/null
 }
 
 # _uv_key_of <sandbox> <issue-N> [key] — echo an env key from the worktree's
@@ -173,9 +173,9 @@ test_worktree_new_uv_noop_without_uv_project() {
     new_sandbox sb
     _uv_need_jq || return 0
     command printf '.claude/settings.local.json\n.worktrees/\n' >"$sb/.gitignore"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" add .gitignore 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" add .gitignore 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" -c commit.gpgsign=false commit -qm gitignore 2>/dev/null
+        git -C "${sb:?}" -c commit.gpgsign=false commit -qm gitignore 2>/dev/null
     local cache="$sb/venvs"
     command mkdir -p "$cache"
 
@@ -505,9 +505,9 @@ test_worktree_new_uv_unignored_settings_is_noop() {
     new_sandbox sb
     _uv_need_jq || return 0
     command printf '# pyproject\n' >"$sb/pyproject.toml"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" add pyproject.toml 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" add pyproject.toml 2>/dev/null
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" -c commit.gpgsign=false commit -qm pyproject 2>/dev/null
+        git -C "${sb:?}" -c commit.gpgsign=false commit -qm pyproject 2>/dev/null
     local cache="$sb/venvs"
     command mkdir -p "$cache"
 
@@ -711,7 +711,7 @@ test_worktree_rm_name_mode_leaves_uv_cache_alone() {
     key_dir="${key_dir%/*}"
     command mkdir -p "$key_dir/issue-scratch" "$key_dir/scratch"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" worktree add -q .worktrees/scratch -b scratch 2>/dev/null
+        git -C "${sb:?}" worktree add -q .worktrees/scratch -b scratch 2>/dev/null
 
     _uv_run "$WT_RM" "$sb" "$cache" scratch
     assert_exit 0 "$RUN_RC" "name-mode teardown exits 0"

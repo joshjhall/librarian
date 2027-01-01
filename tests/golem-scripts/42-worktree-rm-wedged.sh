@@ -137,7 +137,7 @@ test_worktree_rm_partial_leftover_removal_is_tolerated() {
         "the runtime message names the Linux overlay too (#1017)"
     local branches
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-90")"
+        git -C "${sb:?}" branch --list "feature/issue-90")"
     assert_equals "" "$branches" "teardown CONTINUES to the branch after a partial removal"
 }
 
@@ -680,8 +680,8 @@ test_worktree_rm_attributes_ebadf_to_virtiofs() {
 ignore_build_dir() {
     local sb="$1"
     command printf 'target/\n' >"$sb/.gitignore"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" add .gitignore 2>/dev/null
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" \
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" add .gitignore 2>/dev/null
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" \
         -c commit.gpgsign=false commit -qm "ignore build dir" 2>/dev/null
 }
 
@@ -780,7 +780,7 @@ test_worktree_rm_registered_force_failure_reaches_quarantine() {
     # does. Teardown ending "done" means all of teardown, not just the removal.
     local branches
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-140")"
+        git -C "${sb:?}" branch --list "feature/issue-140")"
     assert_equals "" "$branches" \
         "teardown CONTINUES to the branch step after adopting the leftover"
 }
@@ -1004,7 +1004,7 @@ STUB
     # Teardown must still finish the rest of its job.
     local branches
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-144")"
+        git -C "${sb:?}" branch --list "feature/issue-144")"
     assert_equals "" "$branches" \
         "teardown CONTINUES to the branch step after a completed removal"
 }

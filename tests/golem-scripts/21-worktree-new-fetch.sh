@@ -20,11 +20,11 @@
 _fetch_set_remote() {
     local sb="$1"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" remote add origin "https://github.com/acme/widget.git"
+        git -C "${sb:?}" remote add origin "https://github.com/acme/widget.git"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" update-ref refs/remotes/origin/main HEAD
+        git -C "${sb:?}" update-ref refs/remotes/origin/main HEAD
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config --local protocol.allow never
+        git -C "${sb:?}" config --local protocol.allow never
 }
 
 # _fetch_rec_stub <file> <realgit> <log> — a git stub whose `fetch` APPENDS
@@ -291,7 +291,7 @@ test_worktree_new_base_fetch_needs_a_configured_remote() {
     _fetch_set_remote "$sb"
     command mkdir -p "$sb/rec-bin"
     _fetch_rec_stub "$sb/rec-bin/git" "$(command -v git)" "$sb/fetch.log"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" branch topic/base
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" branch topic/base
     _fetch_run "$sb" 98 5 "$sb/rec-bin" "topic/base"
     assert_exit 0 "$RUN_RC" "a local branch with a slash still works as the base"
     assert_true "[ -d \"$sb/.worktrees/issue-98\" ]" "and the worktree is created"
@@ -312,7 +312,7 @@ test_worktree_new_base_fetch_needs_a_configured_remote() {
 test_worktree_new_base_fetch_takes_no_refspec() {
     local sb before spec n=101
     new_sandbox sb
-    _refspec_git() { /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" "$@"; }
+    _refspec_git() { /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" "$@"; }
     _refspec_git init -q --bare "$sb/remote.git"
     _refspec_git remote add origin "$sb/remote.git"
     _refspec_git branch victim
@@ -340,7 +340,7 @@ test_worktree_new_base_fetch_takes_no_refspec() {
 # refuses the name, but a hand-edited .git/config can hold it.
 _fetch_dash_remote() {
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$1" config --local remote.-evil.url "https://github.com/acme/widget.git"
+        git -C "${1:?}" config --local remote.-evil.url "https://github.com/acme/widget.git"
 }
 
 # A dash-led GOLEM_BASE_REF (#1363) must reach git as an OPERAND, never parse

@@ -30,7 +30,7 @@ R="$SANDBOX/repo"
 BARE="$SANDBOX/remote.git"
 B=feature/issue-6
 gg() { env "${GIT_SCRUB[@]/#/-u}" git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
-g() { gg -C "$R" "$@"; }
+g() { gg -C "${R:?}" "$@"; }
 
 gg init -q --bare "$BARE"
 gg init -q "$R"
@@ -50,11 +50,11 @@ g config core.hooksPath "$SANDBOX/hooks"
 reset_remote() {
     local r
     command rm -f "$BARE/hooks/update"
-    gg -C "$BARE" for-each-ref --format='%(refname)' | while IFS= read -r r; do
-        [ "$r" = refs/heads/main ] || gg -C "$BARE" update-ref -d "$r"
+    gg -C "${BARE:?}" for-each-ref --format='%(refname)' | while IFS= read -r r; do
+        [ "$r" = refs/heads/main ] || gg -C "${BARE:?}" update-ref -d "$r"
     done
     for r in "$@"; do
-        gg -C "$BARE" update-ref "$r" "$(g rev-parse main)"
+        gg -C "${BARE:?}" update-ref "$r" "$(g rev-parse main)"
     done
     : >"$HOOKLOG"
 }
@@ -68,7 +68,7 @@ prune() { # prune <args...> — output with stderr, then `rc=<exit>`
     o="$(cd "$R" && env "${GIT_SCRUB[@]/#/-u}" "$REAL_BASH" "$PRUNE" "$@" 2>&1)" || rc=$?
     command printf '%s\nrc=%s\n' "$o" "$rc"
 }
-remote_refs() { gg -C "$BARE" for-each-ref --format='%(refname)'; }
+remote_refs() { gg -C "${BARE:?}" for-each-ref --format='%(refname)'; }
 
 test_the_record_goes_with_the_branch() {
     local out
@@ -156,7 +156,7 @@ test_the_named_remote_is_the_one_pruned() {
     out="$(prune "$B" "$other")"
     assert_contains "$out" "branch=deleted" "the branch goes from the named remote"
     assert_contains "$out" "record=deleted" "and so does the record"
-    assert_equals "" "$(gg -C "$other" for-each-ref)" "nothing is left there"
+    assert_equals "" "$(gg -C "${other:?}" for-each-ref)" "nothing is left there"
     assert_equals "refs/heads/$B
 refs/heads/main
 refs/prepush/$B" "$(remote_refs)" "origin is untouched"

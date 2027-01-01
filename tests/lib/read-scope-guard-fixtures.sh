@@ -54,16 +54,16 @@ trap 'command rm -rf "$FIXTURE"' EXIT
 
 MAIN_DIR="$FIXTURE/repo"
 command mkdir -p "$MAIN_DIR"
-git_clean -C "$MAIN_DIR" init -q
-git_clean -C "$MAIN_DIR" config user.email "test@example.com"
-git_clean -C "$MAIN_DIR" config user.name "Test"
+git_clean -C "${MAIN_DIR:?}" init -q
+git_clean -C "${MAIN_DIR:?}" config user.email "test@example.com"
+git_clean -C "${MAIN_DIR:?}" config user.name "Test"
 printf 'seed\n' >"$MAIN_DIR/seed.txt"
-git_clean -C "$MAIN_DIR" add seed.txt
-git_clean -C "$MAIN_DIR" -c commit.gpgsign=false commit -qm seed
+git_clean -C "${MAIN_DIR:?}" add seed.txt
+git_clean -C "${MAIN_DIR:?}" -c commit.gpgsign=false commit -qm seed
 
 WT_PARENT="$MAIN_DIR/.worktrees"
-git_clean -C "$MAIN_DIR" worktree add -q -b feature/issue-1 "$WT_PARENT/issue-1" >/dev/null 2>&1
-git_clean -C "$MAIN_DIR" worktree add -q -b feature/issue-2 "$WT_PARENT/issue-2" >/dev/null 2>&1
+git_clean -C "${MAIN_DIR:?}" worktree add -q -b feature/issue-1 "$WT_PARENT/issue-1" >/dev/null 2>&1
+git_clean -C "${MAIN_DIR:?}" worktree add -q -b feature/issue-2 "$WT_PARENT/issue-2" >/dev/null 2>&1
 command mkdir -p "$WT_PARENT/.status"
 printf '{"event":"idle"}\n' >"$WT_PARENT/.status/feed.jsonl"
 
@@ -92,14 +92,14 @@ ALT_MAIN=""
 ALT_WT=""
 ALT_PEER=""
 if _alt="$FIXTURE/alt" && command mkdir -p "$_alt" &&
-    git_clean -C "$_alt" init -q 2>/dev/null &&
-    git_clean -C "$_alt" config user.email "test@example.com" &&
-    git_clean -C "$_alt" config user.name "Test" &&
+    git_clean -C "${_alt:?}" init -q 2>/dev/null &&
+    git_clean -C "${_alt:?}" config user.email "test@example.com" &&
+    git_clean -C "${_alt:?}" config user.name "Test" &&
     { printf 'a\n' >"$_alt/a"; } &&
-    git_clean -C "$_alt" add a 2>/dev/null &&
-    git_clean -C "$_alt" -c commit.gpgsign=false commit -qm a 2>/dev/null &&
-    git_clean -C "$_alt" worktree add -q -b feature/issue-7 "$_alt/wt-custom/issue-7" >/dev/null 2>&1 &&
-    git_clean -C "$_alt" worktree add -q -b feature/issue-8 "$_alt/wt-custom/issue-8" >/dev/null 2>&1; then
+    git_clean -C "${_alt:?}" add a 2>/dev/null &&
+    git_clean -C "${_alt:?}" -c commit.gpgsign=false commit -qm a 2>/dev/null &&
+    git_clean -C "${_alt:?}" worktree add -q -b feature/issue-7 "$_alt/wt-custom/issue-7" >/dev/null 2>&1 &&
+    git_clean -C "${_alt:?}" worktree add -q -b feature/issue-8 "$_alt/wt-custom/issue-8" >/dev/null 2>&1; then
     ALT_MAIN="$(cd "$_alt" && pwd)"
     ALT_WT="$(cd "$_alt/wt-custom/issue-7" && pwd)"
     ALT_PEER="$(cd "$_alt/wt-custom/issue-8" && pwd)"

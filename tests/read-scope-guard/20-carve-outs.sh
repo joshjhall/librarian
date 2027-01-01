@@ -172,16 +172,16 @@ test_allow_own_read_under_forged_gitlink_session() {
         skip_test "poison fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" init -q 2>/dev/null || {
+    git_clean -C "${poisoned:?}" init -q 2>/dev/null || {
         skip_test "poison fixture unavailable"
         return 0
     }
-    git_clean -C "$poisoned" config user.email "test@example.com"
-    git_clean -C "$poisoned" config user.name "Test"
+    git_clean -C "${poisoned:?}" config user.email "test@example.com"
+    git_clean -C "${poisoned:?}" config user.name "Test"
     printf 'x\n' >"$poisoned/f"
-    git_clean -C "$poisoned" add f 2>/dev/null
-    git_clean -C "$poisoned" -c commit.gpgsign=false commit -qm s 2>/dev/null
-    git_clean -C "$poisoned" worktree add -q -b feature/issue-71 \
+    git_clean -C "${poisoned:?}" add f 2>/dev/null
+    git_clean -C "${poisoned:?}" -c commit.gpgsign=false commit -qm s 2>/dev/null
+    git_clean -C "${poisoned:?}" worktree add -q -b feature/issue-71 \
         "$poisoned/.worktrees/issue-71" >/dev/null 2>&1 || {
         skip_test "poison fixture unavailable"
         return 0
@@ -201,8 +201,8 @@ test_allow_own_read_under_forged_gitlink_session() {
 
     # Arm check: the forge must have taken, or this exercises the ordinary path.
     local gd gc
-    gd="$(git_clean -C "$pwt" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
-    gc="$(git_clean -C "$pwt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    gd="$(git_clean -C "${pwt:?}" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    gc="$(git_clean -C "${pwt:?}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     if [ -z "$gd" ] || [ "$gd" != "$gc" ]; then
         skip_test "gitlink forge did not take in this environment"
         return 0
@@ -344,7 +344,7 @@ test_converted_worktree_still_degrades_loudly() {
 
     # THE CONVERSION: destroy the gitlink, git init in place.
     command rm -rf "$wt/.git"
-    git_clean -C "$wt" init -q 2>/dev/null || {
+    git_clean -C "${wt:?}" init -q 2>/dev/null || {
         skip_test "in-place git init unavailable"
         return 0
     }

@@ -48,16 +48,16 @@ command env "${GIT_SCRUB[@]/#/-u}" git init -q "$TIERED"
 command printf 'full_run_workflow: ci.yml\n' >"$TIERED/.claude/ci-tiering.yml"
 # plain_commit <message> — a real commit, since an unreadable --head is refused.
 plain_commit() {
-    command env "${GIT_SCRUB[@]/#/-u}" git -C "$PLAIN" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
-        commit-tree -m "$1" "$(command env "${GIT_SCRUB[@]/#/-u}" git -C "$PLAIN" mktree </dev/null)"
+    command env "${GIT_SCRUB[@]/#/-u}" git -C "${PLAIN:?}" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
+        commit-tree -m "$1" "$(command env "${GIT_SCRUB[@]/#/-u}" git -C "${PLAIN:?}" mktree </dev/null)"
 }
 A="$(plain_commit a)"
 B="$(plain_commit b)"
 # merge-ready.sh needs a base to read the human-merge paths from (#1387).
-command env "${GIT_SCRUB[@]/#/-u}" git -C "$PLAIN" update-ref refs/remotes/origin/main "$A"
-command env "${GIT_SCRUB[@]/#/-u}" git -C "$TIERED" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
+command env "${GIT_SCRUB[@]/#/-u}" git -C "${PLAIN:?}" update-ref refs/remotes/origin/main "$A"
+command env "${GIT_SCRUB[@]/#/-u}" git -C "${TIERED:?}" -c user.name=t -c user.email=t@t -c commit.gpgsign=false \
     commit -q --allow-empty -m base
-command env "${GIT_SCRUB[@]/#/-u}" git -C "$TIERED" update-ref refs/remotes/origin/main HEAD
+command env "${GIT_SCRUB[@]/#/-u}" git -C "${TIERED:?}" update-ref refs/remotes/origin/main HEAD
 
 RC=0
 OUT=""

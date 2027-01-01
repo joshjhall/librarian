@@ -91,7 +91,7 @@ fi
 # For a bare object name, `cat-file -e` exits 1 when the object is absent and 128
 # on a real error. With a `^{commit}` suffix both are 128, so leave it off.
 GIT_RC=1
-[ ! -d "$SUB" ] || run_git 1 /dev/null -C "$SUB" cat-file -e "$PIN"
+[ ! -d "$SUB" ] || run_git 1 /dev/null -C "${SUB:?}" cat-file -e "$PIN"
 if [ "$GIT_RC" -ne 0 ]; then
     skip_test "GATE DID NOT RUN — containers commit $PIN not available locally (git submodule update --init containers)"
     generate_report
@@ -101,7 +101,7 @@ fi
 # --- containers side: TOOL VERSION per default, from lib/** at $PIN --------
 # `git grep` exits 1 on NO match. Tolerate exactly that status, so the floor below
 # can say why; run_git ends the gate on a real git error.
-run_git 1 "$WORK/defaults" -C "$SUB" grep -h -E \
+run_git 1 "$WORK/defaults" -C "${SUB:?}" grep -h -E \
     '^[[:space:]]*[A-Z0-9_]+_VERSION="\$\{[A-Z0-9_]+_VERSION:-[^}]+\}"' \
     "$PIN" -- 'lib/'
 command sed -E 's/^[[:space:]]*([A-Z0-9_]+)_VERSION="\$\{[A-Z0-9_]+_VERSION:-([^}]+)\}".*/\1 \2/' "$WORK/defaults" |
@@ -115,7 +115,7 @@ if [ ! -s "$WORK/containers" ]; then
 fi
 
 # The version ARGs the Dockerfile declares; Docker drops any other build arg.
-run_git 0 "$WORK/Dockerfile" -C "$SUB" show "$PIN:Dockerfile"
+run_git 0 "$WORK/Dockerfile" -C "${SUB:?}" show "$PIN:Dockerfile"
 command sed -n -E 's/^ARG ([A-Z0-9_]+_VERSION)(=.*)?$/\1/p' "$WORK/Dockerfile" >"$WORK/declared"
 
 # --- template side ---------------------------------------------------------

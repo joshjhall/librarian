@@ -74,7 +74,7 @@ PLANTED_SLASH_KEY="Ab3dEf/gh7j""Kl/mn9pQr"
 new_repo() {
     local dir="$SANDBOX/$1"
     command mkdir -p "$dir"
-    command env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "$dir" init -q
+    command env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "${dir:?}" init -q
     if [ "${2:-}" = "with-config" ]; then
         command cp "$CONFIG" "$dir/.gitleaks.toml"
     fi
@@ -84,7 +84,7 @@ new_repo() {
 # scan <repo> -> sets SCAN_RC and SCAN_REPORT (JSON findings)
 scan() {
     local dir="$1"
-    command env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "$dir" add -A
+    command env -uGIT_DIR -uGIT_WORK_TREE -uGIT_INDEX_FILE git -C "${dir:?}" add -A
     SCAN_RC=0
     # gitleaks runs its own `git diff --staged`, so it needs the GIT_* scrub too:
     # under a hook-exported GIT_DIR it would diff the OUTER repo's index, and the

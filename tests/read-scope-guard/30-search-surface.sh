@@ -50,17 +50,17 @@ _ss_rg() {
 _ss_fixture() {
     SS_ROOT="$FIXTURE/searchsurface-$1"
     command mkdir -p "$SS_ROOT" || return 1
-    git_clean -C "$SS_ROOT" init -q 2>/dev/null || return 1
-    git_clean -C "$SS_ROOT" config user.email "test@example.com"
-    git_clean -C "$SS_ROOT" config user.name "Test"
+    git_clean -C "${SS_ROOT:?}" init -q 2>/dev/null || return 1
+    git_clean -C "${SS_ROOT:?}" config user.email "test@example.com"
+    git_clean -C "${SS_ROOT:?}" config user.name "Test"
     printf '.worktrees/\n' >"$SS_ROOT/.gitignore" || return 1
     # The "term exists outside the worktree dir" anchor.
     printf 'READSCOPE_PLANTED_TERM\n' >"$SS_ROOT/tracked.txt" || return 1
-    git_clean -C "$SS_ROOT" add -A 2>/dev/null || return 1
-    git_clean -C "$SS_ROOT" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
-    git_clean -C "$SS_ROOT" worktree add -q -b feature/issue-91 \
+    git_clean -C "${SS_ROOT:?}" add -A 2>/dev/null || return 1
+    git_clean -C "${SS_ROOT:?}" -c commit.gpgsign=false commit -qm seed 2>/dev/null || return 1
+    git_clean -C "${SS_ROOT:?}" worktree add -q -b feature/issue-91 \
         "$SS_ROOT/.worktrees/issue-91" >/dev/null 2>&1 || return 1
-    git_clean -C "$SS_ROOT" worktree add -q -b feature/issue-92 \
+    git_clean -C "${SS_ROOT:?}" worktree add -q -b feature/issue-92 \
         "$SS_ROOT/.worktrees/issue-92" >/dev/null 2>&1 || return 1
     # The planted PEER hit — the same term, inside a peer worktree.
     printf 'READSCOPE_PLANTED_TERM\n' >"$SS_ROOT/.worktrees/issue-92/peer-only.txt" || return 1

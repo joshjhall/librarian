@@ -26,7 +26,7 @@ command printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n
 REPO="$SANDBOX/repo"
 ANSWERS="$SANDBOX/answers"
 export ANSWERS
-g() { command git -C "$REPO" "$@"; }
+g() { command git -C "${REPO:?}" "$@"; }
 
 # The stubs: `api` prints the canned file for its endpoint, or fails when there is none.
 command mkdir -p "$SANDBOX/bin" "$ANSWERS"

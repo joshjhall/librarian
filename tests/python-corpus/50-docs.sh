@@ -108,7 +108,7 @@ done
 # `git init` is enough for `git rev-parse --show-toplevel`; no commit needed.
 DOCS_SB="$WORKDIR/docs-sb"
 mkdir -p "$DOCS_SB"
-git -C "$DOCS_SB" init -q >/dev/null 2>&1 || true
+git -C "${DOCS_SB:?}" init -q >/dev/null 2>&1 || true
 
 # examples: python fence (broken/known/in-project import), shell fence
 # (missing/present script), js + unknown fences, and a non-md skip.

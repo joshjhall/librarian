@@ -35,3 +35,38 @@ _hermetic_env_scrub() {
 }
 _hermetic_env_scrub
 unset -f _hermetic_env_scrub
+
+# Git in a test sandbox reaches local repositories only (#1926). A command that
+# needs another transport sets its own value, as validate-prepush-record.sh does
+# with `GIT_ALLOW_PROTOCOL=ext`. This outranks every `protocol.*.allow` setting.
+export GIT_ALLOW_PROTOCOL=file
+
+# Refuse an empty `cd` (#1926). `cd ""` succeeds and stays where it is, so
+# `(cd "$sb" && release)` with an empty $sb runs in the real checkout; that is how
+# #1386 made two stray release commits. A bare `cd` is an unquoted empty path, and
+# would go to $HOME. Both stop the shell they run in, whatever follows.
+#
+# Callers often discard a subshell's status, so a refusal there is also written to
+# $CD_REFUSED, which run_test and generate_report turn into a failure. `$$` is the
+# suite's own PID even in a subshell, so the two agree on the name.
+#
+# Not exported: a script under test keeps the real `cd`. What this cannot reach
+# (`git -C`, `bash -c`, a file with no harness) spells the path `${x:?}`, and
+# tests/lint-sandbox-entry.sh checks that.
+CD_REFUSED="${TMPDIR:-/tmp}/librarian-cd-refused.$$"
+command rm -f "$CD_REFUSED"
+cd() {
+    local _arg _empty=""
+    [ "$#" -gt 0 ] || _empty=1
+    for _arg in "$@"; do
+        [ -n "$_arg" ] || _empty=1
+    done
+    if [ -n "$_empty" ]; then
+        _arg="refused cd to an empty path at ${BASH_SOURCE[1]:-?}:${BASH_LINENO[0]:-?}"
+        printf '%s\n' "$_arg" >&2
+        [ "$BASH_SUBSHELL" -eq 0 ] || printf '%s\n' "$_arg" >>"$CD_REFUSED"
+        exit 97
+    fi
+    # shellcheck disable=SC2164 # the caller handles the status, as with the builtin
+    builtin cd "$@"
+}

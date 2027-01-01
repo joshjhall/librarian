@@ -74,7 +74,7 @@ new_sandbox() {
     local __out="$1" dir
     dir="$(command mktemp -d "$WORKDIR/sandbox.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" init -q 2>/dev/null || return 1
+        git -C "${dir:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$dir/.worktrees"
     command printf '{}\n' >"$dir/claude.json"
     printf -v "$__out" '%s' "$dir"
@@ -93,11 +93,11 @@ new_sandbox_with_worktree() {
     # bash 3.2).
     new_sandbox __sb || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$__sb" -c user.email=t@t -c user.name=t \
+        git -C "${__sb:?}" -c user.email=t@t -c user.name=t \
         -c commit.gpgsign=false \
         commit -q --allow-empty -m init 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$__sb" worktree add -q "$__sb/.worktrees/issue-100" \
+        git -C "${__sb:?}" worktree add -q "$__sb/.worktrees/issue-100" \
         -b feature/issue-100 2>/dev/null || return 1
     printf -v "$__out" '%s' "$__sb"
 }
@@ -384,7 +384,7 @@ test_removed_worktree_cwd_refuses_cleanly() {
     SEED_OUT="$( (
         cd "$sb/.worktrees/issue-100" &&
             /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-                git -C "$sb" worktree remove --force \
+                git -C "${sb:?}" worktree remove --force \
                 "$sb/.worktrees/issue-100" 2>/dev/null
         /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
             "$REAL_BASH" "$SEED_SCRIPT" "$sb/.worktrees/issue-7" \
@@ -436,7 +436,7 @@ test_scrubs_tainted_git_env() {
     # A second, unrelated real repo the tainted env would pin repo_root() to.
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null
+        git -C "${outer:?}" init -q 2>/dev/null
     SEED_RC=0
     SEED_OUT="$(cd "$sb" &&
         GIT_DIR="$outer/.git" GIT_COMMON_DIR="$outer/.git" \

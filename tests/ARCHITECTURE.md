@@ -252,6 +252,16 @@ that the TSV contract is shared with.
 - **Harness.** Use `lib/harness.sh` (`test_suite` / `run_test` / `assert_*` /
   `skip_test`) for assertions and reporting; it matches the `containers`
   framework semantics so relocated tests run unmodified.
+- **Sandbox paths.** `cd ""` and `git -C ""` succeed and stay in the current
+  directory, so an empty sandbox variable runs the command in the real checkout
+  (#1926). The harness replaces `cd` with a function that refuses an empty path and
+  fails the test, even when the caller drops the status. Write the path as `"${x:?}"`
+  where that function cannot reach: every `-C "$x"`, a `bash -c '…'` string, and a
+  file that does not load the harness. `tests/lint-sandbox-entry.sh` enforces it.
+- **Git transport.** The harness and `tests/python/conftest.py` export
+  `GIT_ALLOW_PROTOCOL=file`, so git reaches local repositories only. A test that
+  needs another protocol sets the variable on that command, and a helper that drops
+  `GIT_*` from the environment sets it again.
 - **Graceful degradation.** Skip (don't fail) when an optional tool is absent —
   `skip_test` with a reason, gated on `command -v <tool>`. The suite must stay
   green on a bare host.

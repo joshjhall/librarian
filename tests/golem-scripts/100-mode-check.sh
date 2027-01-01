@@ -313,7 +313,7 @@ test_mode_drift_detected_without_state_file() {
 # runs with GOLEM_BASE_REF=main, as the watcher does in its own shell (#1831).
 _stacked_worktree() {
     local sb="$1" base="${2:-parent}" g
-    g=(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false)
+    g=(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false)
     "${g[@]}" branch -f main HEAD >/dev/null 2>&1 || true
     [ -n "${3:-}" ] || "${g[@]}" checkout -q -b parent
     "${g[@]}" commit -q --allow-empty -m parent-work
@@ -397,7 +397,7 @@ test_mode_moved_onto_newer_parent_is_not_drift() {
     new_sandbox sb
     _stacked_worktree "$sb"
     _stacked_git "$sb" commit -q --allow-empty -m parent-more
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" checkout -q --detach
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" checkout -q --detach
     _stacked_git "$sb" branch -f parent HEAD
     run_mode_check "$sb" --once --fix
     assert_exit 0 "$RUN_RC" "commits already on the parent branch are not the golem's"
@@ -413,7 +413,7 @@ test_mode_deleted_parent_still_counts() {
     local sb
     new_sandbox sb
     _stacked_worktree "$sb"
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" checkout -q --detach
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" checkout -q --detach
     _stacked_git "$sb" branch -q -D parent
     run_mode_check "$sb" --once
     assert_exit 0 "$RUN_RC" "a planning golem whose parent is gone is healthy"
@@ -428,7 +428,7 @@ test_mode_deleted_parent_still_counts() {
 test_mode_commit_base_still_counts() {
     local sb sha gd
     new_sandbox sb
-    sha="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" -c user.name=t -c user.email=t@t.t \
+    sha="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" -c user.name=t -c user.email=t@t.t \
         commit-tree "HEAD^{tree}" -p HEAD -m parent-work)"
     _stacked_worktree "$sb" "$sha"
     gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
@@ -458,7 +458,7 @@ test_mode_head_base_does_not_hide_own_commits() {
 test_mode_detached_head_base_is_not_recorded() {
     local sb gd
     new_sandbox sb
-    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "$sb" checkout -q --detach
+    /usr/bin/env "${GIT_SCRUB[@]/#/-u}" git -C "${sb:?}" checkout -q --detach
     _stacked_worktree "$sb" HEAD detached
     gd="$(_stacked_git "$sb" rev-parse --absolute-git-dir)"
     assert_equals "" "$(command sed -n 2p "$gd/golem-base")" "the parent line is blank"

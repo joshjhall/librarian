@@ -70,7 +70,7 @@ test_exotic_sgd_core_bare_poison_stays_loud() {
     fi
     # ATTACK (cycle-2 repro): poison core.bare from the worktree cwd. The residual
     # branch must STILL fail open LOUDLY, never flip to a silent allow.
-    git_clean -C "$EX_WT" config core.bare true 2>/dev/null || true
+    git_clean -C "${EX_WT:?}" config core.bare true 2>/dev/null || true
     local payload err out
     payload="$(printf '{"cwd":"%s","tool_name":"Edit","tool_input":{"file_path":"%s/seed.txt"}}' \
         "$EX_WT" "$EX_MAIN")"

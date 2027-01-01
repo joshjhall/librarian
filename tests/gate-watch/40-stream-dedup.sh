@@ -274,7 +274,7 @@ test_ghost_gate_dropped_when_no_trace() {
     local git_scrub=(GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
         GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES)
     /usr/bin/env "${git_scrub[@]/#/-u}" \
-        git -C "$tmp" init -q 2>/dev/null || return 1
+        git -C "${tmp:?}" init -q 2>/dev/null || return 1
     command mkdir -p "$tmp/.worktrees/.status"
     local ts
     ts="$(command date -u +%FT%TZ)"

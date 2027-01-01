@@ -49,11 +49,11 @@ hgit() {
 mk_repo() {
     local d pair got
     d="$(command mktemp -d "$SB/repo.XXXXXX")"
-    hgit -C "$d" init -q
+    hgit -C "${d:?}" init -q
     for pair in "$@"; do
-        hgit -C "$d" remote add "${pair%%=*}" "${pair#*=}"
+        hgit -C "${d:?}" remote add "${pair%%=*}" "${pair#*=}"
     done
-    got="$(hgit -C "$d" remote | command wc -l)"
+    got="$(hgit -C "${d:?}" remote | command wc -l)"
     assert_equals "$#" "$((got))" "fixture repo carries exactly $# remote(s)" >&2
     command printf '%s' "$d"
 }

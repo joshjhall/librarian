@@ -54,7 +54,7 @@ test_worktree_rm_round_trip() {
     assert_contains "$RUN_OUT" "deleted branch" "reports the branch deletion"
     local branches
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-34")"
+        git -C "${sb:?}" branch --list "feature/issue-34")"
     assert_equals "" "$branches" "the feature/issue-34 branch is gone after rm"
 }
 
@@ -751,15 +751,15 @@ test_worktree_rm_scrubs_tainted_git_env_for_mutations() {
     # ran its `git branch -D` in the tainted env, it would delete THIS branch.
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.email "test@example.com"
+        git -C "${outer:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.name "Test"
+        git -C "${outer:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
+        git -C "${outer:?}" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" branch "feature/issue-79" 2>/dev/null || return 1
+        git -C "${outer:?}" branch "feature/issue-79" 2>/dev/null || return 1
 
     # Run worktree-rm from the sandbox with the git env TAINTED toward outer.
     # No GIT_SCRUB on this invocation — the taint is the point; the script's own
@@ -778,9 +778,9 @@ test_worktree_rm_scrubs_tainted_git_env_for_mutations() {
 
     local sb_branch outer_branch
     sb_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-79")"
+        git -C "${sb:?}" branch --list "feature/issue-79")"
     outer_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" branch --list "feature/issue-79")"
+        git -C "${outer:?}" branch --list "feature/issue-79")"
     assert_output_empty "$sb_branch" \
         "the SANDBOX branch was deleted (the mutation targeted the right repo)"
     assert_not_empty "$outer_branch" \
@@ -824,7 +824,7 @@ test_worktree_rm_scrubs_git_config_injection_for_mutations() {
         "the worktree directory is gone after rm despite the config injection"
     local sb_branch
     sb_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-77")"
+        git -C "${sb:?}" branch --list "feature/issue-77")"
     assert_output_empty "$sb_branch" \
         "the sandbox branch was deleted despite the GIT_CONFIG_* injection (scrub clears the dynamic pairs)"
 }
@@ -856,15 +856,15 @@ test_worktree_rm_readonly_tainted_git_env_fails_loud() {
     # ran its `git branch -D` in the tainted env it would delete THIS branch.
     outer="$(command mktemp -d "$WORKDIR/outer.XXXXXX")" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" init -q 2>/dev/null || return 1
+        git -C "${outer:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.email "test@example.com"
+        git -C "${outer:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" config user.name "Test"
+        git -C "${outer:?}" config user.name "Test"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
+        git -C "${outer:?}" -c commit.gpgsign=false commit -q --allow-empty -m outerseed 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" branch "feature/issue-79" 2>/dev/null || return 1
+        git -C "${outer:?}" branch "feature/issue-79" 2>/dev/null || return 1
 
     # Source worktree-rm inside a child bash that makes GIT_DIR/GIT_COMMON_DIR
     # `declare -rx` BEFORE the script's `unset` runs, so the unset fails and
@@ -892,9 +892,9 @@ test_worktree_rm_readonly_tainted_git_env_fails_loud() {
     # same-named branch is untouched (no cross-repo delete).
     local sb_branch outer_branch
     sb_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-79")"
+        git -C "${sb:?}" branch --list "feature/issue-79")"
     outer_branch="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$outer" branch --list "feature/issue-79")"
+        git -C "${outer:?}" branch --list "feature/issue-79")"
     assert_not_empty "$sb_branch" \
         "the sandbox branch survives (aborted before the destructive branch -D)"
     assert_true "[ -e \"$sb/.worktrees/issue-79\" ]" \
@@ -963,16 +963,16 @@ test_worktree_rm_repairs_stale_core_worktree() {
     # Simulate the corruption an interrupted `git worktree remove --force`
     # leaves behind: core.worktree pointing at a now-deleted worktree path.
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config core.worktree "$sb/.worktrees/issue-99"
+        git -C "${sb:?}" config core.worktree "$sb/.worktrees/issue-99"
     run_in "$sb" "$WT_RM" 99
     assert_exit 0 "$RUN_RC" "worktree-rm exits 0 while repairing a stale core.worktree"
     assert_contains "$RUN_OUT" "repaired stale core.worktree" "reports the repair"
     local val inside
     val="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config --get core.worktree || true)"
+        git -C "${sb:?}" config --get core.worktree || true)"
     assert_equals "" "$val" "the stale core.worktree is unset after repair"
     inside="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" rev-parse --is-inside-work-tree 2>/dev/null || true)"
+        git -C "${sb:?}" rev-parse --is-inside-work-tree 2>/dev/null || true)"
     assert_equals "true" "$inside" "the main checkout is a work tree again after repair"
 }
 
@@ -983,12 +983,12 @@ test_worktree_rm_preserves_valid_core_worktree() {
     new_sandbox sb
     # Point core.worktree at a path that exists on disk (the sandbox itself).
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config core.worktree "$sb"
+        git -C "${sb:?}" config core.worktree "$sb"
     run_in "$sb" "$WT_RM" 99
     assert_exit 0 "$RUN_RC" "worktree-rm exits 0 with a valid core.worktree"
     local val
     val="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" config --get core.worktree || true)"
+        git -C "${sb:?}" config --get core.worktree || true)"
     assert_equals "$sb" "$val" "a valid, existing core.worktree is left untouched"
 }
 
@@ -1071,7 +1071,7 @@ test_worktree_rm_deregistered_clean_is_not_reported_dirty() {
         "the leftover directory is removed rather than skipped"
     local branches
     branches="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" branch --list "feature/issue-81")"
+        git -C "${sb:?}" branch --list "feature/issue-81")"
     assert_equals "" "$branches" "teardown continues to the branch after the leftover cleanup"
 }
 
@@ -1278,7 +1278,7 @@ test_worktree_rm_dirty_refusal_leaves_worktree_registered() {
     # worktree is still registered and the operator's own `git status` works.
     local listed
     listed="$(/usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$sb" worktree list --porcelain | command grep -c "issue-83" || true)"
+        git -C "${sb:?}" worktree list --porcelain | command grep -c "issue-83" || true)"
     assert_true "[ '$listed' -gt 0 ]" \
         "the worktree is still registered after the refusal (check ran before the mutation)"
     assert_true "[ -e '$sb/.git/worktrees/issue-83' ]" \

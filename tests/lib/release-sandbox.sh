@@ -302,8 +302,8 @@ done
 origin="$PR_SB/origin.git"
 case "$1 $2" in
     "pr create")
-        git -C "$origin" rev-parse "refs/heads/$head" >"$PR_SB/pr.head" || exit 1
-        [ ! -f "$PR_SB/foreign_head" ] || git -C "$origin" rev-parse refs/heads/main >"$PR_SB/pr.head"
+        git -C "${origin:?}" rev-parse "refs/heads/$head" >"$PR_SB/pr.head" || exit 1
+        [ ! -f "$PR_SB/foreign_head" ] || git -C "${origin:?}" rev-parse refs/heads/main >"$PR_SB/pr.head"
         printf '%s\n' "$title" >"$PR_SB/pr.title"
         echo OPEN >"$PR_SB/pr.state"
         ;;
@@ -349,8 +349,8 @@ STUB
 #!/usr/bin/env bash
 set -e
 o="$PR_SB/origin.git"
-new="$(git -C "$o" commit-tree "$(cat "$PR_SB/pr.head")^{tree}" -p refs/heads/main -m "$(cat "$PR_SB/pr.title")")"
-git -C "$o" update-ref refs/heads/main "$new"
+new="$(git -C "${o:?}" commit-tree "$(cat "$PR_SB/pr.head")^{tree}" -p refs/heads/main -m "$(cat "$PR_SB/pr.title")")"
+git -C "${o:?}" update-ref refs/heads/main "$new"
 echo "$new" >"$PR_SB/pr.merge"
 echo MERGED >"$PR_SB/pr.state"
 STUB

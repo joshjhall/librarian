@@ -172,11 +172,11 @@ new_git_sandbox() {
     # the #679 shape. Linux /tmp is not a symlink, so this is macOS-only.
     dir="$(cd "$dir" && command pwd -P)" || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" init -q 2>/dev/null || return 1
+        git -C "${dir:?}" init -q 2>/dev/null || return 1
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" config user.email "test@example.com"
+        git -C "${dir:?}" config user.email "test@example.com"
     /usr/bin/env "${GIT_SCRUB[@]/#/-u}" \
-        git -C "$dir" config user.name "Test"
+        git -C "${dir:?}" config user.name "Test"
     printf -v "$__out" '%s' "$dir"
 }
 
