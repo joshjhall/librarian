@@ -78,15 +78,15 @@
 #      they write: the last operand, the value of `-t`, every operand of `tee` and
 #      `install -d`, `of=` of `dd`. A source may be any path. Agents that may write
 #      files (rule 4) are exempt. The target follows the rules for a scratch path
-#      above, except that `"$d/x"` and `d="$(mktemp -d)"` also work. Refused though
+#      above, except that `"$d/x"`, `d="$(mktemp -d)"` and `f=$(mktemp)` also work, and
+#      a comment after the command is not read. Refused though
 #      harmless:
 #        - a target in another variable, or relative to a scratch directory:
 #          `cp a "$out"`, `cd /tmp/x && cp a .`, `ln -s /tmp/a`, and a second mktemp
 #          variable, since only the first is known;
 #        - a `$(`, a backtick, a `(` or a quoted `;`, `&` or `|` in any argument:
 #          `cp "$(pwd)/a" /tmp/x`, `cp "a;b" /tmp/x`, `tee >(wc)`;
-#        - an odd number of `"` or of `'`, even in a comment: `cp "it's" /tmp/x`,
-#          `cp a /tmp/x # it's`; and a here-string with a blank, `tee /tmp/x <<< "a b"`;
+#        - an odd number of `"` or of `'`: `cp "it's" /tmp/x`; and a here-string with a blank, `tee /tmp/x <<< "a b"`;
 #        - a device, other than `/dev/null` for `cp`, `tee` and `dd`, `/dev/stdout` and
 #          `/dev/stderr` for `tee` and `dd`, and `/dev/tty` for `tee`;
 #        - `"$d/x"` or `"$TMPDIR/x"` when the command mentions IFS; write `"$d"/x`;
@@ -97,7 +97,8 @@
 #          goes on after `2>&1 \`;
 #        - text where one of the names starts a line or follows a separator: a
 #          heredoc line `install the hook`, `grep "x|cp a b" f`. `ln -s` or `cp` with
-#          nothing after it, as in `grep 'x|ln -s' f`, is fine.
+#          nothing after it, as in `grep 'x|ln -s' f`, is fine, but not with a flag
+#          that takes a value, as in `grep 'x|cp -t' f`.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match, and from the
 #      `cp`/`install`/`ln`/`tee`/`dd` match (#1945), only. See
@@ -1183,12 +1184,13 @@ copy_word() {
 #
 # The mktemp variable may also come from `d="$(mktemp -d)"`, which $mktemp_var does not
 # read: `rm` and `mv` keep that stricter reading, so no denial is lost. It is looked up
-# on first use, since this hook runs before every command.
+# on first use, since this hook runs before every command. A bare `mktemp` makes a
+# file, which is as good a target.
 copy_target_ok() {
     if [ -z "${copy_mktemp_var+set}" ]; then
         copy_mktemp_var="${mktemp_var:-$(printf '%s' "$norm" |
             "$TR" ';&|' '\n\n\n' |
-            "$SED" -E -n 's/.*(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)="[`$][({]*mktemp[[:space:]].*/\2/p' |
+            "$SED" -E -n 's/.*(^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)="?[`$][({]*mktemp([[:space:])`].*|$)/\2/p' |
             "$HEAD" -n1)}"
     fi
     local mktemp_var="$copy_mktemp_var"
@@ -1218,18 +1220,39 @@ copy_words_ok() {
         install) valued="Stmog" ;; # the short flags that take a value
         tee) valued="" all=1 ;;
     esac
+    # `cp' a b`, from `grep 'x|cp' a b`, is text: a command name has no open quote.
+    for quote in \" \'; do
+        quotes="${seg%% *}"
+        quotes="${quotes//[!$quote]/}"
+        [ $((${#quotes} % 2)) -eq 0 ] || return 0
+    done
+    # Drop a comment: a `#` that starts a word outside quotes. Everything that the
+    # split cut off after it is comment too.
+    case "$seg" in
+        *" #"*)
+            flag="${seg%%" #"*}"
+            quote="${flag//[!\"]/}"
+            quotes="${flag//[!\']/}"
+            case "$((${#quote} % 2))$((${#quotes} % 2))$flag" in
+                00*\\) ;;
+                00*) seg="$flag" copy_comment=1 ;;
+            esac
+            ;;
+    esac
     # A word was cut at `$(`, a backtick or `(`: the target may be in the missing part.
-    [ "$seg_cut" = "0" ] || return 1
+    [ "$seg_cut" = "0" ] || [ "$copy_comment" = "1" ] || return 1
     case "$seg" in
         *" "*) seg="${seg#* }" ;;
         *) seg="" ;;
     esac
     # An open quote means the split cut a quoted word. `ln -s' f`, from
-    # `grep 'x|ln -s' f`, is text: the quote closes right after the flag.
+    # `grep 'x|ln -s' f`, is text: the quote closes right after the flag. In
+    # `cp -S';' a live` it opens there, so a flag that takes a value is no text.
     for quote in \" \'; do
         quotes="${seg//[!$quote]/}"
         [ $((${#quotes} % 2)) -eq 0 ] && continue
         case "${seg%% *}" in
+            -*["${valued:-/}"]*) ;;
             -*[\"\']) return 0 ;;
         esac
         return 1
@@ -1245,7 +1268,6 @@ copy_words_ok() {
             continue
         fi
         case "$tok" in
-            '#'*) break ;;
             [\<\>]* | [0-9][\<\>]*)
                 # A redirect, which has its own scan. Its file may be the next word.
                 case "$tok" in
@@ -1350,6 +1372,13 @@ copy_words_ok() {
 # `copy_head` when the command has ended.
 copy_tail_ok() {
     local tail
+    if [ "$copy_comment" = "1" ]; then
+        copy_head=""
+        return 0
+    fi
+    case "$copy_prev$_cut$1" in
+        *[\<\>]"$_cut "*) set -- "${1# }" ;; # `2>& 1`
+    esac
     case "$copy_prev$_cut$1" in
         *[\<\>]"$_cut"*" "*) tail="${1#* }" ;; # the first word is the redirect's own
         *[\<\>]"$_cut"*) return 0 ;;
@@ -1473,7 +1502,9 @@ matched_dir=""
 matched=""
 # For copy_ok (#1945): `copy_head` names the copy command that the segment before this
 # one belongs to, `copy_prev` is that segment, and `copy_join` holds a copy command
-# whose line ends in a backslash, until all of its lines are there.
+# whose line ends in a backslash, until all of its lines are there. `copy_comment` is 1
+# once a comment has ended the command.
+copy_comment=0
 copy_head=""
 copy_prev=""
 copy_join=""
@@ -1613,6 +1644,7 @@ while IFS= read -r seg; do
         cp | /bin/cp | /usr/bin/cp | install | /usr/bin/install | ln | /bin/ln | /usr/bin/ln | tee | /usr/bin/tee | dd | /bin/dd | /usr/bin/dd) # lint-allow-path: deny-set match DATA, not an invocation
             [ -n "$agent_id" ] && [ "$may_write" -ne 0 ] || continue
             copy_head="${head##*/}"
+            copy_comment=0
             case "$seg" in
                 *' \')
                     copy_join="$seg"

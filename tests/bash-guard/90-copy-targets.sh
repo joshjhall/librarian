@@ -30,6 +30,20 @@ cp /tmp/a `echo live`
 cp a live -S /tmp/x
 install a live -m /tmp/x
 install a live --mode /tmp/x
+install a live --owner /tmp/x
+install a live --group /tmp/x
+install a live -o /tmp/x
+install a live -g /tmp/x
+cp a live --suffix /tmp/x
+cp a -
+ls | tee -
+cp -S';' /tmp/a live
+ln -S'|' -bf /tmp/a live
+cp -t';' /tmp/a
+cp -S " #" /tmp/a live
+cp \ # live
+cp a live # (original)
+cp $(echo a) live # (original)
 cp a "/tmp/b live"
 ln -sf a /dev/null
 install a /dev/null
@@ -37,6 +51,12 @@ install a /dev/null
 "cp" a live
 /bin/cp a live # lint-allow-path: input for the guard
 /usr/bin/install a live # lint-allow-path: input for the guard
+/usr/bin/cp a live # lint-allow-path: input for the guard
+/bin/ln a live # lint-allow-path: input for the guard
+/usr/bin/ln a live # lint-allow-path: input for the guard
+/usr/bin/tee a live # lint-allow-path: input for the guard
+/bin/dd of=live # lint-allow-path: input for the guard
+/usr/bin/dd of=live # lint-allow-path: input for the guard
 if true; then cp a live; fi
 ls && FOO=/x cp a live
 ls | xargs cp -t live
@@ -85,6 +105,7 @@ cp /tmp/a /tmp/b 2>&1 live
 cp /tmp/a /tmp/b &>/dev/null live
 cp /tmp/a /tmp/b >/dev/null 2>&1 2>&1 live
 cp /tmp/a /tmp/b 2>&1 -t live
+cp /tmp/a /tmp/b 2>& 1 live
 EOF
     spelling_is deny $'cp /tmp/a \\\n live'
     spelling_is deny $'cp \\\n -r \\\n /tmp/a \\\n live && ls'
@@ -105,6 +126,7 @@ cp a /tmp/x 2>&1; rm live
 cp a /tmp/x > live
 EOF
     spelling_is deny $'cp a /tmp/x \\\n; rm live'
+    spelling_is deny $'cp a /tmp/x # note\ncp $(echo a) live'
 }
 
 test_copy_to_scratch() {
@@ -122,6 +144,7 @@ cp --target-directory /tmp/x live
 cp live "/tmp/x"
 cp live '/tmp/x'
 cp "my file" /tmp/x
+cp " #" /tmp/x
 cp "$src" /tmp/x
 cp live $TMPDIR/x
 cp live "$TMPDIR/x"
@@ -143,6 +166,18 @@ cp live /tmp/x; echo $(ls live)
 cp live /tmp/x; ls 2>&1 live
 cp live /tmp/x && (ls live)
 cp live /tmp/x # then live
+cp live /tmp/x # it's
+cp live /tmp/x # keep (original)
+ls | tee /tmp/x # `jq` and $(all)
+cp live /tmp/x # see 2>&1 there
+cp live /tmp/x 2>&1 # keep (original)
+cp live /tmp/x 2>& 1
+cp live /tmp/x >& 2
+cp live /tmp/x 2>& 1 | head
+f=$(mktemp); ls | tee "$f"
+f=$(mktemp); cp live $f
+f="$(mktemp)"; ls | tee "$f"
+f=`mktemp`; ls | tee "$f"
 d=$(mktemp -d); cp live "$d/x"
 d=$(mktemp -d); cp live "$d"/x
 d=$(mktemp -d); cp live $d
@@ -158,6 +193,10 @@ ls | tee -a /tmp/x /tmp/y
 ls | tee
 ls | tee /dev/null
 ls | tee /dev/stderr | wc -l
+ls | tee /dev/stdout
+ls | tee /dev/tty
+dd if=live of=/dev/stdout
+dd if=live of=/dev/stderr
 dd if=live of=/tmp/x bs=1
 dd if=live of=/dev/null
 dd if=live
@@ -173,6 +212,8 @@ grep 'ln -s\|cp' f # lint-allow-gnu-regex: input for the guard
 grep 'cp\|ln -s\|x' f # lint-allow-gnu-regex: input for the guard
 grep -E 'a|ln -s' tests/x
 grep -E "a|ln -s" tests/x
+grep 'x|cp' a b
+grep "x|cp" a b
 cp --help
 echo cp a live
 make install live
@@ -188,6 +229,9 @@ d="$(mktemp -d)"; cp a "$d/x"; rm -rf "$d"
 d="$(mktemp -d)"; d=/workspace; cp a "$d/x"
 d=$(mktemp -d); d=/workspace; cp a "$d/x"
 d="$(mktemp -d)"; cp a "$e/x"
+f=$(mktemp); cp a "$f"; rm "$f"
+f=$(mktemp); f=/workspace/x; cp a "$f"
+f=$(mktempx); cp a "$f"
 EOF
 }
 
@@ -205,12 +249,12 @@ cp -S~ a /tmp/x
 install -m"$m" a /tmp/x
 cp a /tmp/x>/dev/null
 cp "it's" /tmp/x
-cp a /tmp/x # it's
 tee /tmp/x <<< "a b"
 cp a /dev/stdout
 ls | tee /dev/fd/3
 while IFS= read -r f; do cp "$f" "$TMPDIR/x"; done
 grep "x|cp a b" f
+grep 'x|cp -t' f
 EOF
     spelling_is deny $'cp a /tmp/x 2>&1 \\\n | head'
     spelling_is deny $'cat <<E\ninstall the hook\nE'
