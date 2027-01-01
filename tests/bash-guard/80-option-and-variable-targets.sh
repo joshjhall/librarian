@@ -161,6 +161,10 @@ TMPDIR=$TMPDIR`echo /../workspace`; rm -rf $TMPDIR
 d=$(mktemp -d); read -ad <<< /workspace; rm -rf $d
 d=$(mktemp -d); read -rad < f; rm -rf $d
 d=$(mktemp -d); wait -p d; rm -rf $d
+d=$(mktemp -d); wait -pd; rm -rf $d/x
+d=$(mktemp -d); wait -fnpd; rm -rf $d/x
+d=$(mktemp -d); d=$d<(ls)/../../repo; rm -rf $d
+d=$(mktemp -d); d="$d">(ls)/../../repo; rm -rf $d
 d=$(mktemp -d); coproc d { cat; }; rm -rf $d
 EOF
     # Input for the guard, never run here. Quoted, because the bash-3.2 lint reads a bare
@@ -205,6 +209,9 @@ d=$(mktemp -d); echo "in d=$d done"; rm -rf "$d"
 d=$(mktemp -d); d="$d"; rm -rf "$d"
 d=$(mktemp -d); d=${d}; rm -rf "$d"
 TMPDIR=$TMPDIR; rm -rf $TMPDIR/f
+d=$(mktemp -d); echo "d=$d">/tmp/log; rm -rf "$d"
+d=$(mktemp -d); echo d=$d>&2; rm -rf "$d"
+d=$(mktemp -d); echo "d=$d">>/tmp/log; rm -rf "$d"
 d=$(mktemp -d); sleep 1 & wait $!; rm -rf "$d"
 d=$(mktemp -d); read -ra x < $d/f; read -rd '' x; rm -rf "$d"
 TMPDIR="$(mktemp -d)"; rm -rf $TMPDIR/f

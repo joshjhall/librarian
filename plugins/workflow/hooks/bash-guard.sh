@@ -191,7 +191,8 @@
 #     mktemp assignment itself (`d=$(mktemp -d)/../../repo`), a name after a separator
 #     that is quoted or in a substitution (`read -d ';' d`), or a name that bash builds
 #     (`unset {TMPDIR,x}`, `unset $'TMPDIR'`).
-#   - a command behind a quoted assignment with a blank in it: `FOO="a b" rm -rf x`.
+#   - a command behind an assignment with a quoted or escaped blank in it:
+#     `FOO="a b" rm -rf x`, `FOO=a\ b rm -rf x`.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
 #     `git --git-dir=<wt>/.git --work-tree=<wt> reset --hard` in EITHER the
@@ -530,11 +531,13 @@ var_reassigned() {
     # word: `d="$d /live"` and `d=$d" /live"` add a second path.
     before='[ ;&|({`]'
     # No backtick: after `$d` it opens a substitution that adds to the value.
-    after='[ ;&|)]'
-    for rhs in "\$$name" "\${$name}"; do
-        text=${text//$before"$name=$rhs"$after/;}
-        text=${text//$before"\"$name=$rhs\""$after/;}
-        text=${text//$before"$name=\"$rhs\""$after/;}
+    # Nor `<(` or `>(`, for the same reason; any other `<` or `>` is a redirect.
+    for after in '[ ;&|)]' '[<>][!(]'; do
+        for rhs in "\$$name" "\${$name}"; do
+            text=${text//$before"$name=$rhs"$after/;}
+            text=${text//$before"\"$name=$rhs\""$after/;}
+            text=${text//$before"$name=\"$rhs\""$after/;}
+        done
     done
     text=${text//$quotes/}
     # A `&` or `|` that is part of a redirect does not end the command.
@@ -553,6 +556,7 @@ var_reassigned() {
     for re in "$start$name(\\+?=|\\[|:=)" \
         "$start(unset|read|local|declare|typeset|mapfile|readarray|getopts|wait|coproc)[[:space:]<>]([^;&|]*[[:space:]])?$name$end" \
         "${start}read[[:space:]<>]([^;&|]*[[:space:]])?-[[:alpha:]]*a$name$end" \
+        "${start}wait[[:space:]<>]([^;&|]*[[:space:]])?-[[:alpha:]]*p$name$end" \
         "$start(for|select)[[:space:]]+$name$end" \
         "${start}printf[[:space:]<>]([^;&|]*[[:space:]])?-v[[:space:]]*$name$end"; do
         [[ $text =~ $re ]] && return 0
