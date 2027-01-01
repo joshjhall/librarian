@@ -59,6 +59,11 @@
 #          (`grep '&>' f; rm /tmp/a`), or is followed by an argument, a comment or
 #          another redirect: `rm /tmp/a &>/dev/null 2>&1`, where `&>/dev/null` alone
 #          does the same and passes.
+#        - an mv flag right after `-t` or `--target-directory`, or after a short flag
+#          that ends in `t`: that word is the directory, as in `mv -t -x /tmp/a`.
+#      (#1923) An unquoted `>` before a single digit writes a file with that name, so
+#      `(( n > 1 ))`, `[[ a > 1 ]]` and a `> 1` in a comment or a heredoc are denied;
+#      use `-gt`, or `$(( ))`.
 #      And for both, a write or an rm that ends right at a closing backtick, and a
 #      redirect to a descriptor in a variable after a blank (`>& $fd`).
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
@@ -172,6 +177,7 @@
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a
 #     scratch dir) — the natural `mktemp-then-delete` forms ARE covered.
+#   - a command behind a quoted assignment with a blank in it: `FOO="a b" rm -rf x`.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
 #     `git --git-dir=<wt>/.git --work-tree=<wt> reset --hard` in EITHER the
@@ -815,9 +821,13 @@ case "$norm_redir" in
                 esac
                 _tgt="$_word"
             fi
-            case "$_tgt" in
-                # `2>`/`>&1` fd number, not a file
-                [0-9]) [ "$_word" = "$_tgt" ] && continue ;;
+            # `>&1` names a descriptor. After any other `>`, digits are a file (#1923).
+            case "$_rest" in
+                '&'[0-9]*)
+                    case "$_tgt" in
+                        [0-9]) [ "$_word" = "$_tgt" ] && continue ;;
+                    esac
+                    ;;
             esac
             { is_scratch "$_tgt" && scratch_chars_ok "$_word"; } || {
                 redir_bad=0
@@ -939,6 +949,10 @@ operand_spelling_ok() {
                 *mv | *mv[\"\'])
                     case "$tok" in
                         --t*=* | -t?* | -[!-]*t?*) rc=1 ;;
+                    esac
+                    # The word after `-t` is a directory, even one named `-x` (#1923).
+                    case "$prev" in
+                        -t | -[!-]*t | --t*) rc=1 ;;
                     esac
                     ;;
             esac
@@ -1117,6 +1131,7 @@ matched_dir=""
 matched=""
 while IFS= read -r seg; do
     seg_cut=0
+    path_assigned=0
     case "$seg" in
         *"$_cut") seg_cut=1 seg="${seg%"$_cut"}" ;;
     esac
@@ -1137,7 +1152,19 @@ while IFS= read -r seg; do
             *) break ;;
         esac
         case "$first" in
-            */*) break ;; # a path, not a bare VAR=/wrapper
+            */*)
+                # `NAME=/path` is an assignment (#1923); `/bin/x` and `a/b=c` are paths.
+                # With an odd number of quotes the value goes on past the blank, so the
+                # next word is not a command.
+                case "${first%%=*}" in
+                    "$first" | */*) break ;;
+                esac
+                _quotes="${first//[!\"\']/}"
+                [ $((${#_quotes} % 2)) -eq 0 ] || break
+                path_assigned=1
+                seg="${seg#* }"
+                seg="${seg#"${seg%%[![:space:]]*}"}"
+                ;;
             *=*)
                 seg="${seg#* }"
                 seg="${seg#"${seg%%[![:space:]]*}"}"
@@ -1180,6 +1207,9 @@ while IFS= read -r seg; do
         # above, and one that fails toward allow). NOT a deny-head itself — the
         # walk continues to the real command.
         cd)
+            # Not followed behind `NAME=/path`: it never was, and a new target could
+            # turn a denial into an allow.
+            [ "$path_assigned" = "0" ] || continue
             _cdop="${seg#* }"
             _cdop="${_cdop%% *}"
             case "$_cdop" in

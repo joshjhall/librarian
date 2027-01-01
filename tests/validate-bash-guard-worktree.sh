@@ -221,6 +221,14 @@ test_deny_reset_after_allowed_command() {
     assert_decision "$MAIN_DIR" "git -C $WT_DIR reset --hard; rm live" deny "the reset comes first"
     assert_decision "$WT_DIR" "rm live; git reset --hard" allow "own worktree, after an rm"
 }
+# `NAME=/path` before git hid the verb (#1923). A `cd` behind one is still not
+# followed: it could move a denied command's target and allow it.
+test_path_assignment_before_git() {
+    jq_required || return 0
+    assert_decision "$MAIN_DIR" "FOO=/x git -C $WT_DIR reset --hard" deny "git behind NAME=/path"
+    assert_decision "$WT_DIR" "cd $WT2_DIR; FOO=/x cd $WT_DIR; git reset --hard" deny \
+        "a cd behind NAME=/path does not change the target"
+}
 test_deny_cd_persists_across_segments() {
     jq_required || return 0
     # A `cd` is a property of the SHELL, not of the next command, so it must still
@@ -1195,6 +1203,7 @@ run_test test_deny_git_checkout_dashdash "AC1 deny: git -C <wt> checkout --"
 run_test test_deny_chained_after_poll "AC1 deny: chained after a poll"
 run_test test_deny_reset_after_odd_scratch_rm "deny: a reset after a scratch rm with an odd spelling (#1912)"
 run_test test_deny_reset_after_allowed_command "deny: a reset after any command the main session may run (#1922)"
+run_test test_path_assignment_before_git "deny: git behind NAME=/path, and a cd there is not followed (#1923)"
 run_test test_deny_cd_persists_across_segments "AC1 deny: cd persists across an intervening segment"
 run_test test_deny_tilde_path_to_worktree "AC1 deny: ~/-prefixed path (review BLOCKING regression)"
 run_test test_deny_peer_to_peer "AC1 deny: peer worktree -> peer worktree"

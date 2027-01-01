@@ -199,7 +199,7 @@ test_spelling_glob_that_matches() {
     rm -rf "$box"
 }
 
-# `>&` with a blank before a file name writes that file, like `>&file`.
+# `>&` before a file name writes that file, with or without a blank between them.
 test_spelling_amp_blank() {
     jq_required || return 0
     local cmd
@@ -213,6 +213,9 @@ echo x >& /dev/null.py
 echo x >& /tmp/../repo/f
 echo x >& /tmp/.\./repo/f
 echo x >& $f
+echo x >&/tmp/.\./repo/f
+echo x >&/tmp/{.,}./repo/f
+echo x >&/tmp/{a,b}
 EOF
     spelling_is deny $'echo x >&\ttracked.py'
     while IFS= read -r cmd; do
@@ -225,6 +228,7 @@ echo x 2>& -
 echo x >& /dev/null
 echo x >& /dev/null; ls
 echo x >& /tmp/x.log
+echo x >&/tmp/x.log
 echo x >& 12
 EOF
 }
