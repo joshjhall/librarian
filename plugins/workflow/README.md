@@ -192,6 +192,7 @@ root-relative files there.
 Set any of these as an environment variable, or by its key in `librarian.toml`. The
 environment wins. [docs/librarian-config.md](docs/librarian-config.md) says which
 file each key belongs in and what a value may be.
+[docs/merge-settings.md](docs/merge-settings.md) explains the merge settings.
 
 <!-- BEGIN GENERATED config keys: edit librarian-config.keys.tsv, then `just gen-config-docs` -->
 
