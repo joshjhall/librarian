@@ -277,13 +277,14 @@ lib/shared.sh:1: $line" "${BAD%$'\n'}" "only the files whose shell lacks the fun
     assert_true "! (scan_files() { [ \$1 = 1 ]; }; scan_tree '$t')" "a failed scan is not a clean one"
 }
 
-# suite BODY — run a suite with one test in a child, from a directory holding
-# nothing. OUT and RC are its output and status.
+# suite BODY [BEFORE [AFTER]] — run a suite with one test in a child, from a directory
+# holding nothing. BEFORE and AFTER are lines around that test. OUT and RC are its
+# output and status.
 suite() {
     command rm -rf "$SANDBOX/cwd"
     command mkdir -p "$SANDBOX/cwd"
     command printf '%s\n' '#!/usr/bin/env bash' ". \"$SCRIPT_DIR/lib/harness.sh\"" 'sb=""' \
-        "case_body() { $1" '}' "${2:-}" 'run_test case_body "the case"' 'generate_report' >"$SANDBOX/suite.sh"
+        "case_body() { $1" '}' "${2:-}" 'run_test case_body "the case"' "${3:-}" 'generate_report' >"$SANDBOX/suite.sh"
     RC=0
     OUT="$(cd "$SANDBOX/cwd" && TMPDIR="$SANDBOX" bash "$SANDBOX/suite.sh" 2>&1)" || RC=$?
 }
@@ -295,6 +296,7 @@ test_guard_stops_the_command() {
         assert_true "[ ! -e '$SANDBOX/cwd/ran' ]" "the command did not run: $body"
         assert_true "[ $RC -ne 0 ]" "the suite failed: $body"
         assert_contains "$OUT" "refused cd to an empty path at $SANDBOX/suite.sh:" "the site is named: $body"
+        assert_not_contains "$OUT" "the case ... PASS" "the test itself is the one that fails: $body"
     done <<'EOT'
 (cd "$sb" && : >ran)
 (cd "$sb"; : >ran) || true
@@ -306,7 +308,16 @@ if (cd -- "$sb" && : >ran); then :; fi
 cd "$sb" || true; : >ran
 EOT
     suite ':' '(cd "$sb" && : >ran) || true'
-    assert_true "[ $RC -ne 0 ]" "a refusal outside any test fails the suite"
+    assert_true "[ $RC -ne 0 ]" "a refusal before the first test fails the suite"
+    # No test is left to fail here, so generate_report has to count it.
+    suite ':' '' '(cd "$sb" && : >ran) || true'
+    assert_true "[ $RC -ne 0 ]" "a refusal after the last test fails the suite"
+    assert_contains "$OUT" "the case ... PASS" "the test before it still passes"
+    assert_contains "$OUT" "about to run outside its sandbox" "the report says what happened"
+    assert_contains "$OUT" "Failed:  1" "and counts it"
+    suite 'skip_test "no tool"' '' '(cd "$sb" && : >ran) || true'
+    assert_contains "$OUT" "Skipped: 1" "a skip before it is still counted"
+    assert_equals "" "$(command find "$SANDBOX" -name 'librarian-cd-refused.*')" "no marker is left behind"
     # Without the function the same command does run, or the cases above prove nothing.
     suite '(builtin cd "$sb" && : >ran)' # lint-allow-unguarded-sandbox: the unguarded control
     assert_true "[ -e '$SANDBOX/cwd/ran' ]" "control: the builtin runs the command in the current directory"

@@ -673,7 +673,7 @@ assert_contract_carries() {
 
 # generate_report prints a summary and exits non-zero if any test failed.
 generate_report() {
-    # A refusal outside any test, such as in suite setup.
+    # A refusal after the last test: run_test has reported any earlier one.
     if [ -e "$CD_REFUSED" ]; then
         TEST_STATUS=""
         _fail_on_refused_cd
