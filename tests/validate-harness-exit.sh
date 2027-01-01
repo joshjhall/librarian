@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# An aborted suite must not exit 0 (#1942).
+# A suite that aborts once its tests have started must not exit 0 (#1942).
 #
 # In bash 3.2, a suite with its own EXIT trap that aborts on `${x:?}` or an unset
 # variable exits 0. run_test takes over that trap to correct it. Each case here writes a
@@ -103,6 +103,14 @@ test_bash32_abort_between_tests_fails() {
     assert_not_contains "$OUT" "in probe" "a finished test is not blamed"
 }
 
+# harness.sh leaves a suite with no EXIT trap alone, because it already fails.
+# shellcheck disable=SC2016 # fixture text, expanded in the child
+test_bash32_abort_without_a_trap_fails() {
+    need_bash32 || return 0
+    run_suite "$BASH32" "" ': "${empty:?}"'
+    assert_equals 1 "$RC" "a suite with no EXIT trap exits 1"
+}
+
 test_bash32_healthy_suite_passes() {
     need_bash32 || return 0
     check_healthy_suite "$BASH32"
@@ -120,6 +128,19 @@ test_other_exit_codes_are_kept() {
     assert_equals 77 "$RC" "the suite keeps its own exit code"
     assert_contains "$OUT" "cleanup saw 77" "and its cleanup sees it"
     assert_not_contains "$OUT" "ABORTED" "and nothing is reported as aborted"
+}
+
+# The suite's own action must not decide the verdict.
+test_action_cannot_change_the_verdict() {
+    run_suite "$BASH" "trap 'echo \"cleanup saw \$?\"; exit 0' EXIT" 'exit 0'
+    assert_aborted 'an action that calls exit 0'
+    run_suite "$BASH" "trap 'exit 0' EXIT" 'exit 3'
+    assert_equals 3 "$RC" "an action that calls exit 0 does not hide a real failure"
+
+    run_suite "$BASH" "trap '[ -n \"\" ] && echo no' EXIT" 'true'
+    assert_equals 0 "$RC" "a passing suite whose action ends in a false && exits 0"
+    run_suite "$BASH" "trap '[ -n \"\" ] && echo no' EXIT" 'exit 77'
+    assert_equals 77 "$RC" "and a skip code is kept"
 }
 
 # check_healthy_suite <bash> — subshells that set an EXIT trap and exit 0 are not the
@@ -165,9 +186,11 @@ test_replaced_and_removed_traps() {
 run_test test_bash32_has_the_defect "bash 3.2 has the false exit 0 (control)"
 run_test test_bash32_abort_in_a_test_fails "bash 3.2: an abort inside a test fails the suite"
 run_test test_bash32_abort_between_tests_fails "bash 3.2: an abort between tests fails the suite"
+run_test test_bash32_abort_without_a_trap_fails "bash 3.2: an abort with no EXIT trap already fails"
 run_test test_bash32_healthy_suite_passes "bash 3.2: a healthy suite still passes"
 run_test test_exit_0_in_a_test_fails "exit 0 inside a test fails the suite"
 run_test test_other_exit_codes_are_kept "a non-zero exit code is kept"
+run_test test_action_cannot_change_the_verdict "the suite's own action cannot change the verdict"
 run_test test_healthy_suite_passes "a healthy suite still passes"
 run_test test_subshell_leaves_the_cleanup_alone "a subshell does not run the suite's cleanup"
 run_test test_replaced_and_removed_traps "a replaced or removed EXIT trap is honored"

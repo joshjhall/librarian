@@ -86,17 +86,23 @@ _adopt_exit_trap() {
     builtin trap _suite_on_exit EXIT
 }
 
-# Internal: the EXIT trap. Run the suite's own action, then correct a false 0.
+# Internal: the EXIT trap. Correct a false 0, then run the suite's own action.
 _suite_on_exit() {
-    local _st=$? _false_zero=""
+    local _st=$?
     if [ "$_st" -eq 0 ] && [ -z "$_SUITE_REPORTED" ]; then
-        _false_zero=1
         _st=1
         printf '\n%s\n' "${_C_RED}ABORTED${_C_RESET} ${SUITE_NAME:-suite}: exited before its report${_SUITE_RUNNING_TEST:+, in $_SUITE_RUNNING_TEST}" >&2
     fi
-    # The `else` is what hands the action `$?` without `set -e` ending the trap here.
-    if (exit "$_st"); then eval "$_SUITE_EXIT_ACTION"; else eval "$_SUITE_EXIT_ACTION"; fi
-    [ -z "$_false_zero" ] || exit 1
+    # The action must not change the verdict. The final `:` stops one that ends in a false
+    # `&&` list from failing `eval`. After a failure a subshell contains an `exit 0`, and
+    # the `||` hands the action `$?` without `set -e` ending the trap here.
+    local _action="$_SUITE_EXIT_ACTION"$'\n:'
+    if [ "$_st" -eq 0 ]; then
+        eval "$_action"
+    else
+        (exit "$_st") || (eval "$_action") || :
+        exit "$_st"
+    fi
 }
 
 # --- Suite / test lifecycle -------------------------------------------------
