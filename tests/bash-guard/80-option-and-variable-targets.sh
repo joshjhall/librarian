@@ -104,3 +104,80 @@ FOO="/tmp rm live"
 ./a=b rm live
 EOF
 }
+
+test_target_scratch_variable_reassigned() {
+    jq_required || return 0
+    spelling_rows deny <<'EOF'
+TMPDIR=/workspace; truncate -s 0 $TMPDIR/f
+TMPDIR=/workspace; echo x > $TMPDIR/f
+TMPDIR=/workspace; rm -rf "$TMPDIR"
+unset TMPDIR; truncate -s 0 $TMPDIR/f
+unset -v x TMPDIR; truncate -s 0 $TMPDIR/f
+export TMPDIR=/workspace; rm -rf ${TMPDIR}/f
+export "TMPDIR=/workspace"; rm -rf $TMPDIR/f
+TMPDIR+=/../workspace; rm -rf $TMPDIR/f
+: ${TMPDIR:=/workspace}; rm -rf $TMPDIR/f
+: ${TMPDIR=/workspace}; rm -rf $TMPDIR/f
+d=$(mktemp -d); d=/workspace; truncate -s 0 $d/f
+d=$(mktemp -d); d=/workspace; rm -rf "$d"
+d=$(mktemp -d); d=$d/../repo; rm -rf $d
+d=$(mktemp -d); d[0]=/workspace; rm -rf $d
+d=$(mktemp -d); { d=/workspace; }; rm -rf $d
+d=$(mktemp -d); ls && d=/workspace && rm -rf $d
+d=$(mktemp -d); read d < f; rm -rf $d
+d=$(mktemp -d); read -r a d; rm -rf $d
+d=$(mktemp -d); \read d; rm -rf $d
+d=$(mktemp -d); for d in *; do rm -rf $d; done
+d=$(mktemp -d); select d in *; do rm -rf $d; done
+d=$(mktemp -d); printf -v d %s /workspace; rm -rf $d
+d=$(mktemp -d); printf -vd %s /workspace; rm -rf $d
+d=$(mktemp -d); f() { local d; rm -rf $d/x; }
+d=$(mktemp -d); declare d; rm -rf $d
+d=$(mktemp -d); typeset -r d; rm -rf $d
+d=$(mktemp -d); getopts ab d; rm -rf $d
+EOF
+    # Input for the guard, never run here. Quoted, because the bash-3.2 lint reads a bare
+    # bash-4 command name at the start of a statement as a use of it.
+    local cmd
+    for cmd in 'mapfile -t' 'readarray'; do
+        spelling_is deny "d=\$(mktemp -d); $cmd d < f; rm -rf \$d"
+    done
+    spelling_is deny $'d=$(mktemp -d)\nd=/workspace\nrm -rf $d'
+    spelling_is deny $'d=$(mktemp -d); d\\\n=/workspace; rm -rf $d'
+    spelling_is deny $'unset\tTMPDIR; rm -rf $TMPDIR/f'
+}
+
+# Harmless, and refused: the guard's header lists them.
+test_target_scratch_variable_cost() {
+    jq_required || return 0
+    spelling_rows deny <<'EOF'
+TMPDIR=/tmp/x; rm $TMPDIR/f
+local d; d=$(mktemp -d); rm -rf $d
+d=$(mktemp -d); rm -rf $d; unset d
+EOF
+    spelling_is deny $'d=$(mktemp -d)\npython3 - "$d" <<\'E\'\nd=sys.argv[1]\nE\nrm -rf "$d"'
+}
+
+test_target_scratch_variable_untouched() {
+    jq_required || return 0
+    spelling_rows allow <<'EOF'
+d=$(mktemp -d); truncate -s 0 $d/file
+truncate -s 0 $TMPDIR/x
+echo x > $TMPDIR/x
+d=`mktemp -d`; rm -rf $d
+TMPDIR=$(mktemp -d); rm -rf $TMPDIR
+local d=$(mktemp -d); rm -rf $d
+d=$(mktemp -d); find $d -type d; rm -rf $d
+d=$(mktemp -d); echo "d=$d"; rm -rf "$d"
+d=$(mktemp -d); echo "in d=${d}"; rm -rf "$d"
+d=$(mktemp -d); dd=/workspace; rm -rf $d
+d=$(mktemp -d); x_d=/workspace; a-d=x; rm -rf $d
+d=$(mktemp -d); read -r -d '' x; rm -rf $d
+d=$(mktemp -d); for x in $d/*; do ls -d $x; done; rm -rf $d
+d=$(mktemp -d); printf '%s d\n' -v; rm -rf $d
+d=$(mktemp -d); unset x; ls d; rm -rf $d
+d=$(mktemp -d); export d; rm -rf $d
+d=$(mktemp -d); d=/workspace; ls $d
+d=$(mktemp -d); d=/workspace; rm -rf /tmp/a
+EOF
+}

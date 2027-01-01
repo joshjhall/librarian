@@ -64,6 +64,11 @@
 #      (#1923) An unquoted `>` before a single digit writes a file with that name, so
 #      `(( n > 1 ))`, `[[ a > 1 ]]` and a `> 1` in a comment or a heredoc are denied;
 #      use `-gt`, or `$(( ))`.
+#      (#1933) `$TMPDIR` and the mktemp variable are not trusted when the command also
+#      sets or unsets that name, before or after the use, even in text that only looks
+#      like it: `TMPDIR=/tmp/x; rm $TMPDIR/f`, `local d; d=$(mktemp -d); rm $d/f`,
+#      `rm $d/f; unset d`, or a line `d=…` in a Python heredoc: use another name there.
+#      Its own `NAME=$(mktemp …)` and `NAME=$NAME` are fine.
 #      And for both, a write or an rm that ends right at a closing backtick, and a
 #      redirect to a descriptor in a variable after a blank (`>& $fd`).
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
@@ -176,7 +181,11 @@
 #   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a
-#     scratch dir) — the natural `mktemp-then-delete` forms ARE covered.
+#     scratch dir) — the natural `mktemp-then-delete` forms ARE covered. Since
+#     #1933 this form is denied, because the command also assigns `d=src`.
+#   - a scratch variable set in a way var_reassigned does not read: `eval`, a sourced
+#     file, a nameref, arithmetic (`((d = 5))`), `exec {d}>f`, or a path added to the
+#     mktemp assignment itself (`d=$(mktemp -d)/../../repo`).
 #   - a command behind a quoted assignment with a blank in it: `FOO="a b" rm -rf x`.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
@@ -501,6 +510,35 @@ is_scratch() {
     return 1
 }
 
+# var_reassigned <name> -> return 0 when the command also sets <name> to something
+# other than `$(mktemp …)`, or unsets it (#1933). It reads text, in any order, so it
+# can refuse a harmless command. Pure bash: it runs only for a word that starts with
+# the variable, and starts no process.
+var_reassigned() {
+    local name="$1" text="$command_str" rhs end start re
+    local quotes=$'["\'\\\\]'
+    text=${text//$'\\\n'/}
+    text=${text//$'\n'/;}
+    text=${text//$'\t'/ }
+    text="${text//$quotes/};"
+    # These leave the variable safe: its own mktemp, and `d=$d`, which is mostly
+    # text such as `echo "d=$d"`.
+    for rhs in '$(mktemp' '`mktemp' "\$$name" "\${$name}"; do
+        for end in ' ' ';' '&' '|' ')' '`'; do
+            text=${text//"$name=$rhs$end"/;}
+        done
+    done
+    start='(^|[[:space:];&|({`])'
+    end='($|[[:space:];&|)<[])'
+    for re in "$start$name(\\+?=|\\[|:=)" \
+        "$start(unset|read|local|declare|typeset|mapfile|readarray|getopts)[[:space:]]([^;&|]*[[:space:]])?$name$end" \
+        "$start(for|select)[[:space:]]+$name$end" \
+        "${start}printf[[:space:]]([^;&|]*[[:space:]])?-v[[:space:]]*$name$end"; do
+        [[ $text =~ $re ]] && return 0
+    done
+    return 1
+}
+
 # scratch_chars_ok <word> -> return 0 only when the word, as typed, is made of
 # characters that bash leaves alone (#1912). is_scratch reads text, and quotes, a
 # backslash, a glob, braces or an expansion can all spell a `..` that it cannot see.
@@ -520,6 +558,8 @@ scratch_chars_ok() {
         for prefix in "\$$name" "\${$name}" "\"\$$name\"" "\"\${$name}\""; do
             case "$word" in
                 "$prefix" | "$prefix"/*)
+                    # The main session has no Rule A, so it skips the work.
+                    [ -n "$agent_id" ] && var_reassigned "$name" && return 1
                     word="${word#"$prefix"}"
                     break 2
                     ;;
