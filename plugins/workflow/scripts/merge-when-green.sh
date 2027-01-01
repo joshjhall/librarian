@@ -46,7 +46,9 @@
 #                    every pipeline was skipped, so no CI ran (pipelines-skipped),
 #                    or it targets another branch (target-branch:…)
 #                    or whether a human must merge it cannot be told
-#                    (human-merge-unknown:…, below)
+#                    (human-merge-unknown:…, below),
+#                    or it would close an issue where that is forbidden
+#                    (closes-issue, below). matched= counts where, in= names at most 20
 #   human-merge      green, but it changes a path that the target branch reserves for
 #                    a human. matched= counts them, paths= names at most 20
 #   waiting          anything else: pipelines unfinished or not created yet, a
@@ -70,6 +72,13 @@
 # while the list has an entry. An unusable file, or a list of changed paths that GitLab
 # cut short, is `skipped-blocked`, never "not reserved". A path that the target reserves
 # between that check and the merge call is missed.
+#
+# The same file's `merge.closing_keywords = "forbid"` is obeyed there too (#1931): an MR is
+# not merged while a commit, its title, its description or GitLab's own list says that it
+# closes an issue. stderr has the words. Commits or issues that cannot be read are exit 3,
+# and so is a list with more pages than LIBRARIAN_CI_WAIT_GITLAB_MAX_PAGES.
+# A title or description edited after that check is checked again; an issue linked by hand
+# after it is missed.
 #
 # The merge call always carries `sha=`, so GitLab itself refuses a head that moves
 # after the last read, and `should_remove_source_branch=false`: the branch stays
@@ -261,6 +270,10 @@ confirm_mr() {
     if [ "$(wl_val target "$block" || true)" != "$4" ]; then
         # Only under --any-target. The next poll checks the new branch.
         gb_set "$1" waiting "detail=target-branch-changed"
+        return 0
+    fi
+    if text_changed "$1"; then
+        gb_set "$1" waiting "detail=mr-text-changed"
         return 0
     fi
     ! green_mr "$1" "$2" "$3" || return 0

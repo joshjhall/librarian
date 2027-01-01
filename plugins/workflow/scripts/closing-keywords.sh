@@ -10,12 +10,20 @@
 # Usage:
 #   closing-keywords.sh policy --base REF
 #   closing-keywords.sh check --base REF --head SHA [--pr N] [--platform github|gitlab]
+#   closing-keywords.sh policy --toml FILE
+#   closing-keywords.sh match --texts FILE
 #
 #   --base      origin/BRANCH, or refs/remotes/REMOTE/BRANCH; anything else is refused
 #   --head      the full id of the commit about to be pushed or merged
 #   --pr        the open PR or MR. Leave it out before there is one: only commits are read
 #   --platform  the forge; default: detected from the remote. Without it, a host not known
 #               to be GitHub is checked for the keywords of GitLab too
+#
+# The last two forms are for a caller without a clone (gitlab-merge-policy.sh, #1931). It
+# fetches the base's librarian.toml and the texts itself. `match` uses GitLab's words.
+#
+#   --toml   the base's librarian.toml, as a file
+#   --texts  what to look at: for each text its source, a newline, the text and a NUL
 #
 # Stdout: key=value lines, read bare (worktree-safe-recipes.md Pattern 1).
 #   policy:
@@ -26,15 +34,19 @@
 #     closing  unchecked (the policy allows them, so nothing was read) | none | found
 #     hit      one line for each source with a keyword: `commit SHA: TEXT`, `pr-title: TEXT`,
 #              `pr-body: TEXT`, or `forge: #N`, an issue the forge says the merge closes
+#   match:
+#     closing  none | found
+#     hit      one line for each text with a keyword: `SOURCE: TEXT`
 #
 # Under `forbid` every commit in base..head is checked, whatever the merge method: a
 # squash commit or a merge queue may be composed from any of them.
 #
 # Exit codes:
 #   0  answered; check: nothing would close an issue, or the policy allows it
-#   1  check: the policy forbids what was found
+#      match: no text has a keyword
+#   1  check: the policy forbids what was found; match: a text has a keyword
 #   2  usage error
-#   3  the base, the commits or the PR cannot be read
+#   3  the base, the commits, the PR or the texts cannot be read
 #   4  an unusable librarian.toml
 #
 # bash-3.2 clean, BSD-clean.
@@ -46,7 +58,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./forge-platform.sh
 . "$SCRIPT_DIR/forge-platform.sh"
 USAGE="Usage: closing-keywords.sh policy --base REF
-       closing-keywords.sh check --base REF --head SHA [--pr N] [--platform github|gitlab]"
+       closing-keywords.sh check --base REF --head SHA [--pr N] [--platform github|gitlab]
+       closing-keywords.sh policy --toml FILE
+       closing-keywords.sh match --texts FILE"
 
 die() { # die CODE MESSAGE
     command printf 'closing-keywords: %s\n' "$2" >&2
@@ -56,37 +70,44 @@ die() { # die CODE MESSAGE
 
 sub="${1:-}"
 case "$sub" in
-    policy | check) shift ;;
+    policy | check | match) shift ;;
     -h | --help)
         command printf '%s\n' "$USAGE"
         exit 0
         ;;
-    *) die 2 "expected 'policy' or 'check', got '$sub'" ;;
+    *) die 2 "expected 'policy', 'check' or 'match', got '$sub'" ;;
 esac
 base=""
 head=""
 pr=""
 platform=""
+toml=""
+texts=""
 while [ "$#" -gt 0 ]; do
     case "$sub:$1" in
-        *:--base | check:--head | check:--pr | check:--platform)
+        policy:--base | check:--base | check:--head | check:--pr | check:--platform | policy:--toml | match:--texts)
             [ "$#" -ge 2 ] && [ -n "$2" ] || die 2 "$1 needs a value"
             case "$1" in
                 --base) base="$2" ;;
                 --head) head="$2" ;;
                 --pr) pr="$2" ;;
                 --platform) platform="$2" ;;
+                --toml) toml="$2" ;;
+                --texts) texts="$2" ;;
             esac
             shift 2
             ;;
         *) die 2 "unknown argument '$1'" ;;
     esac
 done
-case "$base" in
-    origin/?*) full="refs/remotes/$base" ;;
-    refs/remotes/?*/?*) full="$base" ;;
+case "$sub:$base" in
+    match:) [ -n "$texts" ] || die 2 "match needs --texts" ;;
+    *:origin/?*) full="refs/remotes/$base" ;;
+    *:refs/remotes/?*/?*) full="$base" ;;
+    policy:) [ -n "$toml" ] || die 2 "policy needs --base or --toml" ;;
     *) die 2 "--base must be a remote-tracking ref, such as origin/main, got '$base'" ;;
 esac
+[ -z "$base" ] || [ -z "$toml" ] || die 2 "--base and --toml exclude each other"
 if [ "$sub" = check ]; then
     case "$head" in '' | *[!0-9a-f]*) die 2 "--head must be a full commit id, got '$head'" ;; esac
     [ "${#head}" -eq 40 ] || [ "${#head}" -eq 64 ] || die 2 "--head must be a full commit id, got '$head'"
@@ -97,31 +118,41 @@ case "$platform" in
     *) die 2 "--platform must be github or gitlab, got '$platform'" ;;
 esac
 
-rc=0
-cr_read "$base" || rc=$?
-[ "$rc" -eq 0 ] || die "$rc" "$CR_WHY, so cannot tell whether a merge may close issues"
-policy="unset"
-! cr_repo_value merge.closing_keywords "$CR_ROWS" || policy="$CR_VALUE"
-case "$policy" in
-    allow | unset) trailer=Closes ;;
-    forbid) trailer=Refs ;;
-    *) die 4 "$CR_TOML at $base: merge.closing_keywords is '$policy'" ;;
-esac
-command printf 'policy=%s\n' "$policy"
-if [ "$sub" = policy ]; then
-    command printf 'trailer=%s\n' "$trailer"
-    exit 0
-fi
-if [ "$policy" != forbid ]; then
-    command printf 'closing=unchecked\n'
-    exit 0
+if [ "$sub" != match ]; then
+    rc=0
+    if [ -n "$toml" ]; then
+        [ -f "$toml" ] && [ -r "$toml" ] || die 4 "cannot read '$toml'"
+        CR_ROWS="$("${BASH:-bash}" "$SCRIPT_DIR/librarian-config.sh" list --repo-file "$toml")" ||
+            die 4 "the base's $CR_TOML is unusable, so cannot tell whether a merge may close issues"
+    else
+        cr_read "$base" || rc=$?
+        [ "$rc" -eq 0 ] || die "$rc" "$CR_WHY, so cannot tell whether a merge may close issues"
+    fi
+    policy="unset"
+    ! cr_repo_value merge.closing_keywords "$CR_ROWS" || policy="$CR_VALUE"
+    case "$policy" in
+        allow | unset) trailer=Closes ;;
+        forbid) trailer=Refs ;;
+        *) die 4 "$CR_TOML at ${base:-the base}: merge.closing_keywords is '$policy'" ;;
+    esac
+    command printf 'policy=%s\n' "$policy"
+    if [ "$sub" = policy ]; then
+        command printf 'trailer=%s\n' "$trailer"
+        exit 0
+    fi
+    if [ "$policy" != forbid ]; then
+        command printf 'closing=unchecked\n'
+        exit 0
+    fi
 fi
 
 # The words of each forge's documentation. GitLab has more of them, and allows "issue"
 # between the word and the reference. A host that is not known to be GitHub may be a
 # self-hosted GitLab, so its commits are checked for GitLab's words, which include GitHub's.
 wide=0
-if [ -z "$platform" ]; then
+if [ "$sub" = match ]; then
+    platform=gitlab
+elif [ -z "$platform" ]; then
     host="$(fp_remote_host "$(fp_remote_url)")"
     case "$(fp_platform_of_host "$host")" in glab) platform=gitlab ;; *) platform=github ;; esac
     case "$host" in github.com | ssh.github.com | ghe.* | *.ghe.com) ;; *) wide=1 ;; esac
@@ -150,6 +181,26 @@ scan() {
     fi
     shopt -u nocasematch
 }
+
+if [ "$sub" = match ]; then
+    [ -f "$texts" ] && [ -r "$texts" ] || die 3 "cannot read '$texts'"
+    n=0
+    record=""
+    while IFS= read -r -d '' record; do
+        n=$((n + 1))
+        case "$record" in ?*$'\n'*) ;; *) die 3 "'$texts' has a text without a source" ;; esac
+        scan "${record%%$'\n'*}" "${record#*$'\n'}"
+    done <"$texts" || die 3 "cannot read '$texts'"
+    # What `read` leaves behind when the last text has no NUL: a list that was cut short.
+    [ -z "$record" ] || die 3 "'$texts' does not end with a NUL"
+    [ "$n" -gt 0 ] || die 3 "'$texts' has no text, so there is nothing to check"
+    if [ -n "$hits" ]; then
+        command printf 'closing=found\n%s' "$hits"
+        exit 1
+    fi
+    command printf 'closing=none\n'
+    exit 0
+fi
 
 work="$(command mktemp -d)" || die 3 "cannot make a temporary directory"
 trap 'command rm -rf "$work"' EXIT

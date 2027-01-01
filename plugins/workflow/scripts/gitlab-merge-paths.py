@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""gitlab-merge-paths — which paths does a GitLab MR change? (#1898)
+"""gitlab-merge-paths — what does a GitLab MR change, and may it close an issue? (#1898)
 
 Every parse behind gitlab-merge-policy.sh, which asks GitLab alone whether a human
 must merge an MR: the target's tip, whether it has a librarian.toml, and the changed
-paths that merge-policy.sh then matches. Unit tested in
+paths that merge-policy.sh then matches. Also the texts that closing-keywords.sh matches
+when the target forbids a merge that closes an issue (#1931). Unit tested in
 tests/python/test_gitlab_merge_paths.py.
 
 A list of paths that GitLab cut short is `unknown=<why>`, never a shorter list: a
@@ -45,12 +46,28 @@ Subcommands:
         diff-incomplete     GitLab cut the MR's diff, or cannot say it did not
         compare-incomplete  it cut the comparison
 
+  closing --sha SHA --mr FILE --commits F1[,F2...] --issues F1[,F2...]
+          --page-size N --max-pages M --out FILE
+      --mr is `merge_requests/<iid>`, --commits the pages of `repository/commits` for
+      the range from the target's tip to SHA, and --issues those of
+      `merge_requests/<iid>/closes_issues`. Writes each text to --out as its source, a
+      newline, the text and a NUL: the commit messages, the title and the description.
+      Prints `commits=<n>` and `issues=<#1,#2...>`, or `issues=-` for none. Prints
+      `commits=-` alone, and writes nothing, when the list does not start at SHA: for
+      a range that GitLab cannot resolve it answers with an empty list, not an error.
+
+  text FILE
+      FILE is `merge_requests/<iid>`. Prints `text=<digest>` of its title and
+      description, which tells an edit from none.
+
 Exit codes: 0 ok; 2 usage; 3 unreadable input.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -81,6 +98,9 @@ UsageError = gp.UsageError
 
 CONFIG = "librarian.toml"
 SUBMODULE = "160000"
+# An issue's number, or its key in another tracker. It goes into a line split at spaces
+# and commas.
+ISSUE_RE = re.compile(r"[A-Za-z0-9_.-]+")
 
 USAGE = """Usage: gitlab-merge-paths.py branch FILE
        gitlab-merge-paths.py config --page-size N --max-pages M --chain F1[,F2...]
@@ -88,7 +108,11 @@ USAGE = """Usage: gitlab-merge-paths.py branch FILE
                                      --chain F1[,F2...]
        gitlab-merge-paths.py trial FILE
        gitlab-merge-paths.py tied --target SHA --sha SHA --commit SHA FILE
-       gitlab-merge-paths.py paths --sha SHA --version FILE --compare FILE --out FILE"""
+       gitlab-merge-paths.py paths --sha SHA --version FILE --compare FILE --out FILE
+       gitlab-merge-paths.py closing --sha SHA --mr FILE --commits F1[,F2...]
+                                     --issues F1[,F2...] --page-size N --max-pages M
+                                     --out FILE
+       gitlab-merge-paths.py text FILE"""
 
 
 def as_object(doc: object, where: str) -> dict:
@@ -171,6 +195,28 @@ def changed_paths(
     return diff_paths(diffs, names[0]) | diff_paths(merged, names[1]), ""
 
 
+def mr_texts(raw: object, where: str) -> list[tuple[str, str]]:
+    doc = as_object(raw, where)
+    title = gp.require(doc, "title", str, where)
+    if "description" not in doc:
+        raise InputError(f"{where}: missing field 'description'")
+    # An MR created without one has null.
+    body = doc["description"]
+    if body is not None:
+        body = gp.require(doc, "description", str, where)
+    return [("pr-title", title), ("pr-body", body or "")]
+
+
+def issue_ref(row: dict, where: str) -> str:
+    # An issue of another tracker has no iid.
+    key = row.get("iid", row.get("id"))
+    if isinstance(key, bool) or not isinstance(key, (int, str)):
+        raise InputError(f"{where}: an issue without a number: {key!r}")
+    if not ISSUE_RE.fullmatch(str(key)):
+        raise InputError(f"{where}: not an issue's number: {key!r}")
+    return f"#{key}"
+
+
 # --- commands --------------------------------------------------------------------
 
 CHAIN_FLAGS = {"--chain", "--page-size", "--max-pages"}
@@ -193,10 +239,10 @@ def need_sha(flags: dict[str, str], flag: str = "--sha") -> str:
     return flags[flag]
 
 
-def read_rows(flags: dict[str, str]) -> list[tuple[dict, str]]:
+def read_rows(flags: dict[str, str], chain: str = "--chain") -> list[tuple[dict, str]]:
     """Every row of the chain, each with its place, once it is proven complete."""
     pages = gp.read_pages(
-        flags["--chain"].split(","),
+        flags[chain].split(","),
         gp.positive_int("--page-size", flags["--page-size"]),
         gp.positive_int("--max-pages", flags["--max-pages"]),
     )
@@ -262,6 +308,36 @@ def cmd_paths(args: list[str]) -> str:
     return f"paths={len(paths)}"
 
 
+def cmd_closing(args: list[str]) -> str:
+    own = {"--sha", "--mr", "--commits", "--issues", "--page-size", "--max-pages"}
+    flags, _ = parse(args, own | {"--out"}, 0)
+    pinned = need_sha(flags)
+    commits = [
+        (sha_field(row, "id", at), gp.require(row, "message", str, at))
+        for row, at in read_rows(flags, "--commits")
+    ]
+    issues = [issue_ref(row, at) for row, at in read_rows(flags, "--issues")]
+    texts = mr_texts(gp.load_json(flags["--mr"]), flags["--mr"])
+    if not commits or commits[0][0] != pinned:
+        return "commits=-"
+    texts = [(f"commit {sha[:12]}", message) for sha, message in commits] + texts
+    # A NUL would end the text early, and hide what follows it.
+    data = "".join(
+        "{}\n{}\0".format(source, text.replace("\0", "\n")) for source, text in texts
+    )
+    try:
+        Path(flags["--out"]).write_bytes(data.encode(errors="replace"))
+    except OSError as exc:
+        raise InputError(f"cannot write the texts: {exc}") from exc
+    return f"commits={len(commits)}\nissues={','.join(issues) or '-'}"
+
+
+def cmd_text(args: list[str]) -> str:
+    path = parse(args, set(), 1)[1][0]
+    texts = repr(mr_texts(gp.load_json(path), path))
+    return f"text={hashlib.sha256(texts.encode()).hexdigest()}"
+
+
 COMMANDS = {
     "branch": cmd_branch,
     "config": cmd_config,
@@ -269,6 +345,8 @@ COMMANDS = {
     "trial": cmd_trial,
     "tied": cmd_tied,
     "paths": cmd_paths,
+    "closing": cmd_closing,
+    "text": cmd_text,
 }
 
 
