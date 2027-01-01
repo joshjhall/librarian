@@ -103,6 +103,49 @@ def test_crlf_line_endings_are_kept():
     assert tomllib.loads(new)["golem"]["level"] == 3
 
 
+MIXED = "schema_version = 1\n[golem]\r\nlevel = 4\n\n[merge]\r\n# why\n"
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("golem.level", "3", MIXED.replace("4", "3")),
+        ("golem.model", '"x"', MIXED.replace("4\n", '4\nmodel = "x"\n')),
+        (
+            "merge.method",
+            '"merge"',
+            MIXED.replace("[merge]\r\n", '[merge]\r\nmethod = "merge"\r\n'),
+        ),
+        ("branch.prefix", '"p"', MIXED + '\n[branch]\nprefix = "p"\n'),
+        ("golem.level", None, MIXED.replace("level = 4\n", "")),
+    ],
+)
+def test_mixed_line_endings_stay_on_the_lines_that_had_them(key, value, expected):
+    new = st.unset_key(MIXED, key) if value is None else st.set_key(MIXED, key, value)
+    assert new == expected
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("golem.level", "[golem]|level = 9"),
+        ("golem.model", "[golem]|level = 4|model = 9"),
+        ("merge.method", "[golem]|level = 4||[merge]|method = 9|"),
+    ],
+)
+def test_a_last_line_without_an_ending(end, key, expected):
+    text = f"[golem]{end}level = 4"
+    assert st.set_key(text, key, "9") == expected.replace("|", end)
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+@pytest.mark.parametrize(("comment", "kept"), [("", ""), ("  # why", "# why")])
+def test_unset_of_a_last_line_without_an_ending(end, comment, kept):
+    text = f"[golem]{end}level = 4{comment}"
+    assert st.unset_key(text, "golem.level") == f"[golem]{end}{kept}"
+
+
 @pytest.mark.parametrize(
     "body", ["golem.level = 4", "golem = { level = 4, model = 'x' }"]
 )

@@ -64,7 +64,7 @@ system-level one. Keys: docs/librarian-config.md.
 
 --set refuses events.sinks: its URLs can hold a token, and other users can see a command
 line. Edit that key in the system-level file by hand. The diff shows only the scheme and
-host of any URL.
+host of any URL. It cuts a comment at a word such as a/b, which may be one.
 
 Exit: 0 done  1 the files changed since `plan`  2 usage
   3 unknown: the forge did not answer  4 a config this cannot use or edit"""

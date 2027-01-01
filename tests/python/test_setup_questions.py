@@ -143,7 +143,7 @@ def test_merge_paths_name_each_file_that_gates_a_merge():
         codeowners=[],
         ci_files=[".gitlab-ci.yml"],
         legacy_yaml=[".claude/ci-wait.yml", ".claude/pre-review.yml"],
-        ci_scripts=["bin/pick.sh"],
+        ci_scripts=fact(["bin/pick.sh"]),
     )
     item = asked(given)["review.human_merge_paths"]
     assert item["recommended"] == ["/.gitlab-ci.yml", "/.claude/ci-wait.yml"]
@@ -152,6 +152,21 @@ def test_merge_paths_name_each_file_that_gates_a_merge():
     item = asked(facts(), {"identity.golem": "operator"})["review.human_merge_paths"]
     assert "all that stops them" in item["reason"]
     assert "name scripts" not in item["reason"]
+
+
+@pytest.mark.parametrize(
+    ("scripts", "said"),
+    [
+        (fact(["a.sh"]), "also name scripts"),
+        (fact([]), None),
+        (fact(None, "cannot read x.yml"), "is unknown: cannot read x.yml. Add"),
+    ],
+)
+def test_merge_paths_tell_unknown_scripts_from_none(scripts, said):
+    item = asked(facts(ci_scripts=scripts))["review.human_merge_paths"]
+    assert item["recommended"] == ["/CODEOWNERS", "/.github/workflows/"]
+    assert ("script" in item["reason"]) is bool(said)
+    assert (said or "") in item["reason"]
 
 
 @pytest.mark.parametrize(
@@ -282,6 +297,18 @@ def test_an_unnamed_check_is_looked_up_and_never_invented():
     text = sq.github_commands("main", ["required-checks"], [])
     assert "POST" not in text
     assert "check-runs" in text
+
+
+def test_the_check_runs_path_encodes_the_branch():
+    text = sq.github_commands("fix/a#1%", ["required-checks"], [])
+    assert "/commits/fix%2Fa%231%25/check-runs'" in text
+
+
+@pytest.mark.parametrize("who", [None, "operator", "separate"])
+def test_whose_account_golems_use_is_never_recommended(who):
+    item = asked(facts(), {"identity.golem": who} if who else {})["identity.golem"]
+    assert item["recommended"] is None
+    assert [option["value"] for option in item["options"]] == ["operator", "separate"]
 
 
 @pytest.mark.parametrize(
