@@ -157,6 +157,12 @@ test_a_changelog_edit_is_shown_to_a_human() {
     assert_contains "$OUT" "$(command printf '+c1 ?2Jx rtl ?x iso ?x tag ?x soft ?x alm ?x zero ?x bom ?x vs ?x vs17 ?x mvs ?x cgj ?x nbsp ?x thin ?x braille ?x dash \342\200\224 \303\251 \303\227 \342\206\222 \342\226\260')" "what is not known to be visible shows as ?, and text stays"
     assert_contains "$OUT" "changed since $(pr_git "$sb" rev-parse HEAD~1)" "it names the release commit"
     assert_contains "$OUT" "  $(pr_git "$sb" rev-parse HEAD) a changelog entry" "and the commit besides it"
+    # Nor may a text converter, which the attribute above rules out, or colour codes.
+    command printf 'CHANGELOG.md diff=hide\n' >"$sb/.git/info/attributes"
+    pr_git "$sb" config diff.hide.textconv true
+    pr_git "$sb" config color.ui always
+    pr_release "$sb" --finish 1.2.4
+    waits_for_a_human "$sb" "+planted ?[1Aentry" "a converter and colours are configured"
 
     waiting_release sb
     pr_git "$sb" rm -q CHANGELOG.md
@@ -192,12 +198,15 @@ test_an_amended_changelog_is_shown_to_a_human() {
 
 test_an_unknown_release_commit_needs_a_human() {
     pr_runnable || return 0
-    local sb
+    local sb base trailer
     waiting_release sb
-    pr_git "$sb" commit -q --amend -m "chore(release): release version 1.2.4"
-    push_head "$sb"
-    pr_release "$sb" --finish 1.2.4
-    waits_for_a_human "$sb" "none or several" "no trailer"
+    base="Changelog-Base: $(pr_git "$sb" rev-parse main)"
+    for trailer in "no trailer" "Changelog-Base: not-a-hash" "$base"$'\n'"$base"; do
+        pr_git "$sb" commit -q --amend -m "chore(release): release version 1.2.4" -m "$trailer"
+        push_head "$sb"
+        pr_release "$sb" --finish 1.2.4
+        waits_for_a_human "$sb" "none or several" "the release commit says '$trailer'"
+    done
 
     # The later one would vouch for its own changelog.
     waiting_release sb
