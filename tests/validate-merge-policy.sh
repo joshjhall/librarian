@@ -282,12 +282,23 @@ test_the_checkout_is_the_config_directory() {
     CLAUDE_CONFIG_DIR="$keep"
 }
 
-# with_git_failing SUBCOMMAND CODE — check, with a git that fails that one subcommand.
+# with_git_failing SUBCOMMAND CODE [N] — check, with a git that fails that one subcommand:
+# every call of it, or only the Nth. $SANDBOX/git-calls then has a line for each call.
 with_git_failing() {
     command mkdir -p "$SANDBOX/stub-git"
-    command printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" != %s ] || { echo "stub: %s" >&2; exit %s; }; done\nexec "%s" "$@"\n' \
-        "$1" "$1" "$2" "$(command -v git)" >"$SANDBOX/stub-git/git"
+    command cat >"$SANDBOX/stub-git/git" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do
+    [ "\$a" = "$1" ] || continue
+    echo "\$a" >>"$SANDBOX/git-calls"
+    [ -z "${3:-}" ] || [ "\$(grep -c . "$SANDBOX/git-calls")" -eq "${3:-0}" ] || break
+    echo "stub: $1" >&2
+    exit $2
+done
+exec "$(command -v git)" "\$@"
+STUB
     command chmod +x "$SANDBOX/stub-git/git"
+    : >"$SANDBOX/git-calls"
     RC=0
     OUT="$(cd "$REPO" && PATH="$SANDBOX/stub-git:$PATH" "$MP" check --head "$(g rev-parse HEAD)" --base origin/main 2>"$SANDBOX/err")" || RC=$?
     ERR="$(command cat "$SANDBOX/err")"
@@ -302,6 +313,15 @@ test_git_fails() {
     cannot_tell 4 "a git without merge-tree --write-tree" "needs git 2.38 or later"
     with_git_failing check-ignore 128
     cannot_tell 4 "a pattern match that fails" "git cannot match the patterns"
+    # An empty diff means that the PR changes no file, so a failed one must not pass for it.
+    with_git_failing diff 128 1
+    cannot_tell 4 "the PR's own diff fails" "git cannot compare"
+    with_git_failing diff 128 2
+    cannot_tell 4 "the diff of the merge fails" "git cannot compare"
+    # There is no third diff that could fail unseen.
+    with_git_failing diff 128 3
+    assert_equals "0 human_merge=false matched=0" "$RC ${OUT//$'\n'/ }" "no diff fails"
+    assert_equals 2 "$(command grep -c . "$SANDBOX/git-calls")" "the script makes two diffs"
 }
 
 test_submodules() {
@@ -629,6 +649,9 @@ test_drift() {
     drift warn "no identity named" "this token can bypass it (pull_requests_only)"
     drift_repo '"unattributed-approval"' operator
     drift warn "a rule that is switched off" "no active ruleset has it"
+    put librarian.toml 'schema_version = 1'
+    commit
+    drift warn "a PR that drops expected_rules" "no active ruleset has it"
     command printf '%s\n' '[{"type":"pull_request","ruleset_id":1,"parameters":{"require_extra_approval_for_unattributed_changes":true}},{"type":"required_status_checks","ruleset_id":1,"parameters":{"required_status_checks":[]}}]' >"$GH_DIR/rules"
     drift none "the same rule switched on"
     drift_repo '"required-checks"' operator
@@ -661,6 +684,23 @@ test_drift() {
     drift unsupported "GitLab" "on GitHub only"
     base 'garbage\n'
     drift unknown "an unusable file" "unusable"
+}
+
+# Only the tools that the script needs are on PATH, so this runs with or without jq.
+test_drift_without_jq() {
+    local bin="$SANDBOX/no-jq" tool
+    drift_repo '"unattributed-approval"' operator
+    command mkdir -p "$bin"
+    for tool in bash cat dirname env git grep ls mktemp rm sed sleep tr wc; do
+        command ln -sf "$(command -v "$tool")" "$bin/$tool"
+    done
+    command ln -sf "$STUB/gh" "$bin/gh"
+    RC=0
+    OUT="$(cd "$REPO" && command env -uBASH_ENV PATH="$bin" "$DRIFT" check --base origin/main 2>"$SANDBOX/err")" || RC=$?
+    ERR="$(command cat "$SANDBOX/err")"
+    assert_equals "0 drift=unknown" "$RC $OUT" "no jq"
+    assert_contains "$ERR" "jq is required" "no jq: says why"
+    assert_equals "" "$(command cat "$GH_DIR/log" 2>/dev/null)" "and GitHub is not asked"
 }
 
 test_drift_usage() {
@@ -715,6 +755,7 @@ run_test test_match "match: what it reads and refuses"
 run_test test_patterns "patterns: how many entries the list has"
 run_test test_usage "usage errors"
 run_test test_drift "drift from GitHub's rules is a warning"
+run_test test_drift_without_jq "drift: no jq"
 run_test test_drift_usage "drift: usage errors"
 run_test test_protocols_route_to_a_human "the protocols stop for a human"
 
