@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# pr-route.sh — which release PRs merge without a human (#1386).
+# pr-route.sh — which release PRs merge without a human (#1386, #1924).
 #
 # Sourced by tests/validate-release.sh after tests/lib/release-sandbox.sh.
 
@@ -52,14 +52,6 @@ unversioned|/.claude-plugin/plugin.json
 VERSION|  VERSION
 submodule|  sub
 ROWS
-    pr_git "$sb" reset -q --hard "$base"
-    command printf 'more\n' >>"$sb/CHANGELOG.md"
-    pr_git "$sb" add -A
-    pr_git "$sb" commit -q -m "a changelog entry"
-    pr_git "$sb" push -q -f origin release/v1.2.4
-    pr_git "$sb" rev-parse HEAD >"$sb.d/pr.head"
-    pr_release "$sb" --finish 1.2.4
-    assert_contains "$OUT" "Pushed tag: v1.2.4" "the changelog belongs to a release: $OUT"
 }
 
 test_a_release_that_cannot_be_rebuilt_is_not_merged() {
@@ -119,5 +111,102 @@ STUB
     pr_auto "$sb" patch
     assert_exit 1 "$RC" "a policy that became unreadable: $OUT"
     assert_contains "$OUT" "cannot tell whether a human must merge" "is not 'no human needed'"
+    assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
+}
+
+# waiting_release VAR [METHOD] — a sandbox whose release PR is open, with its branch checked
+# out. merge.method is METHOD, if given.
+waiting_release() {
+    local __wr_out="$1" wr_sb=""
+    make_pr_sandbox wr_sb pr-only
+    if [ -n "${2:-}" ]; then
+        command printf '[merge]\nmethod = "%s"\n' "$2" >>"$wr_sb/librarian.toml"
+        pr_git "$wr_sb" commit -q -am method
+        pr_git "$wr_sb" push -q origin main
+        : >"$wr_sb.d/forge_answers"
+    fi
+    : >"$wr_sb.d/merge_refused"
+    pr_auto "$wr_sb" patch
+    command rm -f "$wr_sb.d/merge_refused" "$wr_sb.d/gh.log"
+    printf -v "$__wr_out" '%s' "$wr_sb"
+}
+push_head() { # SANDBOX — HEAD becomes the PR's head, on origin and in the stub forge
+    pr_git "$1" push -q -f origin HEAD:refs/heads/release/v1.2.4
+    pr_git "$1" rev-parse HEAD >"$1.d/pr.head"
+}
+waits_for_a_human() { # SANDBOX TEXT LABEL
+    assert_exit 3 "$RC" "$3: a human must merge: $OUT"
+    assert_contains "$OUT" "$2" "$3: says why"
+    assert_contains "$OUT" "--finish 1.2.4" "$3: and how to go on"
+    assert_not_contains "$(command cat "$1.d/gh.log")" "pr merge" "$3: is not merged"
+}
+
+test_a_changelog_edit_is_shown_to_a_human() {
+    pr_runnable || return 0
+    local sb
+    waiting_release sb
+    # Neither an attribute nor a diff driver may hide the text.
+    command printf 'CHANGELOG.md -diff\n' >"$sb/.git/info/attributes"
+    pr_git "$sb" config diff.external true
+    command printf 'planted \033[1Aentry\n' >>"$sb/CHANGELOG.md"
+    pr_git "$sb" commit -q -am "a changelog entry"
+    push_head "$sb"
+    pr_release "$sb" --finish 1.2.4
+    waits_for_a_human "$sb" "+planted ?[1Aentry" "an edit in a second commit"
+    assert_contains "$OUT" "changed since $(pr_git "$sb" rev-parse HEAD~1)" "it names the release commit"
+
+    waiting_release sb
+    pr_git "$sb" rm -q CHANGELOG.md
+    pr_git "$sb" commit -q -m "no changelog"
+    push_head "$sb"
+    pr_release "$sb" --finish 1.2.4
+    waits_for_a_human "$sb" "  CHANGELOG.md" "a deleted changelog"
+
+    waiting_release sb
+    pr_release "$sb" --finish 1.2.4
+    assert_contains "$OUT" "Pushed tag: v1.2.4" "an unchanged changelog needs no human: $OUT"
+}
+
+test_an_amended_changelog_is_shown_to_a_human() {
+    pr_runnable || return 0
+    local sb
+    waiting_release sb
+    pr_git "$sb" checkout -q --detach
+    command printf 'planted\n' >>"$sb/CHANGELOG.md"
+    pr_git "$sb" commit -q -a --amend --no-edit
+    push_head "$sb"
+    pr_release "$sb" --finish 1.2.4
+    waits_for_a_human "$sb" "+planted" "an amended release commit"
+    assert_contains "$OUT" "changed since refs/heads/release/v1.2.4" "it names this clone's branch"
+}
+
+test_an_unknown_release_commit_needs_a_human() {
+    pr_runnable || return 0
+    local sb
+    waiting_release sb
+    pr_git "$sb" commit -q --amend -m "chore(release): release version 1.2.4"
+    push_head "$sb"
+    pr_release "$sb" --finish 1.2.4
+    waits_for_a_human "$sb" "none or several" "no trailer"
+
+    # The later one would vouch for its own changelog.
+    waiting_release sb
+    command printf 'planted\n' >>"$sb/CHANGELOG.md"
+    pr_git "$sb" commit -q -am "chore(release): release version 1.2.4" -m "Changelog-Base: $(pr_git "$sb" rev-parse main)"
+    push_head "$sb"
+    pr_release "$sb" --finish 1.2.4
+    waits_for_a_human "$sb" "none or several" "two release commits"
+}
+
+test_an_unread_commit_list_stops_the_merge() {
+    pr_runnable || return 0
+    local sb real
+    waiting_release sb
+    real="$(command -v git)"
+    command printf '#!/usr/bin/env bash\ncase "$*" in *"Changelog-Base,valueonly,unfold"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$real" >"$sb.d/bin/git"
+    command chmod +x "$sb.d/bin/git"
+    pr_release "$sb" --finish 1.2.4
+    assert_exit 1 "$RC" "git cannot list the commits: $OUT"
+    assert_contains "$OUT" "cannot list the commits of https://x/7" "says so"
     assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "and nothing is merged"
 }

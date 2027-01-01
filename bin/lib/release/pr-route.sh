@@ -230,6 +230,49 @@ _pr_only_a_release() {
     return 1
 }
 
+# _pr_visible — copy stdin with control characters as `?`: what a human is asked to judge
+# must not be able to move the cursor over itself.
+_pr_visible() { LC_ALL=C command tr '\000-\010\013-\037\177' '[?*]'; }
+
+# _pr_read_commits BASE — set PR_RELEASE to the release commit: the one commit that the PR
+# adds to BASE with a Changelog-Base trailer. It is "" when none or several have one.
+_pr_read_commits() {
+    local log hash since subject found=0
+    log="$(git log --no-show-signature \
+        --format='%H|%(trailers:key=Changelog-Base,valueonly,unfold,separator=%x2C)|%s' "$1..$PR_HEAD")" ||
+        _pr_die 1 "cannot list the commits of $PR_URL"
+    PR_RELEASE=""
+    while IFS='|' read -r hash since subject; do
+        if [[ "$since" =~ ^[0-9a-f]{40,64}$ ]]; then
+            PR_RELEASE="$hash"
+            found=$((found + 1))
+        fi
+    done <<<"$log"
+    [ "$found" -eq 1 ] || PR_RELEASE=""
+}
+
+# _pr_same_changelog VERSION — succeed if the PR's changelog is the one that was prepared;
+# else show the difference. _pr_only_a_release takes it from the PR, so it cannot tell.
+# An amended release commit equals itself, so this clone's release branch counts too, if
+# there is one. Without it, as in another clone, an amended changelog is not seen.
+_pr_same_changelog() {
+    local ref want got branch="refs/heads/release/v$1"
+    [ -n "$PR_RELEASE" ] || {
+        command echo "Not one commit of $PR_URL with a Changelog-Base trailer, but none or several: nothing says which changelog was prepared" >&2
+        return 1
+    }
+    for ref in "$PR_RELEASE" "$branch"; do
+        [ "$ref" != "$branch" ] || git show-ref --verify --quiet "$branch" || continue
+        # Mode and blob, or nothing when there is no such file.
+        want="$(git ls-tree --full-tree "$ref" -- CHANGELOG.md)" && got="$(git ls-tree --full-tree "$PR_HEAD" -- CHANGELOG.md)" ||
+            _pr_die 1 "cannot compare the changelog of $PR_URL with the one in $ref"
+        [ "$want" != "$got" ] || continue
+        command echo "CHANGELOG.md was changed since $ref:" >&2
+        git --no-pager diff --text --no-ext-diff --no-textconv --no-color "$ref" "$PR_HEAD" -- ':(top)CHANGELOG.md' | _pr_visible >&2
+        return 1
+    done
+}
+
 # _pr_merge VERSION — merge the open PR at PR_HEAD.
 _pr_merge() {
     local version="$1" base="origin/$RELEASE_BASE_BRANCH" answer flag rc=0
@@ -237,6 +280,8 @@ _pr_merge() {
     # CI took a while: the policy may have changed.
     git fetch --quiet origin "+refs/heads/$RELEASE_BASE_BRANCH:refs/remotes/$base" || _pr_die 1 "cannot fetch $base"
     _pr_only_a_release "$base" "$version" || _pr_die 3 "a human must merge this release PR, which changes more than a release does: $PR_URL" "$resume"
+    _pr_read_commits "$base"
+    _pr_same_changelog "$version" || _pr_die 3 "a human must merge this release PR, whose changelog is not known to be the one prepared: $PR_URL" "$resume"
     answer="$(_pr_script merge-policy.sh check --head "$PR_HEAD" --base "$base")" || rc=$?
     case "$rc:$answer" in
         0:human_merge=false*) ;;
