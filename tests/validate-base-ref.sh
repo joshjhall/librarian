@@ -33,7 +33,9 @@ command mkdir -p "$SANDBOX/bin" "$ANSWERS"
 command cat >"$SANDBOX/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$ANSWERS/log"
-[ -f "$ANSWERS/pr" ] && cat "$ANSWERS/pr"
+[ -f "$ANSWERS/pr" ] && exec cat "$ANSWERS/pr"
+echo "HTTP 401: bad token" >&2
+exit 1
 STUB
 command cp "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
 command chmod +x "$SANDBOX/bin/gh" "$SANDBOX/bin/glab"
@@ -123,6 +125,7 @@ test_no_default_branch() {
     repo "$SANDBOX/nowhere"
     ask
     refused 3 "origin does not answer" "cannot ask origin"
+    assert_contains "$ERR" "$SANDBOX/nowhere" "git's own error is shown"
     command git -C "$REPO" remote remove origin
     ask
     refused 3 "no origin" "cannot ask origin"
@@ -170,6 +173,7 @@ test_no_forge_answer() {
         repo "$url" origin/develop
         ask --pr 12
         refused 3 "$url: the read fails" "cannot read"
+        assert_contains "$ERR" "HTTP 401" "$url: the tool's own error is shown"
         : >"$ANSWERS/pr"
         ask --pr 12
         refused 3 "$url: an empty answer" "names no target branch"

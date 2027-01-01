@@ -50,7 +50,7 @@ looks like a real one. At L3–L4, stop for a human.
 | Exit | Meaning |
 | ---- | ------- |
 | `2` | usage error |
-| `3` | the forge did not name the PR's target, or `origin` its default branch: try again later |
+| `3` | the forge did not name the PR's target, or `origin` its default branch. The lines above the message are the tool's own error: try again only if it can pass |
 | `4` | `librarian.toml` is unusable |
 | `5` | `branch.base_ref` is not a branch of `origin`, or the name is unsafe, or it is unset and `origin` has a `main` that is not its default branch: set it |
 

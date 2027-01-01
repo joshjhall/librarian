@@ -17,7 +17,8 @@
 #   source=pr | config | default
 #
 # It never falls back to main when it cannot tell: a review against the wrong branch looks
-# like a review. Nothing is printed on stdout then, and stderr says why.
+# like a review. Nothing is printed on stdout then, and stderr says why, after what gh,
+# glab or git said themselves.
 #
 # The name goes into a shell command between single quotes, so a name holding a single
 # quote is refused. So is one starting with - or +, which git fetch would not read as a
@@ -66,11 +67,11 @@ if [ -n "$pr" ]; then
     source="pr"
     where="the target branch of #$pr"
     if [ "$(fp_detect)" = gh ]; then
-        base="$(bounded_run "$REMOTE_TIMEOUT_SECS" gh pr view "$pr" --json baseRefName --jq .baseRefName 2>/dev/null)" ||
+        base="$(bounded_run "$REMOTE_TIMEOUT_SECS" gh pr view "$pr" --json baseRefName --jq .baseRefName)" ||
             die 3 "gh cannot read which branch PR #$pr targets"
     else
         command -v jq >/dev/null 2>&1 || die 3 "jq is required to read which branch MR !$pr targets"
-        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" glab api "projects/:id/merge_requests/$pr" 2>/dev/null)" ||
+        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" glab api "projects/:id/merge_requests/$pr")" ||
             die 3 "glab cannot read which branch MR !$pr targets"
         base="$(command printf '%s' "$answer" | command jq -r '.target_branch | strings' 2>/dev/null)" || base=""
     fi
@@ -83,7 +84,7 @@ else
     if [ -z "${GOLEM_BASE_REF:-}" ]; then
         source=default
         where="origin's default branch"
-        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD refs/heads/main 2>/dev/null)" ||
+        answer="$(bounded_run "$REMOTE_TIMEOUT_SECS" env GIT_TERMINAL_PROMPT=0 git ls-remote --symref origin HEAD refs/heads/main)" ||
             die 3 "cannot ask origin for its default branch. Set branch.base_ref to origin/BRANCH to do without"
         # "ref: refs/heads/BRANCH<TAB>HEAD", and no such line when HEAD is detached.
         GOLEM_BASE_REF="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "HEAD" && sub(/^ref: refs\/heads\//, "origin/", $1) { print $1 }')"
