@@ -138,7 +138,9 @@ bounded_run() {
         # statement.
         s=""
         trap '[ -z "$s" ] || command kill -KILL "$s" 2>/dev/null; exit 0' TERM
-        command sleep "$secs" &
+        # Not `command sleep`: on bash 3.2 a caller may define `command` as a function
+        # (#1950), and $! would then be a wrapper that the trap kills instead of the sleep.
+        sleep "$secs" &
         s=$!
         # No $ready means the parent's spin below only ends when this watcher
         # dies. So a failed write ends the watcher now, and degrades to
@@ -167,7 +169,7 @@ bounded_run() {
         # The escalation sleep is tracked too. Bash runs a trap only after the
         # current FOREGROUND command, so a plain `sleep 2` here would make the
         # parent's teardown TERM wait out the full 2s on every timed-out call.
-        command sleep 2 &
+        sleep 2 &
         s=$!
         wait "$s" || exit 0
         s=""
@@ -214,8 +216,9 @@ bounded_run() {
     if [ -e "$ready" ]; then
         # Setup is over, so the TERM trap is armed. CONT lets a STOPPED watcher
         # act on that TERM; without it the wait below blocks until it resumes.
-        command kill -TERM "$watcher" 2>/dev/null
-        command kill -CONT "$watcher" 2>/dev/null
+        # Either can find the watcher already gone, which must not end a `set -e` caller.
+        command kill -TERM "$watcher" 2>/dev/null || :
+        command kill -CONT "$watcher" 2>/dev/null || :
     elif [ -n "$capped" ]; then
         # Alive but still not set up at the cap. KILL runs no trap, so it is
         # safe in the fork window, and it ends a stopped watcher. The cost is

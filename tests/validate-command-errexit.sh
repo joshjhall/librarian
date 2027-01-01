@@ -114,6 +114,32 @@ test_this_bash() {
     check_same_behavior "$BASH"
 }
 
+# The guard line defines nothing on bash 5, so define its function here. Without this, a
+# broken function passes wherever there is no bash 3.2.
+test_function_on_this_bash() {
+    local GUARD="${GUARD#*'|| '}"
+    run_form "$BASH" "$GUARD" 'type -t command'
+    assert_contains "$OUT" "function" "the function is defined"
+    check_untested_failures "$BASH"
+    check_same_behavior "$BASH"
+}
+
+# Under the guard, $! of `command x &` is a wrapper, and `command kill` takes long enough
+# for the watcher it signals to be gone. bounded_run must leave no sleep, and must return
+# to a `set -e` caller, in spite of both.
+test_bash32_bounded_run() {
+    local copy secs
+    need_bash32 || return 0
+    secs="23.$$" # so that a sleep left by another run is not counted
+    for copy in bin plugins/workflow/scripts; do
+        run_form "$BASH32" "$GUARD" ". '$SCRIPT_DIR/../$copy/bounded-run.sh'
+            for i in 1 2 3 4 5 6 7 8 9 10; do bounded_run $secs true; done
+            sleep 0.2; ps -eo ppid,args | command grep '^ *[0-9]* sleep 23[.]$$\$' | command sed 's/.*/LEFT/' || true"
+        assert_contains "$OUT" "CARRIED-ON" "$copy: bounded_run returns"
+        assert_not_contains "$OUT" "LEFT" "$copy: no sleep is left"
+    done
+}
+
 test_new_bash_keeps_the_builtin() {
     if [ "${BASH_VERSINFO[0]}" -lt 5 ]; then
         skip_test "this bash is older than 5"
@@ -137,6 +163,8 @@ run_test test_bash32_guard_carries_on "bash 3.2: with the guard, every form carr
 run_test test_bash32_untested_failures "bash 3.2: with the guard, an untested failure still ends the script"
 run_test test_bash32_same_behavior "bash 3.2: the guard changes nothing else about command"
 run_test test_this_bash "the bash running this suite behaves the same with the guard"
+run_test test_function_on_this_bash "the guard's function behaves the same on the bash running this suite"
+run_test test_bash32_bounded_run "bash 3.2: under the guard, bounded_run returns and leaves no sleep"
 run_test test_new_bash_keeps_the_builtin "bash 5 keeps the builtin"
 run_test test_macos_job_requires_bash32 "the macOS job cannot skip the bash 3.2 cases"
 

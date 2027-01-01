@@ -124,7 +124,7 @@ live_holder() {
 
 # dead_pid — set $DEAD to a pid that has just exited.
 dead_pid() {
-    command true &
+    true &
     DEAD=$!
     wait "$DEAD" || :
 }
@@ -231,7 +231,7 @@ test_the_suite_gets_its_arguments_in_a_slot() {
 test_a_reused_suite_pid_does_not_hold_a_slot() {
     local other
     fresh reused-suite
-    command sleep 120 >/dev/null 2>&1 &
+    sleep 120 >/dev/null 2>&1 &
     other=$!
     HELPERS="$HELPERS $other"
     dead_pid
@@ -274,7 +274,7 @@ test_a_reused_hook_pid_does_not_free_a_running_suites_slot() {
 test_a_reused_pid_does_not_hold_a_slot() {
     local other
     fresh reused
-    command sleep 120 >/dev/null 2>&1 &
+    sleep 120 >/dev/null 2>&1 &
     other=$!
     HELPERS="$HELPERS $other"
     command ln -s "$other" "$D/slot.0"
@@ -312,7 +312,7 @@ test_an_undescribed_live_pid_holds_its_slot() {
     # The holder does not look like a hook, so a stub that is not used fails this.
     local body stub other
     fresh undescribed
-    command sleep 120 >/dev/null 2>&1 &
+    sleep 120 >/dev/null 2>&1 &
     other=$!
     HELPERS="$HELPERS $other"
     command ln -s "$other" "$D/slot.0"

@@ -19,8 +19,15 @@
 #   - any `command x` in a function. The scan does not look at how the function is
 #     called, so it can report a safe one. The guard is the fix there too.
 #   - a sourced file, because its functions may use `command`
-# Sourcing tests/lib/harness.sh counts as the guard: it has the line. A file with no
-# shebang is only ever sourced, so the script that sources it has to have the guard.
+# Sourcing tests/lib/harness.sh counts as the guard: it has the line. Either must be a
+# whole line outside any function, and above the first tested `command x` that runs. A
+# file with no shebang is only ever sourced, so the script that sources it has to have
+# the guard.
+#
+# Two forms are reported in every file, because the guard itself breaks them on bash 3.2:
+#   - `command x &`. $! is then a wrapper, and killing it leaves x running. Write `x &`.
+#   - `command` with a builtin that changes the shell, such as `command export`. It runs
+#     in a subshell and changes nothing. Write the bare name, or `builtin`.
 #
 # NOT COVERED: a script written from a heredoc, or passed as a string to `bash -c`,
 # `eval` or `trap`; a whole `if`, `case` or loop that is tested (`done || true`); and
@@ -30,30 +37,41 @@
 COMMAND_GUARD='[ "${BASH_VERSINFO[0]}" -ge 5 ] || command() { if [[ " cd echo printf read " == *" ${1-} "* ]]; then builtin "$@"; else (builtin command "$@"); fi; }'
 
 COMMAND_SETE_RE='^[[:space:]]*set -([a-zA-Z]*e|o errexit)'
+# A file the guard could break: `command` before one of those builtins, or a lone `&`.
+COMMAND_SHELL_BUILTINS='alias bg break continue declare disown eval exec exit export fg getopts hash let local mapfile popd pushd readarray readonly return set shift shopt source trap typeset ulimit umask unalias unset wait'
+COMMAND_MISUSE_RE="(^|[^A-Za-z0-9_])command[[:space:]]+(${COMMAND_SHELL_BUILTINS// /|})([[:space:];]|\$)|[[:space:]]&([[:space:])]|\$)"
 COMMAND_HARNESS_RE='^[[:space:]]*(source|\.) .*lib/harness\.sh"?([[:space:]]|$)'
 
 # The tokenizer. It keeps a stack of open constructs, and for each `command x` decides
 # at the next operator whether its failure is tested. awk, because a shell loop over
-# every character is minutes of CI.
+# every character is minutes of CI. MODE picks what to report:
+#   tested  each site that needs the guard
+#   before  the text above the guard: a tested site that runs before it, or a guard that is
+#           inside a function, a string or a heredoc
+#   misuse  the two forms that the guard breaks
 # shellcheck disable=SC2016 # awk program
 COMMAND_ERREXIT_AWK='
-function report(ln, why) {
+function report(ln, why, mode) {
+    if (mode != MODE) return
     if (!(ln in seen)) { seen[ln] = 1; printf "line %d: %s: %s\n", ln, why, trim(src[ln]) }
 }
 function trim(s) { sub(/^[ \t]+/, "", s); return s }
 function push(kind) {
     top++
     K[top] = kind; cond[top] = 0; neg[top] = 0; piped[top] = 0; pend[top] = ""
-    held[top] = ""; cases[top] = 0; pat[top] = 0; dbl[top] = 0; cmdpos[top] = 1; op[top] = ";"
+    held[top] = ""; cases[top] = 0; pat[top] = 0; dbl[top] = 0; cmdpos[top] = 1; op[top] = ";"; launched[top] = 0
     safe[top] = (top > 1 ? safe[top - 1] : 0); fn[top] = (top > 1 ? fn[top - 1] : 0); closed[top] = ""
     if (kind == "$(" || kind == "`") { safe[top] = 1; fn[top] = 0 }
 }
 function flag_all(list, why,    a, n, k) {
     n = split(list, a, " ")
-    for (k = 1; k <= n; k++) report(a[k], why)
+    for (k = 1; k <= n; k++) { report(a[k], why, "tested"); if (!fn[top] && why == "tested") report(a[k], "runs before the guard", "before") }
 }
 # An operator ends the current command. o is the operator.
 function finish(o) {
+    if (o == "&" && launched[top]) report(launched[top], "$! is not the tool", "misuse")
+    if (o == "&") { pend[top] = ""; closed[top] = ""; o = ";" }
+    if (o != "nl" || op[top] == "") launched[top] = 0
     if (o == "nl" && op[top] != "" && pend[top] == "" && closed[top] == "") return
     if (o == "|") { piped[top] = 1; pend[top] = ""; closed[top] = ""; op[top] = o; cmdpos[top] = 1; return }
     if (piped[top]) { pend[top] = ""; closed[top] = "" }
@@ -77,8 +95,10 @@ function word_end(    w) {
     if (dbl[top]) { if (w == "]]") dbl[top] = 0; return }
     if (want_in[top] && w == "in") { want_in[top] = 0; pat[top] = 1; cmdpos[top] = 1; return }
     if (pat[top]) { if (w == "esac") { pat[top] = 0; cases[top]--; cmdpos[top] = 0; op[top] = "" } return }
+    if (want_name) { want_name = 0; next_fn = 1; op[top] = ";"; cmdpos[top] = 1; return }
     if (after_command) {
-        after_command = 0
+        after_command = 0; launched[top] = command_line
+        if (index(" " BUILTINS " ", " " w " ")) report(command_line, "changes only a subshell", "misuse")
         if (w !~ /^-[vV]/ && !safe[top]) pend[top] = pend[top] command_line " "
         op[top] = ""; return
     }
@@ -87,6 +107,9 @@ function word_end(    w) {
     if (w == "if" || w == "while" || w == "until" || w == "elif") { cond[top]++; op[top] = ";"; return }
     if (w == "then" || w == "do") { if (cond[top]) cond[top]--; op[top] = ";"; return }
     if (w == "else") { op[top] = ";"; return }
+    if (w == "function") { want_name = 1; return }
+    if (w == "time" || (w == "-p" && timed)) { timed = 1; op[top] = ";"; return }
+    timed = 0
     if (w == "!") { neg[top] = 1; op[top] = ";"; return }
     if (w == "{") { push("{"); if (next_fn) { fn[top] = 1; next_fn = 0 } return }
     if (w == "}" && K[top] == "{") { close_group(); return }
@@ -95,7 +118,7 @@ function word_end(    w) {
     if (w == "esac") { if (cases[top]) cases[top]--; cmdpos[top] = 0; op[top] = ""; return }
     if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/) { op[top] = ""; return }
     if (w == "command") { after_command = 1; command_line = word_line; cmdpos[top] = 0; op[top] = ""; return }
-    if ((w == "." || w == "source") && !safe[top]) report(word_line, "sourced file")
+    if ((w == "." || w == "source") && !safe[top]) report(word_line, "sourced file", "tested")
     cmdpos[top] = 0; op[top] = ""
 }
 function add(ch) { if (!inword) { inword = 1; word_line = ln }; word = word ch }
@@ -118,7 +141,7 @@ END {
             if (c == "\\") { i++; continue }
             if (c == "}") { top--; if (K[top] != "\"") add("V"); continue }
             if (c == "\"") { push("\""); continue }
-            if (c == "\047" && K[top - 1] != "\"") { squote(); continue }
+            if (c == "\047" && (K[top - 1] != "\"" || pattern[top])) { squote(); continue }
             if (c == "$") dollar()
             continue
         }
@@ -163,7 +186,7 @@ END {
             if (substr(text, i + 1, 1) == ">") { word_end(); continue }
             word_end()
             if (substr(text, i + 1, 1) == "&") { i++; finish("&&") }
-            else { pend[top] = ""; closed[top] = ""; finish(";") }
+            else finish("&")
             continue
         }
         if (c == "|") {
@@ -174,10 +197,9 @@ END {
         }
         if (c == "(") {
             if (inword && word ~ /=$/) { word_end(); push("array"); cmdpos[top] = 0; continue }
-            if (inword) {
-                j = i + 1; while (substr(text, j, 1) ~ /[ \t]/) j++
-                if (substr(text, j, 1) == ")") { i = j; inword = 0; word = ""; next_fn = 1; cmdpos[top] = 1; op[top] = ";"; continue }
-            }
+            # `f()`, `f ()` or `function f()`: a function definition.
+            j = i + 1; while (substr(text, j, 1) ~ /[ \t]/) j++
+            if (substr(text, j, 1) == ")") { i = j; inword = 0; word = ""; want_name = 0; next_fn = 1; cmdpos[top] = 1; op[top] = ";"; continue }
             word_end()
             if (substr(text, i + 1, 1) == "(" && cmdpos[top]) { arith(2); op[top] = ""; cmdpos[top] = 0; continue }
             push("("); if (next_fn) { fn[top] = 1; next_fn = 0 }
@@ -193,10 +215,12 @@ END {
         add(c)
     }
     word_end(); finish(";")
-    if (top != 1 || bad) printf "could not parse this file: an open %s, or a stray )\n", K[top]
+    if (MODE == "before") { if (top != 1 || bad) print "the guard is inside a function, a string or a heredoc" }
+    else if (top != 1 || bad) printf "could not parse this file: an open %s, or a stray )\n", K[top]
 }
 function squote() {
     while (++i <= n && (c = substr(text, i, 1)) != "\047") if (c == "\n") ln++
+    if (i > n) bad = 1
 }
 function arith(depth) {
     i += depth - 1
@@ -224,7 +248,12 @@ function dollar(    d) {
     d = substr(text, i + 1, 1)
     if (substr(text, i + 1, 2) == "((") { i++; arith(2); return }
     if (d == "(") { i++; open_sub("$("); return }
-    if (d == "{") { i++; push("${"); return }
+    if (d == "{") {
+        i++; push("${")
+        # Inside double quotes, a single quote still quotes in a pattern: "${x%%\047}\047*}".
+        pattern[top] = (substr(text, i + 1, 200) ~ /^!?[A-Za-z0-9_@*]+(\[[^]]*\])?[%#\/]/)
+        return
+    }
     if (d == "\047" && K[top] != "\"" && K[top] != "${") {
         i++
         while (++i <= n && (c = substr(text, i, 1)) != "\047") { if (c == "\\") i++; if (c == "\n") ln++ }
@@ -250,33 +279,66 @@ function redirect(    d) {
     skip_target = 1
 }
 function heredocs(    h, line, e) {
-    for (h = 1; h <= nh; h++)
-        while (i < n) {
+    for (h = 1; h <= nh; h++) {
+        ended = 0
+        while (i < n && !ended) {
             line = src[ln]; i += length(line) + 1; ln++
             if (hd_dash[h]) sub(/^\t+/, "", line)
-            if (line == hd[h]) break
+            ended = (line == hd[h])
         }
+        if (!ended) bad = 1
+    }
     nh = 0
 }
 '
 
 CUR_CMDERR_VIOLATIONS=""
+
+# _command_scan <mode> [file] — run the tokenizer on a file or stdin, and add what it
+# prints to CUR_CMDERR_VIOLATIONS. A scan that fails is a violation, not a clean file.
+_command_scan() {
+    local out mode="$1"
+    shift
+    out="$(command awk -v MODE="$mode" -v BUILTINS="$COMMAND_SHELL_BUILTINS" "$COMMAND_ERREXIT_AWK" "$@")" ||
+        out="the scan failed: $out"
+    CUR_CMDERR_VIOLATIONS+="${CUR_CMDERR_VIOLATIONS:+${out:+$'\n'}}$out"
+}
+
+# _command_guard_line <file> — print the number of the line that is the guard, or that
+# sources the harness. Prints nothing when there is none.
+_command_guard_line() {
+    local n line
+    while IFS=: read -r n line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        if [ "$line" = "$COMMAND_GUARD" ] || [[ $line =~ $COMMAND_HARNESS_RE ]]; then
+            command printf '%s\n' "$n"
+            return 0
+        fi
+    done < <(command grep -nE 'command\(\) \{|lib/harness\.sh' "$1")
+}
+
 scan_file_command_errexit() {
-    local file="$1"
+    local file="$1" guard
     CUR_CMDERR_VIOLATIONS=""
+    command grep -E '(^|[^A-Za-z0-9_])command[[:space:]]|^[[:space:]]*(source|\.)[[:space:]]' "$file" >/dev/null || return 0
+    if command grep -E "$COMMAND_MISUSE_RE" "$file" >/dev/null; then
+        _command_scan misuse "$file"
+    fi
     case "$(command head -n 1 "$file")" in '#!'*) ;; *) return 0 ;; esac
     command grep -E "$COMMAND_SETE_RE" "$file" >/dev/null || return 0
-    command grep -E '(^|[^A-Za-z0-9_])command[[:space:]]|^[[:space:]]*(source|\.)[[:space:]]' "$file" >/dev/null || return 0
-    command grep -F -- "$COMMAND_GUARD" "$file" >/dev/null && return 0
-    command grep -E "$COMMAND_HARNESS_RE" "$file" >/dev/null && return 0
-    CUR_CMDERR_VIOLATIONS="$(command awk "$COMMAND_ERREXIT_AWK" "$file")"
+    guard="$(_command_guard_line "$file")"
+    if [ -z "$guard" ]; then
+        _command_scan tested "$file"
+    else
+        _command_scan before < <(command head -n "$((guard - 1))" "$file")
+    fi
 }
 
 # Per-file test body for the unguarded `command` check (reads CUR_FILE).
 test_file_command_errexit() {
     scan_file_command_errexit "$CUR_FILE"
     assert_equals "" "$CUR_CMDERR_VIOLATIONS" \
-        "$(command basename "$CUR_FILE") uses \`command\` in a form that ends a set -e script on bash 3.2: add COMMAND_GUARD from tests/lint-shell-portability/20-command-errexit.sh after \`set -e\` (#1950)"
+        "$(command basename "$CUR_FILE") uses \`command\` in a form that fails on bash 3.2. For a tested site, add COMMAND_GUARD from tests/lint-shell-portability/20-command-errexit.sh after \`set -e\`; for the others, see that file (#1950)"
 }
 
 # command_errexit_scan <body> — scan `set -e` plus <body>. Sets CUR_CMDERR_VIOLATIONS.
@@ -308,6 +370,35 @@ test_negative_case_command_errexit_fires() {
         assert_equals "" "$CUR_CMDERR_VIOLATIONS" "not reported: $form"
     done
 
+    # A guard that does not take effect, or takes effect too late.
+    for form in "# $COMMAND_GUARD"$'\n''command false || true' \
+        'command false || true'$'\n'"$COMMAND_GUARD" \
+        "f() {"$'\n'"$COMMAND_GUARD"$'\n}\ncommand false || true' \
+        "cat <<'DOC'"$'\n'"$COMMAND_GUARD"$'\nDOC\ncommand false || true'; do
+        command_errexit_scan "$form"
+        assert_not_empty "$CUR_CMDERR_VIOLATIONS" "reported in spite of the guard text: $form"
+    done
+    command_errexit_scan $'f() {\n    command false\n}\nif true; then\n    '"$COMMAND_GUARD"$'\n    f || true\nfi'
+    assert_equals "" "$CUR_CMDERR_VIOLATIONS" "a function above the guard runs after it, and the guard may be indented"
+
+    # What the guard breaks is reported with the guard in place.
+    for form in 'command sleep 1 &' 'command sleep 1 >/dev/null 2>&1 &' 'true | command cat &' \
+        'command export A=1' 'f() { command exec true; }'; do
+        command_errexit_scan "$COMMAND_GUARD"$'\n'"$form"
+        assert_contains "$CUR_CMDERR_VIOLATIONS" "line 4: " "reported with the guard: $form"
+    done
+    for form in 'sleep 1 &' '(command sleep 1) &' 'command true; sleep 1 &' 'command true && echo "a & b"' \
+        'command true 2>&1' $'command true\nsleep 1 &'; do
+        command_errexit_scan "$COMMAND_GUARD"$'\n'"$form"
+        assert_equals "" "$CUR_CMDERR_VIOLATIONS" "not reported with the guard: $form"
+    done
+
+    local awk_program="$COMMAND_ERREXIT_AWK"
+    COMMAND_ERREXIT_AWK='BEGIN { exit 3 }'
+    command_errexit_scan 'command false || true'
+    assert_contains "$CUR_CMDERR_VIOLATIONS" "the scan failed" "a scan that fails is reported, not passed"
+    COMMAND_ERREXIT_AWK="$awk_program"
+
     # Shell text that could hide a site from the tokenizer, or look like one.
     command cat >"$CMDERR_TMP/mixed.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -323,7 +414,7 @@ case "$x" in
     *) n=$((1 << 2)) ;;
 esac
 [[ $x == a* && $y =~ ^(b|c)$ ]] && arr=(one "two" command)
-if [[ $x == a ]]; then :; fi
+if [[ $x == a ]]; then :; fi; y="${x%%'"'*}${x:-'}"
 command false 2>&1 >/dev/null || true # line 15
 echo "$(echo hi)" && command false \
     --flag || true

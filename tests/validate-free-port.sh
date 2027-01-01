@@ -81,7 +81,7 @@ trap cleanup EXIT
 # test_no_second_copy_of_the_idiom greps for. A fixture carrying the very pattern
 # the gate bans would make that gate unable to tell a real copy from itself.
 squat_one() {
-    command python3 "$WORKDIR/squat.py" "$1" "$WORKDIR/squatted" >/dev/null 2>&1 &
+    python3 "$WORKDIR/squat.py" "$1" "$WORKDIR/squatted" >/dev/null 2>&1 &
     SQUAT_PID=$!
 
     local waited=0
@@ -594,7 +594,7 @@ with open(sys.argv[1], "w") as fh:
 time.sleep(120)
 PY
     command rm -f "$WORKDIR/deaf-up"
-    command python3 "$WORKDIR/deaf.py" "$WORKDIR/deaf-up" >/dev/null 2>&1 &
+    python3 "$WORKDIR/deaf.py" "$WORKDIR/deaf-up" >/dev/null 2>&1 &
     local pid=$! waited=0
     while [ ! -s "$WORKDIR/deaf-up" ]; do
         command kill -0 "$pid" 2>/dev/null || break

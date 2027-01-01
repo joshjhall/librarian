@@ -93,7 +93,7 @@ test_owner_pid_is_the_claude_ancestor() {
 test_dead_owner_pid_is_reaped() {
     local L out pid
     L="$(new_lock)"
-    command sleep 30 &
+    sleep 30 &
     pid=$!
     mq acquire 40 --lock-dir "$L" --owner-pid "$pid" --wait 0 >/dev/null
     out="$(mq acquire 41 --lock-dir "$L" --wait 0 || true)"
@@ -140,9 +140,9 @@ test_ownerless_lock_grace() {
 test_release_and_reentry() {
     local L out rc=0 a b
     L="$(new_lock)"
-    command sleep 30 &
+    sleep 30 &
     a=$!
-    command sleep 30 &
+    sleep 30 &
     b=$!
     mq acquire 80 --lock-dir "$L" --owner-pid "$a" --wait 0 >/dev/null
     out="$(mq acquire 80 --lock-dir "$L" --owner-pid "$a" --wait 0)"
@@ -211,9 +211,9 @@ test_waiter_acquires_after_release() {
 test_reentry_requires_same_owner() {
     local L out a b rc=0
     L="$(new_lock)"
-    command sleep 30 &
+    sleep 30 &
     a=$!
-    command sleep 30 &
+    sleep 30 &
     b=$!
     mq acquire 100 --lock-dir "$L" --owner-pid "$a" --wait 0 >/dev/null
     out="$(mq acquire 100 --lock-dir "$L" --owner-pid "$b" --wait 0)" || rc=$?

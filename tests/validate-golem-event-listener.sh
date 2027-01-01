@@ -419,7 +419,7 @@ with open(sys.argv[2], "w") as fh:
 time.sleep(120)
 PY
     squatted="$(free_port)"
-    command python3 "$WORKDIR/squat.py" "$squatted" "$WORKDIR/squatted" >/dev/null 2>&1 &
+    python3 "$WORKDIR/squat.py" "$squatted" "$WORKDIR/squatted" >/dev/null 2>&1 &
     squat_pid=$!
     local waited=0
     while [ ! -s "$WORKDIR/squatted" ]; do
@@ -497,7 +497,7 @@ time.sleep(60)
 PY
     squatted="$(free_port)"
     command rm -f "$WORKDIR/squatted2"
-    command python3 "$WORKDIR/squat2.py" "$squatted" "$WORKDIR/squatted2" >/dev/null 2>&1 &
+    python3 "$WORKDIR/squat2.py" "$squatted" "$WORKDIR/squatted2" >/dev/null 2>&1 &
     squat_pid=$!
     local waited=0
     while [ ! -s "$WORKDIR/squatted2" ]; do
@@ -556,7 +556,7 @@ with open(sys.argv[1], "w") as fh:
 time.sleep(120)
 PY
     command rm -f "$WORKDIR/deaf-up"
-    command python3 "$WORKDIR/deaf.py" "$WORKDIR/deaf-up" >/dev/null 2>&1 &
+    python3 "$WORKDIR/deaf.py" "$WORKDIR/deaf-up" >/dev/null 2>&1 &
     local deaf_pid=$! waited=0
     while [ ! -s "$WORKDIR/deaf-up" ]; do
         command kill -0 "$deaf_pid" 2>/dev/null || break

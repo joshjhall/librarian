@@ -172,7 +172,7 @@ with open(os.path.join(STUB_DIR, "port"), "w") as fh:
 srv.serve_forever()
 PYEOF
 
-    command python3 "$STUB_DIR/stub.py" "$STUB_DIR" >/dev/null 2>&1 &
+    python3 "$STUB_DIR/stub.py" "$STUB_DIR" >/dev/null 2>&1 &
     STUB_PID=$!
 
     # Wait for the port file; fail loud rather than run every case against a

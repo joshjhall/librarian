@@ -446,7 +446,7 @@ if [ -n "$GOLEM_EVENT_SINKS" ] && command -v curl >/dev/null 2>&1; then
         # Fire-and-forget: bounded, all fds to /dev/null, backgrounded. The
         # redirections detach the child so it never holds the caller's stdout
         # pipe open, and `&` means the hook returns without awaiting the POST.
-        command curl -s -o /dev/null \
+        curl -s -o /dev/null \
             --connect-timeout "$GOLEM_EVENT_SINK_TIMEOUT" \
             -m "$GOLEM_EVENT_SINK_TIMEOUT" \
             -X POST -H 'Content-Type: application/json' \

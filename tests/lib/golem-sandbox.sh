@@ -634,7 +634,7 @@ dead_pid() {
 # honest skip.
 live_pid() {
     local __out="$1" _p
-    command sleep 30 &
+    sleep 30 &
     _p=$!
     if kill -0 "$_p" 2>/dev/null; then
         printf -v "$__out" '%s' "$_p"
