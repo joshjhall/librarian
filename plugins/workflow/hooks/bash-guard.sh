@@ -218,6 +218,9 @@
 #     quote or a backslash inside it (`o"f="live`), an abbreviated long option with a separate
 #     value other than the target directory (`cp a live --suff /tmp/x`), and a scratch
 #     path that is a symlink to a live one.
+#   - a single `cp` or `install` operand that braces turn into two (`cp live{,.bak}`), a
+#     `dd` with a ` #` inside `${…}`, a continued copy with a line that is itself one of
+#     the five names, and `/bin/tee` and `/bin/install`.
 #   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a

@@ -154,6 +154,9 @@ cp -t/tmp/x live
 cp -rt /tmp/x live
 cp --target-directory=/tmp/x live
 cp --target-directory /tmp/x live
+cp -t /tmp/x live other
+ln -t /tmp/x live
+install -t /tmp/x live other
 cp live "/tmp/x"
 cp live '/tmp/x'
 cp "my file" /tmp/x
