@@ -425,6 +425,12 @@ test_ci_dead_end_payload_reaches_the_feed() {
     line="$(send_feed_payload "${template%%"{check}"*}$name${template#*"{check}"}")"
     assert_equals "gate" "$(command printf '%s' "$line" | command jq -r .event)" \
         "an unescaped name loses the dead-end, which is why the recipe escapes it"
+    # A tab is the control character a name is most likely to hold; the recipe writes a space.
+    for name in "a b:dead-end" "a$(command printf '\t')b:gate"; do
+        line="$(send_feed_payload "${template%%"{check}"*}${name%:*}${template#*"{check}"}")"
+        assert_equals "${name##*:}" "$(command printf '%s' "$line" | command jq -r .event)" \
+            "a raw tab loses the dead-end and a space keeps it"
+    done
 }
 
 # Posting from a file is no help if the shell built that file. The only commands that may
