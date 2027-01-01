@@ -46,7 +46,7 @@ toml() { command printf 'schema_version = 1\n[branch]\nbase_ref = "%s"\n' "$1"; 
 repo() {
     command rm -rf "$REPO" "$ANSWERS/pr"
     command git init -q "$REPO"
-    command git -C "$REPO" remote add origin "$1"
+    command git -C "${REPO:?}" remote add origin "$1"
     [ "$#" -lt 2 ] || toml "$2" >"$REPO/librarian.toml"
 }
 
@@ -100,9 +100,9 @@ test_old_clone() {
     command rm -rf "$REPO"
     command git clone -q "$SANDBOX/forge" "$REPO"
     command git -C "$SANDBOX/forge" branch -m main trunk
-    command git -C "$REPO" fetch -q origin
-    assert_equals refs/remotes/origin/main "$(command git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD)" "the clone remembers main"
-    assert_true "command git -C '$REPO' rev-parse --verify --quiet refs/remotes/origin/main >/dev/null" "and still has it"
+    command git -C "${REPO:?}" fetch -q origin
+    assert_equals refs/remotes/origin/main "$(command git -C "${REPO:?}" symbolic-ref refs/remotes/origin/HEAD)" "the clone remembers main"
+    assert_true "command git -C '${REPO:?}' rev-parse --verify --quiet refs/remotes/origin/main >/dev/null" "and still has it"
     ask
     named trunk default "main was renamed"
 }
@@ -131,7 +131,7 @@ test_no_default_branch() {
     ask
     refused 3 "origin does not answer" "cannot ask origin"
     assert_contains "$ERR" "$SANDBOX/nowhere" "git's own error is shown"
-    command git -C "$REPO" remote remove origin
+    command git -C "${REPO:?}" remote remove origin
     ask
     refused 3 "no origin" "cannot ask origin"
 }
@@ -309,20 +309,20 @@ recipe() {
 test_recipes_without_main() {
     local up="$SANDBOX/up" base
     command git init -q "$up"
-    command git -C "$up" commit -q --allow-empty -m base
+    command git -C "${up:?}" commit -q --allow-empty -m base
     command rm -rf "$REPO"
     command git clone -q "$up" "$REPO"
     command printf 'schema_version = 1\n[branch]\nbase_ref = "origin/develop"\n' >"$REPO/librarian.toml"
     ask
     base="$(command printf '%s\n' "$OUT" | command sed -n 's/^base=//p')"
-    command git -C "$REPO" checkout -q -b fix/issue-1-x "origin/$base"
-    command git -C "$REPO" add librarian.toml
-    command git -C "$REPO" commit -q -m change
-    command git -C "$up" commit -q --allow-empty -m moved
+    command git -C "${REPO:?}" checkout -q -b fix/issue-1-x "origin/$base"
+    command git -C "${REPO:?}" add librarian.toml
+    command git -C "${REPO:?}" commit -q -m change
+    command git -C "${up:?}" commit -q --allow-empty -m moved
     assert_true "recipe 'git fetch origin' 2>/dev/null" "the fetch runs"
     assert_equals 1 "$(recipe 'git rev-list --count')" "the freshness check sees that the base moved"
     assert_equals librarian.toml "$(recipe 'git diff --name-only')" "the review scope is the branch's own change"
-    assert_true "! command git -C '$REPO' rev-parse --verify --quiet origin/main" "this repo has no origin/main"
+    assert_true "! command git -C '${REPO:?}' rev-parse --verify --quiet origin/main" "this repo has no origin/main"
 }
 
 run_test test_unset_is_the_default_branch "unset: origin's default branch"
