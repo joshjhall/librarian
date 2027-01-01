@@ -31,6 +31,8 @@ SCRIPT_DIR="$(cd "$(command dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=tests/lib/harness.sh
 source "$SCRIPT_DIR/lib/harness.sh"
+# shellcheck source=bin/bounded-run.sh
+source "$SCRIPT_DIR/../bin/bounded-run.sh"
 
 test_suite "Test sandboxes refuse an empty path (#1926)"
 
@@ -286,7 +288,7 @@ suite() {
     command printf '%s\n' '#!/usr/bin/env bash' ". \"$SCRIPT_DIR/lib/harness.sh\"" 'sb=""' \
         "case_body() { $1" '}' "${2:-}" 'run_test case_body "the case"' "${3:-}" 'generate_report' >"$SANDBOX/suite.sh"
     RC=0
-    OUT="$(cd "$SANDBOX/cwd" && TMPDIR="${SUITE_TMPDIR-$SANDBOX}" bash "$SANDBOX/suite.sh" 2>&1)" || RC=$?
+    OUT="$(cd "$SANDBOX/cwd" && bounded_run 60 env TMPDIR="${SUITE_TMPDIR-$SANDBOX}" bash "$SANDBOX/suite.sh" 2>&1)" || RC=$?
 }
 
 test_guard_stops_the_command() {
@@ -328,13 +330,19 @@ EOT
 # The marker's name can be guessed, and TMPDIR need not be absolute or exist.
 test_refusal_marker_is_safe() {
     local refuse='(cd "$sb"; : >ran) || true' SUITE_TMPDIR target="$SANDBOX/theirs"
-    command printf 'theirs\n' >"$target"
+    command printf 'their words\n' >"$target"
     suite "ln -s '$target' \"\$CD_REFUSED\"; $refuse"
-    assert_equals "theirs" "$(command cat "$target")" "a planted link is not written through"
+    assert_equals "their words" "$(command cat "$target")" "a planted link is not written through"
+    assert_not_contains "$OUT" "their words" "nor read through"
     assert_contains "$OUT" "Failed:  1" "and the test fails"
     suite "ln -s '$SANDBOX/absent' \"\$CD_REFUSED\"; $refuse"
     assert_true "[ ! -e '$SANDBOX/absent' ]" "nor is a dangling one"
     assert_contains "$OUT" "Failed:  1" "and the test fails"
+    # A FIFO has no other end, so opening it would block until the limit.
+    suite "mkfifo \"\$CD_REFUSED\"; $refuse"
+    assert_contains "$OUT" "Failed:  1" "a planted FIFO fails the test and does not block it"
+    suite "(PATH=; cd \"\$sb\"; : >ran) 2>/dev/null || true"
+    assert_contains "$OUT" "refused cd to an empty path at" "a test that cuts PATH still leaves the record"
     for SUITE_TMPDIR in . /no/such/dir; do
         suite "mkdir sub; cd sub; $refuse"
         assert_contains "$OUT" "Failed:  1" "TMPDIR=$SUITE_TMPDIR: the refusal is still seen"

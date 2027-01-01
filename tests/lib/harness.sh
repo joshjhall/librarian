@@ -93,14 +93,15 @@ run_test() {
     fi
 }
 
-# Internal: -L as well, for a dangling link that someone else put there.
+# Internal: the guard leaves a dangling link (-L). -e is for anything else put there.
 _cd_was_refused() { [ -e "$CD_REFUSED" ] || [ -L "$CD_REFUSED" ]; }
 
 # Internal: fail the current test if the `cd` guard refused an empty path, even
 # when the caller discarded the status (#1926, hermetic-env.sh).
 _fail_on_refused_cd() {
     _cd_was_refused || return 0
-    _fail "a command was about to run outside its sandbox" "$(command cat "$CD_REFUSED" 2>&1)"
+    _fail "a command was about to run outside its sandbox" \
+        "$(command readlink "$CD_REFUSED" || printf 'something else is at %s' "$CD_REFUSED")"
     command rm -f "$CD_REFUSED"
 }
 

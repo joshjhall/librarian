@@ -47,12 +47,12 @@ export GIT_ALLOW_PROTOCOL=file
 # an unquoted empty path, and would go to $HOME. Each stops the shell it runs in,
 # whatever follows.
 #
-# Callers often discard a subshell's status, so a refusal there is also written to
+# Callers often discard a subshell's status, so a refusal there also leaves
 # $CD_REFUSED, which run_test and generate_report turn into a failure. `$$` is the
 # suite's own PID even in a subshell, so the two agree on the name. The name can be
-# guessed, so the write never follows or overwrites what is already there (`set -C`);
-# anything there fails the test. The path is absolute because a test may change
-# directory first.
+# guessed, so the record is a symlink whose target is the message: making or reading one
+# never opens what someone else put there, and anything there fails the test. The path
+# is absolute because a test may change directory first.
 #
 # Not exported: a script under test keeps the real `cd`. What this cannot reach
 # (`git -C`, `bash -c`, a file with no harness) spells the path `${x:?}`, and
@@ -75,8 +75,8 @@ cd() {
         _arg="refused cd to an empty path at ${BASH_SOURCE[1]:-?}:${BASH_LINENO[0]:-?}"
         printf '%s\n' "$_arg" >&2
         if [ "$BASH_SUBSHELL" -gt 0 ]; then
-            set -C # this shell is about to exit
-            { printf '%s\n' "$_arg" >"$CD_REFUSED"; } 2>/dev/null || true
+            PATH="$PATH:/usr/bin:/bin" # a test may have cut it, and this shell is about to exit
+            command ln -sn "$_arg" "$CD_REFUSED" 2>/dev/null || true
         fi
         exit 97
     fi
