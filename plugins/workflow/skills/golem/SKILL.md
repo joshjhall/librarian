@@ -101,7 +101,7 @@ approval, logged as a `--cross-owner` override (`orchestrate/ownership-protocol.
 ### Phase B — Create + enter the worktree
 
 1. Create the golem-standard worktree (branch `feature/issue-N` from
-   `origin/main`, with machine-local files copied in, workspace trust seeded, and
+   `branch.base_ref`, by default `origin/main`, with machine-local files copied in, workspace trust seeded, and
    submodules initialized — all handled by the script):
 
    ```bash
@@ -284,7 +284,9 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
 - **No PR, because the repo allows only direct pushes (#1386):** two things are
   the evidence, here and for `--teardown N`: the issue is **closed** (the push closes it),
   and after `git fetch origin`, `git merge-base --is-ancestor feature/issue-N 'origin/{base}'`
-  exits `0`. Where `closing-keywords.sh policy` prints `trailer=Refs`, ship's comment naming
+  exits `0`. `{base}` is found as `ship-issue/base-branch.md` says; a name holding a `'` is
+  reported, never used. Where `closing-keywords.sh policy` prints `trailer=Refs`, or
+  `{base}` is not the forge's default branch, ship's comment naming
   the pushed commit replaces the first. A branch with no commits passes the second alone.
   Both hold: tear down as above. Otherwise, such as after ship's commit-only fallback, `ExitWorktree` with `keep`,
   remove nothing, and say so.
@@ -304,7 +306,9 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   > of the job.
 
   Where the repo forbids closing keywords (#1911), say instead that the issue stays open,
-  and to close it and remove the label once the work is accepted.
+  and to close it and remove the label once the work is accepted. Otherwise, where
+  `{base}` is not the forge's default branch, say that the issue closes, and the label
+  comes off, only when the work reaches that branch.
 
 - **`--teardown N` re-entry:** verify the PR/branch actually **merged** before
   removing anything — key off the **merged PR / branch**, never the state file
@@ -335,9 +339,10 @@ report, and the relaunch: `next-issue/handoff-protocol.md` § *Where the check r
   glab issue update {N} --unlabel "status/pr-pending"         # GitLab
   ```
 
-  **Where `closing-keywords.sh policy --base 'origin/{base}'` prints `trailer=Refs`**
+  **Where `closing-keywords.sh policy --base 'origin/{base}'` prints `trailer=Refs`,
+  or `{base}` is not the forge's default branch**
   (#1911), a merged issue is still open: keep its label, and do
-  `ship-issue/closing-keywords.md` § *After a merge under `Refs`* instead of this sweep.
+  `ship-issue/closing-keywords.md` § *After a merge that leaves the issue open* instead of this sweep.
   On any exit but `0` the policy is unknown: keep the label, and report the message.
 
   **A batch golem** (`tracks.sh batch-scope N` names several members) needs the

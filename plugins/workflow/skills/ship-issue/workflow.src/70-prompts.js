@@ -91,7 +91,7 @@ const ENGAGEMENT_CONTRACT =
 const scopeHeader = (files, diff) => {
   const fileList = files.length
     ? `Review scope (files): ${files.join(', ')}\n`
-    : 'No explicit file list provided — derive scope from `git diff --name-only origin/main...HEAD`.\n'
+    : `No explicit file list provided — derive scope from \`git diff --name-only ${BASE_REF}...HEAD\`.\n`
   const diffBlock = diff ? `\nProvided diff for context:\n${dataBlock('DIFF', diff)}\n` : ''
   return fileList + diffBlock
 }
@@ -114,7 +114,7 @@ const scopeHeader = (files, diff) => {
 const diffSection = (diff = scopeDiff) =>
   diff
     ? `Diff:\n${dataBlock('DIFF', diff)}\n\n`
-    : 'No diff supplied — derive it yourself with `git diff origin/main...HEAD` ' +
+    : `No diff supplied — derive it yourself with \`git diff ${BASE_REF}...HEAD\` ` +
       'and review those changes.\n\n'
 
 // On a narrowed re-review cycle the manifest is built over the fix-commit delta

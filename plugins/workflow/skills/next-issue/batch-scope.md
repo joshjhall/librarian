@@ -79,6 +79,9 @@ dropped member in the plan comment: the orchestrator has to queue it again
 
 ## After the merge
 
+Where the repo forbids closing keywords, or `{base}` is not the forge's default branch, do
+`ship-issue/closing-keywords.md` § *After a merge that leaves the issue open* instead.
+
 1. Remove the in-flight labels from every member.
 
 2. Check that the merge closed all of them:

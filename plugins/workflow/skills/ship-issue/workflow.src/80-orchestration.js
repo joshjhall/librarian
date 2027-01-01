@@ -46,10 +46,19 @@ if (invalidRun(args)) {
   )
 }
 
+// Reject an unusable `baseRef` VALUE (#1928, see `invalidBaseRef`).
+if (invalidBaseRef(args)) {
+  throw new Error(
+    `review harness: invalid baseRef ${JSON.stringify(args.baseRef)} — ` +
+      "expected a ref such as 'origin/develop' ([A-Za-z0-9._/+@#=,%-], starting with a letter, digit or '_'). " +
+      'For a branch whose name holds another character, omit baseRef and pass diff and files.'
+  )
+}
+
 // A cycle with neither a full diff nor a fix delta reviews nothing of its own
 // accord (#597, AC#3). This is NOT an error: omitting `diff` is a documented
 // supported mode — each reviewer then derives it in-agent via `git diff
-// origin/main...HEAD`, which costs extra tool calls but still produces a real
+// <baseRef>...HEAD`, which costs extra tool calls but still produces a real
 // review (see pre-ship-validation.md). So it warns rather than throwing, and
 // deliberately does not force `clean: false`, which would leave a legitimately
 // diff-less run unable to ever terminate and would dead-end the PR at

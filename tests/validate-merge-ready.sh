@@ -502,7 +502,7 @@ test_protocol_routes_the_missing_full_run() {
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" '`6`, or any other exit, drops the PR' "but only once"
     assert_file_contains "$SHIP/merge-step.md" 'ci-full-run.sh {pr} --head {head} --base .origin/{base}.$' "the script, not the caller, reads the workflow name"
     # A PR that supplies the file could excuse its own red check.
-    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'ci-tiering.sh --ref origin/{base}' "the ignored gate's name comes from the base"
+    assert_file_contains "$SHIP/ci-monitor-protocol.md" 'ci-tiering.sh --ref .origin/{base}.' "the ignored gate's name comes from the base"
     assert_file_contains "$SHIP/ci-monitor-protocol.md" 'take the name from the head or the checkout' "and never from the PR"
     assert_file_contains "$SHIP/../orchestrate/train-protocol.md" 'A copy only in the PR never earns that' "the train too"
     # A fetch after the check, or none, leaves a stale base to read tiering from.
@@ -699,7 +699,7 @@ test_protocol_never_arms_past_the_check() {
     assert_file_contains "$f" "Arm on a native queue only, never on the lock path" "the lock path uses the pinned merge"
     local check push step
     check="$(line_of "$f" 'scripts/merge-queue.sh armed {pr} &&')"
-    push="$(line_of "$f" 'scripts/merge-queue.sh rebase {base}')"
+    push="$(line_of "$f" 'scripts/merge-queue.sh rebase '\''{base}'\''')"
     assert_equals "$((${check:-0} + 1))" "$push" "the rebase push is chained on the armed check, not just after it"
     # Step 5: the readiness check gates arm, and the disarm precedes a push.
     step="$(command sed -n '/^1\. \*\*Arm on a native queue only/,/^1\. \*\*Re-check/p' "$f")"

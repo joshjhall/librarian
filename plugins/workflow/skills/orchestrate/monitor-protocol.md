@@ -33,12 +33,13 @@ Authoritative status comes from **PR + issue-label state**. The
 
 1. **Stage the harness** (`${CLAUDE_PLUGIN_ROOT}/scripts/harness-stage.sh stage
    orchestrate`, #973) and **invoke the Workflow tool** on its `path=`
-   with:
+   with the args below. `{base}` is the PRs' own target (`ship-issue/base-branch.md`,
+   `--pr`), so make one call per target. A name holding a `'` is reported, never used:
 
    ```text
    args: {
      prs:  [{ number, branch, issue, golem }, …],
-     base: "<base branch, e.g. main>",
+     base: "{base}",
      mode: "poll"
    }
    ```

@@ -14,14 +14,15 @@ The mechanical half of Option 1 — branch, commit, verify, push, open the PR.
 Moved here from `SKILL.md` in #503 so the whole of Option 1 reads as one
 procedure in one file instead of breaking mid-sequence across two.
 
-1. **Ensure on a feature branch**:
+1. **Ensure on a feature branch**. `{base}`, here and below, is the name from Step 2.5
+   (`base-branch.md`); a name holding a `'` is reported, never used:
 
-   - If currently on `main` (or the default branch), create and switch to a
+   - If currently on `{base}`, `main` or the forge's default branch, create and switch to a
      new branch using the naming convention from `next-issue/state-format.md`:
 
      ```bash
-     git fetch origin main
-     git checkout -b {prefix}/issue-{N}-{slug} origin/main
+     git fetch origin '{base}'
+     git checkout -b {prefix}/issue-{N}-{slug} 'origin/{base}'
      ```
 
    - If already on a feature branch, stay on it
@@ -86,12 +87,12 @@ procedure in one file instead of breaking mid-sequence across two.
    <skill-base-dir>/../../scripts/golem-work.sh finish {id}
    ```
 
-1. **Create a PR**:
+1. **Create a PR** against the base just reviewed, which need not be the forge's default:
 
    - GitHub:
 
      ```bash
-     gh pr create --title "{type}({scope}): {description}" --body "$(cat <<'EOF'
+     gh pr create --base '{base}' --title "{type}({scope}): {description}" --body "$(cat <<'EOF'
      ## Summary
      - {what changed and why}
 
@@ -106,7 +107,7 @@ procedure in one file instead of breaking mid-sequence across two.
    - GitLab:
 
      ```bash
-     glab mr create --title "{type}({scope}): {description}" \
+     glab mr create --target-branch '{base}' --title "{type}({scope}): {description}" \
        --description "## Summary\n- {what changed and why}\n\n## Test plan\n- {how this was tested}\n\nCloses #{N}"
      ```
 
@@ -147,8 +148,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
 
      <!-- contract: args-keys-execute-summary -->
 
-     `phase`, `cycle`, `maxCycles`, `files`, `diff`, `prComments`, `issue`,
-     `preScan`, `conventionsDigest`, `reviewRoute`, plus opt-in `tokenCeiling`
+     `phase`, `cycle`, `maxCycles`, `files`, `diff`, `baseRef`, `prComments`,
+     `issue`, `preScan`, `conventionsDigest`, `reviewRoute`, plus opt-in `tokenCeiling`
      and the conditional delta trio
      (`deltaFiles`/`deltaDiff`/`priorBlockingDimensions`).
 
@@ -216,8 +217,9 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
      tree, so a failed local checkout can never strand the label swap (the exact
      half-finish issue #225 reports):
 
-     a. **Clear the in-flight status labels.** Under `trailer=Refs` the issue stays
-     open: do `closing-keywords.md` § *After a merge under `Refs`* in place of a and b.
+     a. **Clear the in-flight status labels.** Under `trailer=Refs`, or when
+     `{base}` is not the forge's default branch, the issue stays open: do
+     `closing-keywords.md` § *After a merge that leaves the issue open* in place of a and b.
      Otherwise the merge has already landed by
      the time this step runs, so the `Closes #{N}` in the PR body is closing the
      issue right now — do **NOT** add `status/pr-pending` here. That label means
@@ -249,7 +251,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
         gh issue comment {N} --body "Fix merged in PR #{pr_number} after green CI + clean review."
         ```
 
-     c. **Primary checkout only:** `git checkout main` (then `git pull` to
+     c. **Primary checkout only:** `git checkout '{base}'` (then `git pull` to
      fast-forward the merge). **Skip in a linked worktree** — its HEAD need not
      move and the golem worktree is torn down by `worktree-rm.sh`. This is the
      one step that genuinely turns on **session location**, so detect it here
@@ -306,10 +308,10 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
    - GitHub: `gh issue comment {N} --body "Fix submitted in PR #{pr_number}"`
    - GitLab: `glab issue note {N} --message "Fix submitted in MR !{mr_number}"`
 
-1. **Checkout main**: `git checkout main` — **skip in a linked worktree**
+1. **Checkout the base**: `git checkout '{base}'` — **skip in a linked worktree**
    (`git rev-parse --git-dir` != `--git-common-dir`; see the L3–L4 detection
-   above), where `main` is checked out in the primary worktree and the checkout
-   would fail with `'main' is already used by worktree at …`.
+   above), where `{base}` is checked out in the primary worktree and the checkout
+   would fail with `'{base}' is already used by worktree at …`.
 
 1. **Delete state file** (remove `.claude/memory/tmp/next-issue-{N}.json`)
 
@@ -348,7 +350,8 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
    `gh issue edit {N} --remove-label "status/pr-pending"`
    (GitLab: `glab issue update {N} --unlabel "status/pr-pending"`).
    {under `trailer=Refs`, say instead: the issue stays open; close it and remove the
-   label once you accept the work}
+   label once you accept the work; otherwise, where `{base}` is not the forge's default
+   branch: the issue closes, and the label comes off, only when the work reaches that branch}
    {batch only: do that for every member, then run
    `tracks.sh check-closed {N} --wait 60`, which names any still open}
    ```
@@ -357,7 +360,7 @@ Continue here once `gh pr create` / `glab mr create` has opened the PR. Under
 
 ## Option 2 — Commit to the default branch + push
 
-`{base}` is the default branch that Step 2.5 asked about.
+`{base}` is the branch that Step 2.5 named (`base-branch.md`).
 
 **Review gate — check BEFORE the push (#637).** The adversarial review — the
 **Workflow tool** with `ship-issue/workflow.js`, `args` keys and full block in
@@ -425,8 +428,9 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    `golem-work.sh register bash "pre-push suite" --pid {pid}` then `finish {id}`
    (`golem/background-work.md`, #1203).
 
-1. **Remove `status/in-progress` label**. Under `trailer=Refs` the push closes nothing:
-   do `closing-keywords.md` § *After a merge under `Refs`* here, then delete the state file
+1. **Remove `status/in-progress` label**. Under `trailer=Refs`, or when
+   `{base}` is not the forge's default branch, the push closes nothing:
+   do `closing-keywords.md` § *After a merge that leaves the issue open* here, then delete the state file
    and skip the other steps:
 
    - GitHub: `gh issue edit {N} --remove-label "status/in-progress"`
@@ -436,7 +440,7 @@ Proceed with the steps below only when the review ran and came back `clean`, and
    merge*; here the push is the merge)
 
 1. **Delete state file** (remove `.claude/memory/tmp/next-issue-{N}.json`;
-   the `Closes` keyword auto-closes the issue on push)
+   the `Closes` keyword auto-closes the issue on a push to the default branch)
 
 1. Tell the user the issue will auto-close when the push is processed
 

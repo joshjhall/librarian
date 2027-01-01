@@ -29,16 +29,17 @@ and gatekeeper.
 
 **Runs on Options 1, 2, and 3 alike** — the review is a property of the
 *change*, not the delivery mechanism, so a commit-only (Option 3) or
-commit-to-main (Option 2) ship must not be a way to skip it. All three modes
-commit before delivering, so a committed `git diff origin/main...HEAD` exists
+commit-to-base (Option 2) ship must not be a way to skip it. All three modes
+commit before delivering, so a committed `git diff 'origin/{base}...HEAD'` exists
 for the reviewers to read in every mode (see the ordering note in step a).
 
-a. Compute the review scope from the diff against `main`:
+a. Compute the review scope from the diff against the base. `{base}` is the name from
+Step 2.5 (`base-branch.md`); a name holding a `'` is reported, never used:
 
 ```bash
-git fetch origin main
-git diff --name-only origin/main...HEAD   # -> files
-git diff origin/main...HEAD               # -> diff (context)
+git fetch origin '{base}'
+git diff --name-only 'origin/{base}...HEAD'   # -> files
+git diff 'origin/{base}...HEAD'               # -> diff (context)
 ```
 
 If there are no committed changes yet (work is staged but not committed),
@@ -48,13 +49,13 @@ then compute the scope — the review needs a diff to read.
 **Ordering by shipping mode** — commit first, review, *then* deliver:
 
 - **Option 1 (Branch + PR)** and **Option 3 (commit only)** — the commit is
-  local and `origin/main` does not advance, so `origin/main...HEAD` stays
+  local and `origin/{base}` does not advance, so `origin/{base}...HEAD` stays
   non-empty; run the review at this point in Step 3.5, before the push (Option 1)
   or before finishing (Option 3).
 - **Option 2 (commit to the default branch + push)** — commit first, then run this
   review **BEFORE the push** (Step 4 Option 2's push step). Once
-  pushed, `origin/main` fast-forwards to your commit and the three-dot
-  `origin/main...HEAD` diff **empties**, leaving the reviewers nothing to read.
+  pushed, `origin/{base}` fast-forwards to your commit and the three-dot
+  `origin/{base}...HEAD` diff **empties**, leaving the reviewers nothing to read.
   If a blocking finding requires a fix, amend/add the commit and re-review, all
   before the push.
 
@@ -67,7 +68,7 @@ full fan-out, and pass its verdict to the harness below as `reviewRoute`:
 # cycle it would delete the cycle JSON convergence reads as --prev-result:
 <skill-base-dir>/../../scripts/review-scratch.sh init --issue {N}   # cycle 1 only
 <skill-base-dir>/../../scripts/review-scratch.sh path --issue {N}   # every later cycle
-git diff --name-only origin/main...HEAD > "{dir}/files.txt"
+git diff --name-only 'origin/{base}...HEAD' > "{dir}/files.txt"
 git rev-parse HEAD > "{dir}/attempt{attempt}.head"   # every attempt, before the harness starts (#1314)
 # Pass the diff size and the HIGH pre-scan categories too — without them the
 # R6-max-lines ceiling and the R4-prescan carve-out can never fire:
@@ -124,6 +125,7 @@ args: {
   maxCycles: <REVIEW_MAX_CYCLES, default 5>,
   files: [<changed files, FULL scope>],
   diff: "<diff text, FULL scope>",
+  baseRef: "origin/{base}",   // OMIT if the name holds anything but letters, digits and . _ / - + @ # = , %
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
   // a batch adds issue.body and issue.batch: [{ number, title, body }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,
@@ -138,7 +140,7 @@ args: {
 `diff` is the **authoritative bytes the reviewers read** (byte-faithful
 `git diff` from step a) — the manifest step no longer transcribes it, so pass
 the full diff here (#267). Omitting `diff` is supported but makes each reviewer
-derive it in-agent (`git diff origin/main...HEAD`), which costs extra tool
+derive it in-agent against `baseRef`, which costs extra tool
 calls; prefer supplying it. A cycle with **neither** `diff` nor `deltaDiff`
 logs a `WARNING:` at cycle start — it still reviews (each reviewer derives the
 diff), but the line is there because a **dropped** `diff` key and an
@@ -149,8 +151,8 @@ offending key(s) (#597).** The accepted set is exactly the keys shown in the
 blocks here and in `ci-review-protocol.md`:
 
 <!-- contract: args-keys-accepted-set -->
-`phase`, `cycle`, `maxCycles`, `files`, `diff`, `prComments`, `issue`,
-`tokenCeiling`, `preScan`, `conventionsDigest`, `reviewRoute`, `deltaDiff`,
+`phase`, `cycle`, `maxCycles`, `files`, `diff`, `baseRef`, `prComments`,
+`issue`, `tokenCeiling`, `preScan`, `conventionsDigest`, `reviewRoute`, `deltaDiff`,
 `deltaFiles`, `priorBlockingDimensions`.
 <!-- contract: end-args-keys-accepted-set -->
 
@@ -234,6 +236,7 @@ args: {
   maxCycles: <REVIEW_MAX_CYCLES>,
   files: [<changed files, FULL scope>],     // unchanged — scope-drift + summary
   diff: "<diff text, FULL scope>",          // unchanged — scope-drift reads this
+  baseRef: "origin/{base}",   // OMIT if the name holds anything but letters, digits and . _ / - + @ # = , %
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157)
   // a batch adds issue.body and issue.batch: [{ number, title, body }] — next-issue/batch-scope.md
   tokenCeiling: <REVIEW_TOKEN_CEILING if set; OMIT otherwise (default)>,

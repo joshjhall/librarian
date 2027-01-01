@@ -194,14 +194,16 @@ Use the `platform` field from the state file. If missing, detect from
 ## Step 2.5 — Agent Worktree Detection
 
 Check if the current branch (`git branch --show-current`) is an agent worktree, and ask
-which routes the repo allows (#1386). `{base}` is the default branch, usually `main`:
+which routes the repo allows (#1386). Read `{base}` from the first command's `base=`
+(`base-branch.md`; add `--pr {pr}` if the PR is open). A name holding a `'` is reported, never used:
 
 ```bash
+<skill-base-dir>/../../scripts/base-ref.sh
 git fetch origin '{base}'
 <skill-base-dir>/../../scripts/delivery-policy.sh routes --base 'origin/{base}'
 ```
 
-On any exit but `0`, such as with no `origin`, push nothing and report its message. At
+On any exit but `0` of a script, such as with no `origin`, push nothing and report its message. At
 L1–L2 Option 3 (commit only) is the one route left; at L3–L4 stop for a human.
 
 Apply this precedence (first match wins):
@@ -252,7 +254,7 @@ mode, run these safety checks in order:
 
 1. **Verify git status** — warn on untracked source/test files that look stageable.
 
-1. **Check branch freshness** (Option 1) — warn if `origin/main` has advanced;
+1. **Check branch freshness** (Option 1) — warn if `origin/{base}` has advanced;
    advisory (an L3–L4 run records a note and proceeds).
 
 1. **Check for plan drift** (optional) — compare planned vs actual files +
@@ -279,7 +281,7 @@ mode, run these safety checks in order:
    <!-- contract: args-keys-skill-summary -->
 
    **The `args` keys, so you never reconstruct them:** `phase`, `cycle`,
-   `maxCycles`, `files`, `diff`, `issue`, `preScan`, `conventionsDigest`,
+   `maxCycles`, `files`, `diff`, `baseRef`, `issue`, `preScan`, `conventionsDigest`,
    `reviewRoute`, plus opt-in `tokenCeiling` (omit unless
    `REVIEW_TOKEN_CEILING` is set).
 
@@ -319,12 +321,13 @@ same file continues straight into the post-PR half below.
    state is then read via `gh pr view --json state`, and **only on `MERGED`** is
    the remote branch pruned via `prune-remote-branch.sh` and the result
    **verified** rather than inferred from an exit code (a non-`MERGED` state is a
-   dead-end that touches no branch); the local `checkout main` is skipped in a
+   dead-end that touches no branch); the local checkout of the base is skipped in a
    linked worktree — **L1–L2** stop for a human
    merge) → **clear the in-flight labels** (remove `status/in-progress` **and**
    `status/pr-pending`; the merge has landed, so adding pr-pending here would
-   stamp a closing issue, #654; under `trailer=Refs` the issue stays open and keeps
-   `status/pr-pending`, `closing-keywords.md`) → **comment**, **checkout main** (skipped in a
+   stamp a closing issue, #654; under `trailer=Refs`, or on a base that is not the
+   default branch, the issue stays open and keeps
+   `status/pr-pending`, `closing-keywords.md`) → **comment**, **checkout the base** (skipped in a
    linked worktree), **delete state file**, **show the PR URL** → the **L2
    completion summary** block. Squash unless the repo sets `merge.method`.
 

@@ -40,9 +40,9 @@ register workflow`, `finish` when the cycle returns. Every cycle re-runs the
 unregistered loop reads as an idle golem for its whole duration. Protocol:
 `golem/background-work.md`.
 
-a. **Gather the changed scope** (now includes any CI fixes). Start this as soon
-as the push lands and the CI wait is in the background; **do not wait for CI**
-(#1603):
+a. **Gather the changed scope** (now includes any CI fixes). Start this once the push lands
+and the CI wait is in the background; **do not wait for CI** (#1603). `{base}` is the PR's
+target (`base-branch.md`, `--pr`); a name holding a `'` is reported, never used:
 
 ```bash
 # Per-run scratch dir (#1094). Read `dir=`/`run=` as {dir}/{run}, never `$(...)`
@@ -51,8 +51,8 @@ as the push lands and the CI wait is in the background; **do not wait for CI**
 # loop's --prev-result history. Route (#550) -> `reviewRoute` in step (c).
 <skill-base-dir>/../../scripts/review-scratch.sh init --issue {N}   # attempt 1 only
 <skill-base-dir>/../../scripts/review-scratch.sh path --issue {N}   # every later attempt
-git diff --name-only origin/main...HEAD > "{dir}/files.txt"
-git diff origin/main...HEAD > "{dir}/diff.txt"
+git diff --name-only 'origin/{base}...HEAD' > "{dir}/files.txt"
+git diff 'origin/{base}...HEAD' > "{dir}/diff.txt"
 git rev-parse HEAD > "{dir}/attempt{attempt}.head"   # the head this cycle reviews; step (g) reads it
 <skill-base-dir>/../../scripts/review-route.sh check \
   --files "{dir}/files.txt" \
@@ -143,6 +143,7 @@ args: {
   maxCycles: <cap>,
   files: [<changed files, FULL PR scope>],
   diff: "<diff text, FULL PR scope>",
+  baseRef: "origin/{base}",   // OMIT if the name holds anything but letters, digits and . _ / - + @ # = , %
   prComments: [<normalized comments>],
   issue: { number: {N}, title: "{title}" }, run: "{run}",  // run: the scratch helper's run= line (#1157); a batch adds issue.body and issue.batch (next-issue/batch-scope.md)
   // Token ceiling (#553) — OPT-IN, off by default. Omit unless
@@ -298,7 +299,7 @@ before any fix commit.** It is the line count of the diff you fed the harness
 # In step (a). There `$lastReviewedSha` still holds the PREVIOUS cycle's SHA
 # (step (c) has not re-captured it) — exactly the "since last cycle" boundary:
 delta_lines=$(git diff "$lastReviewedSha"...HEAD | command wc -l)   # narrowed cycle
-delta_lines=$(git diff origin/main...HEAD | command wc -l)          # full cycle
+delta_lines=$(git diff 'origin/{base}...HEAD' | command wc -l)          # full cycle
 ```
 
 Which line applies is decided by **scope, not cycle number** (#656): the full-diff
@@ -645,6 +646,5 @@ the rule order without updating that gate fails the suite.
 
 Load **`deferred-findings.md`** in this skill directory and follow it for every
 deferrable finding from the pre-PR pass and each loop cycle above. It carries
-the `--body-file` recipe with its worktree-local body file, the
-before/after-create checks (#1425), and the PR comment that links what was
-filed. Nothing is silently dropped.
+the `--body-file` recipe with its worktree-local body file, the before/after-create
+checks (#1425), and the PR comment that links what was filed. Nothing is silently dropped.

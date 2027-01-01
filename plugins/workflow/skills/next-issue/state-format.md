@@ -185,11 +185,13 @@ Example: `"Fix Critical Auth Bypass in Session Handler"` →
 
 ### Branch Creation
 
-Always branch from the latest remote main:
+Always branch from the latest remote base. `{base}` is the `base=` that
+`<skill-base-dir>/../../scripts/base-ref.sh` prints (`ship-issue/base-branch.md`); a
+name holding a `'` is reported, never used:
 
 ```bash
-git fetch origin main
-git checkout -b {prefix}/issue-{N}-{slug} origin/main
+git fetch origin '{base}'
+git checkout -b {prefix}/issue-{N}-{slug} 'origin/{base}'
 ```
 
 ---

@@ -40,14 +40,15 @@ behavior is noted inline per check; environment variables referenced here
    should be staged (new source files, new test files). Warn if found.
 
 1. **Check branch freshness** (Option 1 only) — if on a feature branch,
-   check if main has advanced:
+   check if the base has advanced. `{base}`, in every check here, is
+   the name from Step 2.5 (`base-branch.md`); a name holding a `'` is reported, never used:
 
    ```bash
-   git fetch origin main
-   git rev-list --count HEAD..origin/main
+   git fetch origin '{base}'
+   git rev-list --count 'HEAD..origin/{base}'
    ```
 
-   If count > 0, warn: "Main has {N} new commits since this branch was
+   If count > 0, warn: "`{base}` has {N} new commits since this branch was
    created. Consider rebasing before PR."
 
    When autonomous, do not prompt — branch freshness is advisory; record the
@@ -59,7 +60,7 @@ behavior is noted inline per check; environment variables referenced here
    run drift analysis (see `drift-detect` skill for full workflow):
 
    - Compare planned files from the issue against actual files from
-     `git diff --name-only origin/main...HEAD`
+     `git diff --name-only 'origin/{base}...HEAD'`
    - Check acceptance criteria checkboxes for unaddressed items
    - **If HIGH-severity drift found**: warn and ask — "Fix drift now,
      ship anyway, or skip?"
@@ -78,8 +79,8 @@ behavior is noted inline per check; environment variables referenced here
 
    ```bash
    mkdir -p .claude/tmp
-   git diff --name-only origin/main...HEAD > .claude/tmp/pre-review-files.txt
-   git diff --numstat   origin/main...HEAD > .claude/tmp/pre-review-numstat.txt
+   git diff --name-only 'origin/{base}...HEAD' > .claude/tmp/pre-review-files.txt
+   git diff --numstat   'origin/{base}...HEAD' > .claude/tmp/pre-review-numstat.txt
    ```
 
    Both files live in **this worktree**, never in host `/tmp`: every golem on
@@ -151,7 +152,7 @@ behavior is noted inline per check; environment variables referenced here
 
    ```bash
    WORK=$(mktemp -d)
-   git show origin/main:path/to/file.md > "$WORK/before.md"
+   git show 'origin/{base}:path/to/file.md' > "$WORK/before.md"
    bash split-verify.sh "$WORK/before.md" path/to/file.md path/to/detail.md
    ```
 
