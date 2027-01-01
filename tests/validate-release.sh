@@ -54,6 +54,8 @@ source_fragments "$SCRIPT_DIR/release" \
     46-release-verify-cosign.sh \
     50-changelog.sh \
     55-pr-route.sh \
+    56-pr-route-finish.sh \
+    57-pr-route-merge-gate.sh \
     60-git-cliff-install.sh \
     70-stamp-versions.sh \
     80-archive-modes.sh \
@@ -150,6 +152,7 @@ run_fragment_test test_release_changelog_failure_tolerated_without_auto "release
 run_fragment_test test_pr_only_never_pushes_the_default_branch "release PR: pr-only never pushes the default branch, and tags the merge"
 run_fragment_test test_direct_route_is_unchanged "release PR: without pr-only, today's direct route"
 run_fragment_test test_pr_route_refusals_change_nothing "release PR: a refusal changes and pushes nothing"
+run_fragment_test test_an_unreadable_policy_refuses_a_tag_or_a_pr "release PR: an unreadable policy refuses --auto-tag, and --pr, without a push"
 run_fragment_test test_human_merge_then_finish "release PR: a human merge, then --finish, twice"
 run_fragment_test test_forge_refuses_the_merge "release PR: the forge refuses the merge"
 run_fragment_test test_red_ci_stops_the_release "release PR: red or endless CI"
