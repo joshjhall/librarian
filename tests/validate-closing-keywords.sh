@@ -204,9 +204,24 @@ test_gitlab_words() {
             clean "GitLab: '$text'"
         fi
     done <<'ROWS'
+Close #12|Close #12
 Closes #12|Closes #12
+Closed #12|Closed #12
+Closing #12|Closing #12
+Fix #12|Fix #12
+Fixes #12|Fixes #12
+Fixed #12|Fixed #12
+Fixing #12|Fixing #12
+Resolve #12|Resolve #12
+Resolves #12|Resolves #12
+Resolved #12|Resolved #12
+Resolving #12|Resolving #12
+Implement #12|Implement #12
 Implements #12|Implements #12
+Implemented #12|Implemented #12
+Implementing #12|Implementing #12
 Closing issue #12|Closing issue #12
+Closes issues #12|Closes issues #12
 Fixing https://gitlab.com/acme/widgets/-/work_items/12|Fixing https://gitlab.com/acme/widgets/-/work_items/12
 Related to #12|
 ROWS
