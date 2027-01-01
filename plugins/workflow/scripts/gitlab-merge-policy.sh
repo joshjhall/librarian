@@ -94,7 +94,8 @@ policy_mr() {
     gb_get "$mr/versions/$version" "$d.version.json"
     if ! gb_get "$mr/merge_ref" "$d.trial.json" 400; then
         # No trial merge right now: the MR stopped being mergeable, or another check of it
-        # is running. The next poll's gate tells which.
+        # is running. Ask again at the next poll. One that lasts waits until the time limit,
+        # with GitLab's reason on stderr.
         gb_set "$i" waiting "detail=human-merge-check:no-trial-merge"
         return 0
     fi
