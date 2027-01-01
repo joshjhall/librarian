@@ -17,7 +17,7 @@ procedure in one file instead of breaking mid-sequence across two.
 1. **Ensure on a feature branch**. `{base}`, here and below, is the name from Step 2.5
    (`base-branch.md`); a name holding a `'` is reported, never used:
 
-   - If currently on `{base}`, `main`, or any branch that is not this issue's own, create and switch to a
+   - If currently on `{base}`, `main` or the forge's default branch, create and switch to a
      new branch using the naming convention from `next-issue/state-format.md`:
 
      ```bash
@@ -25,7 +25,7 @@ procedure in one file instead of breaking mid-sequence across two.
      git checkout -b {prefix}/issue-{N}-{slug} 'origin/{base}'
      ```
 
-   - If already on this issue's feature branch, stay on it
+   - If already on a feature branch, stay on it
 
 1. **Batch?** If the state file's `batch` names several issues (SKILL.md Step 1
    fills it in), load `next-issue/batch-scope.md` first: each `Closes #{N}`, label

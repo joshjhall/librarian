@@ -54,7 +54,7 @@ scan() {
         function literal(s) {
             return s ~ /origin[\/ ][\047"]?main([^[:alnum:]_\/-]|$)/ ||
                 s ~ /--(base|target-branch)[= ][\047"]?main([^[:alnum:]_\/-]|$)/ ||
-                s ~ /git (checkout|switch|rebase|merge|merge-base|pull|push|fetch|diff|log|show|rev-list|rev-parse) (.*([ :\047"]|\.\.|refs\/heads\/))?[\047"]?main([^[:alnum:]_\/.-]|\.\.|$)/
+                s ~ /git (-[Cc] [^ ]+ )*(checkout|switch|rebase|merge|merge-base|pull|push|fetch|diff|log|show|rev-list|rev-parse) (.*([ :\047"]|\.\.|refs\/heads\/))?[\047"]?main([^[:alnum:]_\/.-]|\.\.|$)/
         }
         function judge(s, line,    rest) {
             if (literal(s)) hit[++n] = f ":" line ":literal: " s
@@ -165,6 +165,7 @@ literal|git checkout main
 literal|git checkout 'main'
 literal|git fetch origin 'main'
 literal|git diff main...HEAD
+literal|git -C "{dir}" -c core.pager=cat diff main...HEAD
 literal|git rev-list --count HEAD..main
 literal|git push origin HEAD:main
 literal|git push origin 'HEAD:refs/heads/main'

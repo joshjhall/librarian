@@ -28,7 +28,8 @@
 #   2  usage error
 #   3  the forge did not say which branch the PR targets, or origin which is its default
 #   4  the librarian.toml configuration is unusable
-#   5  the base is not a branch of origin, or its name is not safe to put in a command
+#   5  the base is not a branch of origin, or its name is not safe to put in a command,
+#      or nothing is set and origin has both a main and another default branch
 #
 # Runtime: bash-3.2 clean. --pr needs gh, or glab and jq. Run from inside the checkout.
 set -uo pipefail
@@ -87,6 +88,11 @@ else
         # "ref: refs/heads/BRANCH<TAB>HEAD", and no such line when HEAD is detached.
         GOLEM_BASE_REF="$(command printf '%s\n' "$answer" | command awk -F'\t' '$2 == "HEAD" && sub(/^ref: refs\/heads\//, "origin/", $1) { print $1 }')"
         [ -n "$GOLEM_BASE_REF" ] || die 3 "origin names no default branch: set branch.base_ref to origin/BRANCH"
+        # worktree-new.sh forks from origin/main when nothing is set (config.sh), so a PR
+        # against another branch would also carry what only main has.
+        if [ "$GOLEM_BASE_REF" != origin/main ] && command git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            die 5 "origin's default branch is '${GOLEM_BASE_REF#origin/}' but it also has a main, which new worktrees fork from: set branch.base_ref to the one that work lands on, as origin/BRANCH"
+        fi
     fi
     case "$GOLEM_BASE_REF" in
         origin/?*) base="${GOLEM_BASE_REF#origin/}" ;;

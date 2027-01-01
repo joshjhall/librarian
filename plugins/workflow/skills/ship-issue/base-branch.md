@@ -52,7 +52,7 @@ looks like a real one. At L3–L4, stop for a human.
 | `2` | usage error |
 | `3` | the forge did not name the PR's target, or `origin` its default branch: try again later |
 | `4` | `librarian.toml` is unusable |
-| `5` | `branch.base_ref` is not a branch of `origin`, or the name is unsafe |
+| `5` | `branch.base_ref` is not a branch of `origin`, or the name is unsafe, or it is unset and `origin` has a `main` that is not its default branch: set it |
 
 `tests/lint-base-branch-recipes.sh` fails on a recipe that spells `origin/main`, that uses
 `{base}` without single quotes, or that does not point here.

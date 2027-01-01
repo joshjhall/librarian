@@ -65,13 +65,12 @@ refused() { # CODE LABEL TEXT
     assert_contains "$ERR" "$3" "$2: says '$3'"
 }
 
-# upstream BRANCH — a remote whose default branch is BRANCH, and which also has a `main`.
+# upstream BRANCH — a remote whose default branch, and only branch, is BRANCH.
 upstream() {
     command rm -rf "$SANDBOX/forge"
     command git init -q "$SANDBOX/forge"
     command git -C "$SANDBOX/forge" checkout -q -b "$1"
     command git -C "$SANDBOX/forge" commit -q --allow-empty -m base
-    [ "$1" = main ] || command git -C "$SANDBOX/forge" branch main
 }
 
 test_unset_is_the_default_branch() {
@@ -80,11 +79,26 @@ test_unset_is_the_default_branch() {
     ask
     named main default "the default is main"
     assert_equals "" "$(command cat "$ANSWERS/log")" "nothing set: the forge is not asked"
-    # A leftover main is not the base, and neither is what an old clone remembers.
+    # What an old clone remembers is not the answer.
     upstream trunk
     command git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
     ask
     named trunk default "the default is trunk"
+}
+
+# New worktrees fork from origin/main when nothing is set.
+test_main_beside_another_default() {
+    assert_file_contains "$SCRIPTS/config.sh" 'GOLEM_BASE_REF:=origin/main' "config.sh's default, which the refusal is about"
+    upstream trunk
+    command git -C "$SANDBOX/forge" branch main
+    repo "$SANDBOX/forge"
+    command git -C "$REPO" fetch -q origin
+    ask
+    refused 5 "a main that is not the default" "set branch.base_ref"
+    GOLEM_BASE_REF=origin/trunk ask
+    named trunk config "set to the default"
+    GOLEM_BASE_REF=origin/main ask
+    named main config "set to main"
 }
 
 test_no_default_branch() {
@@ -196,6 +210,24 @@ test_usage() {
     done
     ask --pr ""
     refused 2 "usage: an empty number" "Usage:"
+    for args in -h --help; do
+        ask "$args"
+        assert_exit 0 "$RC" "$args"
+        assert_contains "$OUT" "Usage: base-ref.sh" "$args prints the usage"
+    done
+}
+
+test_gitlab_without_jq() {
+    local tool
+    command mkdir -p "$SANDBOX/nojq"
+    for tool in bash env dirname git grep sed awk tr cat head mktemp; do
+        command ln -sf "$(command -v "$tool")" "$SANDBOX/nojq/$tool"
+    done
+    repo "$GITLAB"
+    RC=0
+    OUT="$(cd "$REPO" && PATH="$SANDBOX/nojq" "$SCRIPTS/base-ref.sh" --pr 12 2>"$SANDBOX/err")" || RC=$?
+    ERR="$(command cat "$SANDBOX/err")"
+    refused 3 "GitLab without jq" "jq is required"
 }
 
 # The recipes' git commands, in a repo that has no `main` at all.
@@ -218,6 +250,7 @@ test_recipes_without_main() {
 }
 
 run_test test_unset_is_the_default_branch "unset: origin's default branch"
+run_test test_main_beside_another_default "unset, with a main that is not the default"
 run_test test_no_default_branch "unset, and origin names no default branch"
 run_test test_the_skills_ask "the skills run base-ref.sh"
 run_test test_config "branch.base_ref and GOLEM_BASE_REF"
@@ -225,7 +258,8 @@ run_test test_pr_decides "an open PR decides"
 run_test test_no_forge_answer "no answer from the forge is not main"
 run_test test_unusable_base "a base that is not a branch of origin, or is unsafe to write"
 run_test test_unusable_config "an unusable librarian.toml"
-run_test test_usage "usage errors"
+run_test test_usage "usage"
+run_test test_gitlab_without_jq "GitLab needs jq"
 run_test test_recipes_without_main "the recipes in a repo based on develop"
 
 generate_report
