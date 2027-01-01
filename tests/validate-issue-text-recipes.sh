@@ -243,7 +243,7 @@ notify_commands() {
 # other than as a bare code span in prose. Fences are not parsed, so none can hide one.
 scratch_commands() {
     join_continuations "$1" | command sed -E 's/`[.]claude\/tmp\/[^` ]*`//g' | command awk '
-        /(plan-comment|escalation-comment|escalation-notify|dead-end-notify|premise-title)[-.]/ {
+        /(plan-comment|escalation-comment|escalation-notify|dead-end-notify|premise-title|ship-(commit|body|title))[-.]/ {
             sub(/^[[:space:]]+/, ""); print
         }
     '
@@ -445,6 +445,10 @@ message_scan() {
             if ($0 ~ /[[:space:]](-[tbd]|--title|--body|--description|--subject|--message|--squash-message)[[:space:]=]/) hit = 1
             if ($0 ~ /[[:space:]]-[tbd][\047"{<$]/) hit = 1
         }
+        # Text on stdin comes from a heredoc or a pipe in the same command.
+        /git (.* )?(commit|merge|tag) |(gh|glab) (pr|mr|issue) (create|new|edit|update|merge|accept) |(gh|glab) api / {
+            if ($0 ~ /([[:space:]](-F|--file|--body-file|--input)[[:space:]=]*|=@)-([[:space:]`]|$)/) hit = 1
+        }
         # For gh, -m is --merge.
         /glab mr (merge|accept) / && /[[:space:]]-m[[:space:]=]*[^`[:space:]]/ { hit = 1 }
         /(gh|glab) api .*\/(pulls|merge_requests|issues)/ && /[[:space:]=\047"](title|body|description|commit_title|commit_message|squash_commit_message|merge_commit_message)=([^@]|$)/ { hit = 1 }
@@ -501,6 +505,11 @@ gh pr new -t"{title}" -F x
 gh issue edit {N} --title "{title}"
 glab issue new -t "{title}"
 git tag -a v1 -m "{title}"
+git commit -F - <<'END'
+git commit --file=- <<END
+gh pr create --fill-first --body-file - <<'END'
+gh api -X PATCH repos/o/r/pulls/5 -F title=@- <<'END'
+gh api -X PATCH repos/o/r/pulls/5 --input - <<'END'
 gh pr edit {pr} -b "{body}"
 glab mr update {pr} --description "{body}"
 glab mr merge {pr} --message "{title}"
@@ -548,6 +557,8 @@ test_ship_text_comes_from_files() {
         "the MR is opened from files"
     assert_equals "git commit -F .claude/tmp/ship-commit-{N}.txt" \
         "$(ship_recipe message-files.md 'git commit -F')" "the commit message comes from a file"
+    assert_equals "git commit --amend -F .claude/tmp/ship-commit-{N}.txt" \
+        "$(ship_recipe message-files.md 'git commit --amend')" "and so does an amended one"
     assert_equals yes "$(has_fixed "$f" 'With the `Write` tool, write the text to its file')" \
         "message-files.md writes the files with the Write tool"
     assert_equals yes "$(has_fixed "$f" 'If `.claude/tmp/.gitignore` does not exist, `Write` it')" \
@@ -591,6 +602,10 @@ STUB
             "$BASH" -c "$1" 2>&1)
     }
     in_repo 'git init -q && git add bin' >/dev/null
+    in_repo 'git commit -q -m old' >/dev/null
+    in_repo "$(ship_recipe message-files.md 'git commit --amend' | command sed 's/{N}/7/g')" >/dev/null
+    assert_equals "fix(x): $name" "$(in_repo 'git log --format=%s')" "an amended subject is unchanged"
+    in_repo 'git update-ref -d HEAD' >/dev/null
     in_repo "$(ship_recipe message-files.md 'git commit -F' | command sed 's/{N}/7/g')" >/dev/null
     in_repo 'git commit -q --allow-empty -m later' >/dev/null
     while IFS= read -r cmd; do
@@ -626,6 +641,18 @@ test_scratch_files_are_not_written_by_the_shell() {
         "escalation-protocol.md only checks, sends, posts and removes its scratch files"
     assert_equals "\`$title\`." "$(scratch_commands "$dir/plan-sizing.md")" \
         "plan-sizing.md only checks its scratch file"
+    assert_equals "$(
+        ship_recipe message-files.md 'git commit'
+        ship_recipe message-files.md 'gh api'
+        ship_recipe message-files.md 'glab api'
+        command printf '%s\n' 'rm -f .claude/tmp/ship-commit-{N}.txt .claude/tmp/ship-body-{N}.md .claude/tmp/ship-title-{N}.txt'
+    )" "$(scratch_commands "$SHIP/message-files.md")" \
+        "message-files.md only reads and removes its scratch files"
+    assert_equals "$(
+        ship_recipe execute-protocol.md 'gh pr create'
+        ship_recipe execute-protocol.md 'glab api projects/:id/merge_requests'
+    )" "$(scratch_commands "$SHIP/execute-protocol.md")" \
+        "execute-protocol.md only reads the ship files"
     while IFS= read -r line; do
         command printf '%s\n' "$line" >"$f"
         assert_equals "$line" "$(scratch_commands "$f")" "fires on: $line"
@@ -635,6 +662,9 @@ printf '%s' '{"message":"DEAD-END: {check}"}' > .claude/tmp/dead-end-notify-{N}.
 cat > .claude/tmp/plan-comment-{N}.md <<'END'
 echo "..." | tee .claude/tmp/escalation-comment-{N}.md
 printf '%s' '<title>' > .claude/tmp/premise-title.txt
+printf '%s' "{title}" > .claude/tmp/ship-title-{N}.txt
+cat > .claude/tmp/ship-commit-{N}.txt <<END
+echo "{body}" | tee .claude/tmp/ship-body-{N}.md
 run `printf '%s' '...' > .claude/tmp/plan-comment-{N}.md` first
 EOF
     command printf '%s\n' "printf '%s' '...' \\" '  > .claude/tmp/plan-comment-{N}.md' >"$f"
