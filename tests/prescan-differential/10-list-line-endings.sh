@@ -3,7 +3,7 @@
 # inside a path, and a last line without an LF.
 #
 # Pre-scan differential suite fragment (#1824), sourced by
-# tests/validate-prescan-differential.sh. Uses its WORKDIR, FIXDIR and PLUGINS_DIR.
+# tests/validate-prescan-differential.sh. Uses its WORKDIR, FIXDIR, PLUGINS_DIR and in_repo.
 
 # How a file list is split into paths (#1809): on LF only, with one CR before the
 # LF dropped as part of the line ending, and a last line without an LF still read.
@@ -11,13 +11,9 @@
 # run_list <script> <list> <sidecar> — OUT from one scanner, .sh forced to bash.
 # It runs inside the list corpus, a git repo of its own, because two scanners
 # resolve the repo root from the current directory.
-# The git variables a hook exports would point them back at this checkout.
 LISTREPO="$WORKDIR/lists"
 command mkdir -p "$LISTREPO"
-in_listrepo() (
-    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
-    cd "$LISTREPO" && "$@"
-)
+in_listrepo() { in_repo "$LISTREPO" "$@"; }
 run_list() {
     case "$1" in
         *.sh) OUT="$(PATTERNS_FORCE_BASH=1 SIZING_FORCE_BASH=1 PLAN_LENS_FORCE_BASH=1 \
