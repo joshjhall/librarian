@@ -35,6 +35,10 @@ test_spelling_hidden_path_words() {
 /tmp/.[.]/repo/f
 /tmp/.*/repo/f
 /tmp/a/.*
+/tmp/a/.b*/x
+/tmp/.a/.b*/x
+/tmp/.a/b/.*/x
+/tmp/.*/.a/x
 /tmp/{.,}./repo/f
 /tmp/{a,b}
 /tmp/.${e}./repo/f
@@ -92,6 +96,8 @@ d=$(mktemp -d); echo x > $d/f
 IFS=:; v=a:live/b; truncate -s 0 /tmp/$v
 IFS=/; d=$(mktemp -d); rm -rf $d
 IFS=/; rm -rf $TMPDIR/a
+while IFS= read -r l; do echo "$l"; done; rm -rf $TMPDIR/a
+while IFS= read -r l; do echo "$l"; done; echo x > $TMPDIR/a
 truncate -s {0,live} /tmp/a
 truncate -s $v /tmp/a
 rm -rf /tmp/a $(cat list)
@@ -211,6 +217,9 @@ echo x > $TMPDIR/x
 echo x > ${TMPDIR}/x
 echo x > "$TMPDIR"/x
 rm -rf /tmp/x/* /tmp/y*.log
+rm -rf /tmp/.cache/*
+truncate -s 0 /tmp/.x/a*.log
+rm -rf /tmp/.a/b/*/.c/d*
 truncate -s 0 /tmp/x
 truncate -s +10K /tmp/x
 truncate --size=0 /tmp/x
@@ -234,6 +243,8 @@ d=$(mktemp -d); rm -rf "$d"/*
 d=$(mktemp -d); rm -rf "${d}"
 rm -rf "${TMPDIR}"/x
 d=$(mktemp -d); while IFS= read -r l; do echo "$l"; done; rm -rf "$d"
+while IFS= read -r l; do echo "$l"; done; rm -rf "$TMPDIR"/a
+while IFS= read -r l; do echo "$l"; done; echo x > "$TMPDIR"/a
 EOF
     spelling_is allow $'ls > /tmp/x\nrm -rf\t/tmp/x\npwd'
 }

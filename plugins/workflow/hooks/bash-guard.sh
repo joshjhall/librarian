@@ -44,7 +44,9 @@
 #      An rm, mv or truncate is also denied when the command has an `&>` with an
 #      oddly spelled target, or a quoted one, as in `grep '&>' f; rm /tmp/a`.
 #      `mv -tDIR` and `mv --target-directory=DIR` are denied for any DIR; write
-#      `mv -t DIR`. A plain path always works.
+#      `mv -t DIR`. An unquoted `$TMPDIR/f` or `$d/f` is denied when the command
+#      mentions IFS anywhere, even in `while IFS= read`; write `"$TMPDIR"/f`.
+#      A plain path always works.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match only. See
 #      the carve-out near the end of this file for why it is redirect-only and
@@ -484,7 +486,7 @@ is_scratch() {
 # #1889 allowed commands that this guard denied. ALWAYS used together with is_scratch
 # or operand_ok, never instead, so it can only add a denial.
 #
-# `$TMPDIR` and the mktemp variable may lead the word. A `*` is fine except after a
+# `$TMPDIR` and the mktemp variable may lead the word. A `*` is fine except inside a
 # component that starts with a dot: bash before 5.2 matches `..` with `.*`.
 # An unquoted variable is refused when the command mentions IFS, which can split it.
 scratch_chars_ok() {
@@ -503,8 +505,18 @@ scratch_chars_ok() {
         done
     done
     case "$word" in
-        *[!A-Za-z0-9/_.*-]* | *..* | */.*'*'*) return 1 ;;
+        *[!A-Za-z0-9/_.*-]* | *..*) return 1 ;;
     esac
+    while :; do
+        case "$word" in
+            */.*) ;;
+            *) break ;;
+        esac
+        word="${word#*/.}"
+        case "${word%%/*}" in
+            *'*'*) return 1 ;;
+        esac
+    done
     return 0
 }
 
