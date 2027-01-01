@@ -32,7 +32,7 @@
 #      own stated non-goal.
 #
 # MUTATION CHECKS (AC #5) are the load-bearing part of this file. Every fixture
-# below is re-run against two deliberately-broken copies of the hook, because a
+# below is re-run against deliberately-broken copies of the hook, because a
 # fixture that passes with AND without the fix proves nothing — a class this repo
 # has been bitten by repeatedly. Mutant 1 (neutered gate) pins the DENY set;
 # Mutant 2 (forced-positive cross-tree test) pins the ALLOW set, which Mutant 1
@@ -197,6 +197,52 @@ test_deny_reset_after_odd_scratch_rm() {
         assert_decision "$MAIN_DIR" "$cmd; git -C $WT_DIR reset --hard" deny "git reset after: $cmd"
     done
 }
+# The walk must go on after any command the main session may run (#1922): each of
+# these used to end it, which hid the git verb behind it.
+test_deny_reset_after_allowed_command() {
+    jq_required || return 0
+    local first force
+    for first in 'rm live' 'rm -rf /tmp/a' 'mv a b' 'truncate -s 0 live' \
+        'echo x > live' 'git reset --hard' 'git clean -fd' 'git checkout -- seed.txt' \
+        "git -C $MAIN_DIR reset --hard" "git worktree remove --force $MAIN_DIR" \
+        'git reset --hard; rm live; git clean -fd'; do
+        for force in 0 1; do
+            BASH_GUARD_FORCE_BASH=$force assert_decision "$MAIN_DIR" \
+                "$first; git -C $WT_DIR reset --hard" deny "reset after (force_bash=$force): $first"
+            BASH_GUARD_FORCE_BASH=$force assert_decision "$MAIN_DIR" \
+                "$first" allow "alone (force_bash=$force): $first"
+        done
+    done
+    # Every verb is reached that way, and so is a `cd` after the first command.
+    for first in "git -C $WT_DIR clean -fd" "git -C $WT_DIR checkout -- seed.txt" \
+        "git worktree remove --force $WT_DIR" "cd $WT_DIR && git reset --hard"; do
+        assert_decision "$MAIN_DIR" "rm live; $first" deny "after an rm: $first"
+    done
+    assert_decision "$MAIN_DIR" "git -C $WT_DIR reset --hard; rm live" deny "the reset comes first"
+    assert_decision "$WT_DIR" "rm live; git reset --hard" allow "own worktree, after an rm"
+    # An allowed verb in the caller's own worktree, or aimed at nothing, goes on too.
+    command mkdir -p "$FIXTURE/plain"
+    for force in 0 1; do
+        BASH_GUARD_FORCE_BASH=$force assert_decision "$WT_DIR" \
+            "git reset --hard; git -C $WT2_DIR reset --hard" deny "own reset first (force_bash=$force)"
+        BASH_GUARD_FORCE_BASH=$force assert_decision "$MAIN_DIR" \
+            "git -C $FIXTURE/none reset --hard; git -C $WT_DIR reset --hard" deny \
+            "missing directory first (force_bash=$force)"
+        BASH_GUARD_FORCE_BASH=$force assert_decision "$MAIN_DIR" \
+            "git -C $FIXTURE/plain reset --hard; git -C $WT_DIR reset --hard" deny \
+            "a directory outside any repo first (force_bash=$force)"
+    done
+    # The header lists this cost: a subshell's `cd` counts.
+    assert_decision "$MAIN_DIR" "rm x; (cd $WT_DIR && ls); git reset --hard" deny "cd in a subshell"
+}
+# `NAME=/path` before git hid the verb (#1923). A `cd` behind one is still not
+# followed: it could move a denied command's target and allow it.
+test_path_assignment_before_git() {
+    jq_required || return 0
+    assert_decision "$MAIN_DIR" "FOO=/x git -C $WT_DIR reset --hard" deny "git behind NAME=/path"
+    assert_decision "$WT_DIR" "cd $WT2_DIR; FOO=/x cd $WT_DIR; git reset --hard" deny \
+        "a cd behind NAME=/path does not change the target"
+}
 test_deny_cd_persists_across_segments() {
     jq_required || return 0
     # A `cd` is a property of the SHELL, not of the next command, so it must still
@@ -248,7 +294,7 @@ test_deny_tilde_path_to_worktree() {
         "a \`~/\` path at a PRIMARY checkout still ALLOWS (expansion is not a blanket deny)"
 
     # #665: the same must hold for the POSITIONAL operand. That arm passes `~`
-    # forms through unexpanded by design — the caller gate owns the single $HOME
+    # forms through unexpanded by design — _rule_b_check owns the single $HOME
     # expansion — so this pins that the operand actually reaches it rather than
     # being glued onto a base and lost, which is the #662 bypass in a new
     # spelling. Reuses this sandbox because a `~`-reachable worktree is the
@@ -673,7 +719,7 @@ test_worktree_rm_still_works() {
 }
 
 # --- Rule A regression: the subagent rule is untouched by the reordering ----
-# The caller gate MOVED (from before the deny-set scan to after it). That is
+# The caller gate MOVED (from before the deny-set scan into it). That is
 # exactly the kind of restructure that can silently drop the original rule, so
 # re-assert both of its directions here as well.
 test_rule_a_subagent_still_denied() {
@@ -959,15 +1005,15 @@ mutant_build() {
     printf '%s' "$out"
 }
 
-# --- Mutant 1: neuter the caller gate --------------------------------------
-# Restore the pre-#662 blanket main-session exemption by making Rule B's `if
-# [ -z "$agent_id" ]` block exit immediately. Every DENY fixture must flip to
+# --- Mutant 1: neuter the Rule B check --------------------------------------
+# Restore the pre-#662 blanket main-session exemption by making _rule_b_check
+# return immediately. Every DENY fixture must flip to
 # ALLOW; any that does not was never testing Rule B.
 test_mutation_neutered_gate() {
     jq_required || return 0
     local m
-    m="$(mutant_build neutered 's|^    case "$matched" in$|    exit 0\n    case "$matched" in|')"
-    assert_not_empty "$m" "mutant 1 built (the caller-gate anchor still matches the source)"
+    m="$(mutant_build neutered 's#^    command -v git >/dev/null 2>&1 || return 0$#    return 0#')"
+    assert_not_empty "$m" "mutant 1 built (the _rule_b_check anchor still matches the source)"
     [ -n "$m" ] || return 0
 
     # Sanity: the mutant must still be a working hook, not a syntax error — else
@@ -1008,13 +1054,13 @@ test_mutation_neutered_gate() {
 # doing work, rather than the whole thing reducing to "target is a worktree".
 #
 # The patch removes both the primary-checkout early-out and the own-tree
-# early-out, i.e. every `|| exit 0` guarding a git-dir comparison.
+# early-out, i.e. every `|| return 0` guarding a git-dir comparison.
 test_mutation_forced_cross_tree() {
     jq_required || return 0
     local m
     # `#` as the sed delimiter, not `|` — the anchors themselves contain `||`,
     # which would terminate the expression early and silently patch nothing.
-    m="$(mutant_build forced 's#^    \[ "$tgt_git" != "$tgt_common" \] || exit 0.*$#    :#; s#^    \[ "$tgt_git" != "$own_git" \] || exit 0.*$#    :#')"
+    m="$(mutant_build forced 's#^    \[ "$tgt_git" != "$tgt_common" \] || return 0.*$#    :#; s#^    \[ "$tgt_git" != "$own_git" \] || return 0.*$#    :#')"
     assert_not_empty "$m" "mutant 2 built (the cross-tree-check anchors still match the source)"
     [ -n "$m" ] || return 0
     assert_true "\"$REAL_BASH\" -n \"$m\"" "mutant 2 is syntactically valid (denies are real, not crashes)"
@@ -1038,8 +1084,8 @@ test_mutation_forced_cross_tree() {
 }
 
 # --- Mutant 3: neuter the #665 worktree-remove arm --------------------------
-# Mutants 1 and 2 predate #665 and CANNOT measure it: mutant 1 patches the caller
-# gate (so it flips the new fixtures for the OLD rule's reason) and mutant 2
+# Mutants 1 and 2 predate #665 and CANNOT measure it: mutant 1 patches the
+# Rule B check (so it flips the new fixtures for the OLD rule's reason) and mutant 2
 # patches the git-dir comparisons (shared by every verb). Neither would notice if
 # the `worktree` arm stopped matching entirely. Per this repo's
 # mutate-every-RULE lesson, the rule added by a change needs its OWN mutant —
@@ -1125,6 +1171,28 @@ test_mutation_positional_ignores_base() {
         "MUTATION: mutant 5 still denies the ABSOLUTE form (the join is what these fixtures measure)"
 }
 
+# --- Mutants 6 and 7: stop the walk early (#1922) ----------------------------
+# Mutant 6 ends it at an rm, mv or truncate, as before #1922. Mutant 7 ends it after
+# the first git verb. Each must lose the reset behind its own kind of command only.
+test_mutation_walk_stops_early() {
+    jq_required || return 0
+    local m6 m7
+    m6="$(mutant_build stoprm 's#^            \[ -n "$agent_id" \] || continue$#            [ -n "$agent_id" ] || break#')"
+    m7="$(mutant_build stopgit 's#^            _rule_b_check$#            _rule_b_check; break#')"
+    assert_not_empty "$m6" "mutant 6 built (the main-session skip anchor still matches the source)"
+    assert_not_empty "$m7" "mutant 7 built (the _rule_b_check call anchor still matches the source)"
+    { [ -n "$m6" ] && [ -n "$m7" ]; } || return 0
+    assert_true "\"$REAL_BASH\" -n \"$m6\" && \"$REAL_BASH\" -n \"$m7\"" "mutants 6 and 7 are syntactically valid"
+
+    local reset="git -C $WT_DIR reset --hard" first
+    for first in 'rm live' 'mv a b' 'truncate -s 0 live'; do
+        assert_decision "$MAIN_DIR" "$first; $reset" allow "MUTATION 6: hidden behind: $first" "$m6"
+        assert_decision "$MAIN_DIR" "$first; $reset" deny "MUTATION 7 keeps: $first" "$m7"
+    done
+    assert_decision "$MAIN_DIR" "git reset --hard; $reset" allow "MUTATION 7: hidden behind a git verb" "$m7"
+    assert_decision "$MAIN_DIR" "git reset --hard; $reset" deny "MUTATION 6 keeps: a git verb first" "$m6"
+}
+
 # --- Registration integrity -------------------------------------------------
 test_hooks_registered() {
     jq_required || return 0
@@ -1148,6 +1216,8 @@ run_test test_deny_git_clean "AC1 deny: git -C <wt> clean -fd"
 run_test test_deny_git_checkout_dashdash "AC1 deny: git -C <wt> checkout --"
 run_test test_deny_chained_after_poll "AC1 deny: chained after a poll"
 run_test test_deny_reset_after_odd_scratch_rm "deny: a reset after a scratch rm with an odd spelling (#1912)"
+run_test test_deny_reset_after_allowed_command "deny: a reset after any command the main session may run (#1922)"
+run_test test_path_assignment_before_git "deny: git behind NAME=/path, and a cd there is not followed (#1923)"
 run_test test_deny_cd_persists_across_segments "AC1 deny: cd persists across an intervening segment"
 run_test test_deny_tilde_path_to_worktree "AC1 deny: ~/-prefixed path (review BLOCKING regression)"
 run_test test_deny_peer_to_peer "AC1 deny: peer worktree -> peer worktree"
@@ -1220,6 +1290,7 @@ run_test test_mutation_forced_cross_tree "AC5 MUTATION 2: forced cross-tree flip
 run_test test_mutation_neutered_worktree_arm "#665 MUTATION 3: neutered worktree arm flips every new DENY"
 run_test test_mutation_force_requirement_dropped "#665 MUTATION 4: dropped --force test flips the unforced ALLOW"
 run_test test_mutation_positional_ignores_base "#665 MUTATION 5: positional path ignoring the -C/cd base restores the cycle-1 bypass"
+run_test test_mutation_walk_stops_early "#1922 MUTATIONS 6+7: a walk that stops early hides the reset"
 run_test test_hooks_registered "hooks.json registers the guard"
 
 generate_report

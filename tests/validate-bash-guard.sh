@@ -69,7 +69,8 @@ source_fragments "$SCRIPT_DIR/bash-guard" \
     50-no-file-redirect.sh \
     60-scratch-carve-out.sh \
     65-scratch-path-spelling.sh \
-    70-failure-modes.sh
+    70-failure-modes.sh \
+    80-option-and-variable-targets.sh
 
 # --- Dispatch ---------------------------------------------------------------
 run_fragment_test test_deny_rm "deny: rm -rf against the live tree"
@@ -181,6 +182,14 @@ run_fragment_test test_spelling_glob_that_matches "1912: a dot glob that matches
 run_fragment_test test_spelling_amp_blank "1912: >& with a blank before a file name is denied"
 run_fragment_test test_spelling_ordinary_scratch_use "1912: ordinary scratch use stays allowed"
 run_fragment_test test_spelling_cut_mark_keeps_heads "1912: the cut mark does not hide a deny-head"
+run_fragment_test test_target_mv_directory_option "1923: an mv target directory inside or after -t is checked"
+run_fragment_test test_target_digit_redirect "1923: digits after > are a file, after >& a descriptor"
+run_fragment_test test_target_digit_comparison_cost "1923: an unquoted > 1 comparison is denied (header)"
+run_fragment_test test_target_command_behind_path_assignment "1923: a command behind NAME=/path is checked"
+run_fragment_test test_target_scratch_variable_reassigned "1933: a reassigned scratch variable is not trusted"
+run_fragment_test test_target_scratch_variable_cost "1933: harmless reassignments the header lists are denied"
+run_fragment_test test_target_scratch_variable_scanned_once "1933: the command is scanned once per variable"
+run_fragment_test test_target_scratch_variable_untouched "1933: a scratch variable left alone stays trusted"
 run_fragment_test test_parse_empty_allows "parse-fail: empty stdin allows"
 run_fragment_test test_parse_empty_is_loud "parse-fail: empty stdin is loud"
 run_fragment_test test_parse_nonjson_allows "parse-fail: non-JSON allows"

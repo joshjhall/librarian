@@ -59,6 +59,19 @@
 #          (`grep '&>' f; rm /tmp/a`), or is followed by an argument, a comment or
 #          another redirect: `rm /tmp/a &>/dev/null 2>&1`, where `&>/dev/null` alone
 #          does the same and passes.
+#        - an mv flag right after `-t` or `--target-directory`, or after a short flag
+#          that ends in `t`: that word is the directory, as in `mv -t -x /tmp/a`.
+#      (#1923) An unquoted `>` before a single digit writes a file with that name, so
+#      `(( n > 1 ))`, `[[ a > 1 ]]` and a `> 1` in a comment or a heredoc are denied;
+#      use `-gt`, or `$(( ))`.
+#      (#1933) `$TMPDIR` and the mktemp variable are not trusted when the command also
+#      sets or unsets that name, before or after the use, even in text that only looks
+#      like it: `TMPDIR=/tmp/x; rm $TMPDIR/f`, `local d; d=$(mktemp -d); rm $d/f`,
+#      `rm $d/f; unset d`, or a line `d=…` in a Python heredoc: use another name there.
+#      Its own `NAME=$(mktemp …)` and `NAME=$NAME` are fine, but only as a whole word:
+#      `echo "d=$d done"` and `echo "in d=$d"` are denied, since `d="$d /live"` and
+#      `d=$d" /live"` look the same. So is a `d=$d` that ends at a closing backtick.
+#      Write `echo "d: $d"`.
 #      And for both, a write or an rm that ends right at a closing backtick, and a
 #      redirect to a descriptor in a variable after a blank (`>& $fd`).
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
@@ -118,6 +131,9 @@
 #      remove` stays ALLOWED. It has its own dirty-refusal and thus no
 #      unrecoverable work to destroy; denying it would block a safe verb and push
 #      operators toward the forced form, which is the opposite of the goal.
+#      (#1922) Each git verb in the command is judged, whatever comes before it. The
+#      last literal `cd` counts as its directory, even one from a subshell, so
+#      `rm x; (cd <peer> && ls); git reset --hard` is denied; name the tree with `-C`.
 #   3. CROSS-TREE into a linked worktree: the command's resolved TARGET tree is a
 #      linked worktree (its git-dir != its git-common-dir) AND is not the calling
 #      session's OWN tree. The second half is load-bearing, not a nicety — it is
@@ -146,8 +162,8 @@
 # git-verbs-only scope, the #662 change can therefore only ever ADD a denial and
 # can never remove one; that property is what makes it safe on a hook that fires
 # before EVERY Bash call in the session. Rule B's resolution is also LAZY: it runs
-# only after a destructive verb has already matched (see the caller gate's
-# placement below), so an ordinary main-session command pays no `git` cost at all.
+# only after a destructive git verb has already matched (see _rule_b_check), so an
+# ordinary main-session command pays no `git` cost at all.
 #
 # DETECTION SCOPE — a pragmatic tokenizer, NOT a shell parser or a sandbox. It is
 # the second enforcement layer behind #426's shipped prose+lint belt, and it
@@ -168,7 +184,15 @@
 #   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a
-#     scratch dir) — the natural `mktemp-then-delete` forms ARE covered.
+#     scratch dir) — the natural `mktemp-then-delete` forms ARE covered. Since
+#     #1933 this form is denied, because the command also assigns `d=src`.
+#   - a scratch variable set in a way var_reassigned does not read: `eval`, a sourced
+#     file, a nameref, arithmetic (`((d = 5))`), `exec {d}>f`, or a path added to the
+#     mktemp assignment itself (`d=$(mktemp -d)/../../repo`), a name after a separator
+#     that is quoted or in a substitution (`read -d ';' d`), or a name that bash builds
+#     (`unset {TMPDIR,x}`, `unset $'TMPDIR'`).
+#   - a command behind an assignment with a quoted or escaped blank in it:
+#     `FOO="a b" rm -rf x`, `FOO=a\ b rm -rf x`.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
 #     `git --git-dir=<wt>/.git --work-tree=<wt> reset --hard` in EITHER the
@@ -409,12 +433,11 @@ fi
 # This is where the main-session gate USED to short-circuit (`[ -z "$agent_id" ]
 # && exit 0`). It cannot any more: Rule B denies a main-session destructive GIT
 # verb aimed at another tree's linked worktree, so the main session must reach
-# the deny-set scan. The gate now lives AFTER that scan — see "Caller gate" near
-# the end of this file — which also means the ordering is a deliberate
-# PERFORMANCE property, not an accident: an ordinary main-session command never
-# matches a deny-head, so it exits on the `[ -z "$matched" ]` path below without
-# ever forking `git`. Only an already-destructive command pays for the two
-# `rev-parse` calls Rule B needs.
+# the deny-set scan. The gate now lives INSIDE that scan (#1922) — see
+# _rule_b_check — which also means the ordering is a deliberate PERFORMANCE
+# property, not an accident: an ordinary main-session command never matches a git
+# deny-head, so it finishes the walk without ever forking `git`. Only an
+# already-destructive command pays for the `rev-parse` calls Rule B needs.
 
 # --- Deny-set detection -----------------------------------------------------
 # Normalize in TWO steps so statement separators survive. A real newline inside
@@ -493,6 +516,64 @@ is_scratch() {
     return 1
 }
 
+# var_reassigned <name> -> return 0 when the command also sets <name> to something
+# other than `$(mktemp …)`, or unsets it (#1933). It reads text, in any order, so it
+# can refuse a harmless command. Pure bash: it runs only for a word that starts with
+# the variable, and starts no process. The answer is kept per name, because a scan for
+# every word took 72 s on a 55 KB command.
+reassigned_memo=" "
+var_reassigned() {
+    case "$reassigned_memo" in
+        *" $1=yes "*) return 0 ;;
+        *" $1=no "*) return 1 ;;
+    esac
+    local name="$1" text=";$command_str;" rhs end start re before after
+    local quotes=$'["\'\\\\]'
+    text=${text//$'\\\n'/}
+    text=${text//$'\n'/;}
+    text=${text//$'\t'/ }
+    # `d=$d` leaves the variable safe, and is mostly text such as `echo "d=$d"`. It is
+    # dropped while the quotes are still there, and only when the value ends with the
+    # word: `d="$d /live"` and `d=$d" /live"` add a second path.
+    before='[ ;&|({`]'
+    # No backtick: after `$d` it opens a substitution that adds to the value.
+    # Nor `<(` or `>(`, for the same reason; any other `<` or `>` is a redirect.
+    for after in '[ ;&|)]' '[<>][!(]'; do
+        for rhs in "\$$name" "\${$name}"; do
+            text=${text//$before"$name=$rhs"$after/;}
+            text=${text//$before"\"$name=$rhs\""$after/;}
+            text=${text//$before"$name=\"$rhs\""$after/;}
+        done
+    done
+    text=${text//$quotes/}
+    # A `&` or `|` that is part of a redirect does not end the command.
+    text=${text//>[&|]/>}
+    text=${text//<&/<}
+    text=${text//&>/>}
+    # Its own mktemp leaves it safe too.
+    for rhs in '$(mktemp' '`mktemp'; do
+        for end in ' ' ';' '&' '|' ')' '`'; do
+            text=${text//"$name=$rhs$end"/;}
+        done
+    done
+    # All that can stand right before a command word; `)` ends a `case` pattern.
+    start='(^|[[:space:];&|(){`])'
+    end='($|[[:space:];&|)<>[])'
+    for re in "$start$name(\\+?=|\\[|:=)" \
+        "$start(unset|read|local|declare|typeset|mapfile|readarray|getopts|wait|coproc)[[:space:]<>]([^;&|]*[[:space:]])?$name$end" \
+        "${start}read[[:space:]<>]([^;&|]*[[:space:]])?-[[:alpha:]]*a$name$end" \
+        "${start}wait[[:space:]<>]([^;&|]*[[:space:]])?-[[:alpha:]]*p$name$end" \
+        "$start(for|select)[[:space:]]+$name$end" \
+        "${start}printf[[:space:]<>]([^;&|]*[[:space:]])?-v[[:space:]]*$name$end"; do
+        if [[ $text =~ $re ]]; then
+            reassigned_memo+="$name=yes "
+            return 0
+        fi
+    done
+    reassigned_memo+="$name=no "
+    return 1
+}
+
 # scratch_chars_ok <word> -> return 0 only when the word, as typed, is made of
 # characters that bash leaves alone (#1912). is_scratch reads text, and quotes, a
 # backslash, a glob, braces or an expansion can all spell a `..` that it cannot see.
@@ -512,6 +593,8 @@ scratch_chars_ok() {
         for prefix in "\$$name" "\${$name}" "\"\$$name\"" "\"\${$name}\""; do
             case "$word" in
                 "$prefix" | "$prefix"/*)
+                    # The main session has no Rule A, so it skips the work.
+                    [ -n "$agent_id" ] && var_reassigned "$name" && return 1
                     word="${word#"$prefix"}"
                     break 2
                     ;;
@@ -813,9 +896,13 @@ case "$norm_redir" in
                 esac
                 _tgt="$_word"
             fi
-            case "$_tgt" in
-                # `2>`/`>&1` fd number, not a file
-                [0-9]) [ "$_word" = "$_tgt" ] && continue ;;
+            # `>&1` names a descriptor. After any other `>`, digits are a file (#1923).
+            case "$_rest" in
+                '&'[0-9]*)
+                    case "$_tgt" in
+                        [0-9]) [ "$_word" = "$_tgt" ] && continue ;;
+                    esac
+                    ;;
             esac
             { is_scratch "$_tgt" && scratch_chars_ok "$_word"; } || {
                 redir_bad=0
@@ -852,8 +939,7 @@ operand_ok() {
 # name, never an assignment.
 operand_spelling_ok() {
     local head="${1%% *}" seg="${1#* }" tok prev="" plain value rc=0 text rest tgt name tail ended=0
-    # Rule A only. The walk stops at its first match, so refusing an `rm` that the main
-    # session may run would hide a later `git reset --hard` from Rule B.
+    # Rule A only: the main session may use any spelling.
     [ -n "$agent_id" ] || return 0
     # A word that continues into `$(`, a backtick or `(` was cut there by the split.
     [ "$seg_cut" = "0" ] || return 1
@@ -939,6 +1025,10 @@ operand_spelling_ok() {
                     case "$tok" in
                         --t*=* | -t?* | -[!-]*t?*) rc=1 ;;
                     esac
+                    # The word after `-t` is a directory, even one named `-x` (#1923).
+                    case "$prev" in
+                        -t | -[!-]*t | --t*) rc=1 ;;
+                    esac
                     ;;
             esac
         else
@@ -1007,6 +1097,84 @@ target_ok() {
     [ "$saw_path" -eq 0 ]
 }
 
+# --- Rule B (#662) ------------------------------------------------------------
+# _rule_b_check judges one destructive git verb of the main session. The walk below
+# sets `matched` and `matched_dir`, then calls it at EACH such verb (#1922). It emits
+# the denial and exits, or returns to let the walk go on. The non-git verbs and
+# redirection never reach it: they stay allowed from the main session, which is what
+# keeps `rm -rf .worktrees/issue-N` teardown working (worktree-rm.sh owns the
+# deliberate path and has its own dirty check).
+_rule_b_check() {
+    # Resolve the target tree. Every failure below ALLOWS — the main session's
+    # historical behavior — so Rule B can only ever add a denial (see FAILURE
+    # MODE in the header).
+    command -v git >/dev/null 2>&1 || return 0
+
+    # `matched_dir` is the `-C`/`cd` operand frozen at the match, "" meaning "no
+    # explicit target, so the session's own cwd". A relative operand resolves
+    # against cwd, which is exactly how the shell would resolve it.
+    target_dir="${matched_dir:-$cwd}"
+
+    # Expand a leading `~/` (and a bare `~`) to $HOME BEFORE the absolute-vs-
+    # relative test. Tilde expansion is the shell's job and happens before git
+    # ever sees the operand, so `git -C ~/wt reset --hard` and
+    # `git -C $HOME/wt reset --hard` are the SAME command — but `~/wt` is not
+    # absolute by the `/*` test below, so without this it would be glued onto cwd
+    # as `<cwd>/~/wt`, a path that does not exist, and the `-d` check would then
+    # fail-open. That turns a routine idiom into a SILENT BYPASS of Rule B: the
+    # identical worktree denies via an absolute path and allows via `~`
+    # (dynamically repro'd, #662 pre-PR review). `~user/...` is deliberately NOT
+    # expanded — resolving another user's home needs passwd lookups this hook has
+    # no business doing — so it falls through to the fail-open path below, which
+    # is the safe direction and is recorded as an accepted gap in the header.
+    # shellcheck disable=SC2088  # the quoted `~` is a literal match PATTERN (the
+    # unexpanded operand as it arrived in the payload), never an expansion — the
+    # expansion is the $HOME substitution on the right-hand side, which is exactly
+    # what SC2088 asks for.
+    case "$target_dir" in
+        "~") [ -n "${HOME:-}" ] && target_dir="$HOME" ;;
+        "~/"*) [ -n "${HOME:-}" ] && target_dir="$HOME/${target_dir#\~/}" ;;
+    esac
+
+    case "$target_dir" in
+        /*) ;;
+        *)
+            [ -n "$cwd" ] || return 0 # nothing to resolve a relative path against
+            target_dir="$cwd/$target_dir"
+            ;;
+    esac
+    [ -d "$target_dir" ] || return 0
+
+    # A linked worktree has git-dir != git-common-dir; a primary checkout has them
+    # equal. This is the repo-standard idiom (golem/SKILL.md,
+    # ship-issue/execute-protocol.md, worktree-guard.sh) — and deriving
+    # worktree-ness from git itself rather than from a literal `.worktrees/` path
+    # means the env-overridable GOLEM_WORKTREE_DIR is honored for free.
+    tgt_git="$(_abs_git_dir "$target_dir" --git-dir)"
+    tgt_common="$(_abs_git_dir "$target_dir" --git-common-dir)"
+    { [ -n "$tgt_git" ] && [ -n "$tgt_common" ]; } || return 0
+    [ "$tgt_git" != "$tgt_common" ] || return 0 # target is a primary checkout: allow
+
+    # The target IS a linked worktree. Allow only when it is the caller's OWN tree
+    # — a golem resetting its own worktree, or a bare-repo worktree host working
+    # in its only tree. Comparing GIT-DIRS (not paths) is what makes this exact:
+    # each linked worktree has a distinct .git/worktrees/<id> dir, so two peers
+    # never compare equal, while `cd <own-wt> && git reset --hard` and a bare
+    # `git reset --hard` from the same session both resolve to the same one.
+    #
+    # An UNRESOLVABLE caller tree fails open: cwd is required to establish "own",
+    # and without it every worktree target would look foreign — turning a missing
+    # payload field into a broad new denial, the one direction this change must
+    # never take.
+    [ -n "$cwd" ] || return 0
+    own_git="$(_abs_git_dir "$cwd" --git-dir)"
+    [ -n "$own_git" ] || return 0
+    [ "$tgt_git" != "$own_git" ] || return 0 # the caller's own worktree: allow
+
+    reason="Blocked destructive git (\`$matched\`) from the MAIN session against the linked worktree \`${target_dir}\` (#662). That worktree belongs to another session (a golem): it is by design full of UNCOMMITTED work, so this command has no recovery path — no reflog entry, no stash, no PR. Read-only inspection (\`git -C ${target_dir} status\`/\`log\`/\`diff\`) is allowed and is what polling should use. To tear the worktree down deliberately, run \`\${CLAUDE_PLUGIN_ROOT}/scripts/worktree-rm.sh <issue-number|worktree-name>\`, which refuses to discard uncommitted work. To reset YOUR OWN tree, run the command without \`-C\` from your own checkout."
+    _emit_deny_reason "$reason"
+}
+
 # Split the normalized command into segments on shell separators so a deny-head
 # after any of them is caught (e.g. a delete chained after `ls &&`, `sleep 1 &`,
 # or a newline — already mapped to `;` above). Order matters: collapse the
@@ -1030,11 +1198,15 @@ segments="$(printf '%s' "$norm" |
 # appeared BEFORE the git verb that later reads it. `cd_dir` holds the most recent
 # literal `cd` operand; `matched_dir` freezes the target at the moment a git verb
 # matches (`-C <path>` when present, else whatever `cd` was in effect).
+#
+# The main session never stops at a match (#1922): `rm`, `mv` and `truncate` are
+# allowed there and skipped, and each git verb is judged where it stands.
 cd_dir=""
 matched_dir=""
 matched=""
 while IFS= read -r seg; do
     seg_cut=0
+    path_assigned=0
     case "$seg" in
         *"$_cut") seg_cut=1 seg="${seg%"$_cut"}" ;;
     esac
@@ -1055,7 +1227,19 @@ while IFS= read -r seg; do
             *) break ;;
         esac
         case "$first" in
-            */*) break ;; # a path, not a bare VAR=/wrapper
+            */*)
+                # `NAME=/path` is an assignment (#1923); `/bin/x` and `a/b=c` are paths.
+                # With an odd number of quotes the value goes on past the blank, so the
+                # next word is not a command.
+                case "${first%%=*}" in
+                    "$first" | */*) break ;;
+                esac
+                _quotes="${first//[!\"\']/}"
+                [ $((${#_quotes} % 2)) -eq 0 ] || break
+                path_assigned=1
+                seg="${seg#* }"
+                seg="${seg#"${seg%%[![:space:]]*}"}"
+                ;;
             *=*)
                 seg="${seg#* }"
                 seg="${seg#"${seg%%[![:space:]]*}"}"
@@ -1098,6 +1282,9 @@ while IFS= read -r seg; do
         # above, and one that fails toward allow). NOT a deny-head itself — the
         # walk continues to the real command.
         cd)
+            # Not followed behind `NAME=/path`: it never was, and a new target could
+            # turn a denial into an allow.
+            [ "$path_assigned" = "0" ] || continue
             _cdop="${seg#* }"
             _cdop="${_cdop%% *}"
             case "$_cdop" in
@@ -1113,16 +1300,19 @@ while IFS= read -r seg; do
             esac
             ;;
         rm | /bin/rm | /usr/bin/rm) # lint-allow-path: deny-set match DATA, not an invocation
+            [ -n "$agent_id" ] || continue
             target_ok "$seg" && continue
             matched="rm"
             break
             ;;
         mv | /bin/mv | /usr/bin/mv) # lint-allow-path: deny-set match DATA, not an invocation
+            [ -n "$agent_id" ] || continue
             target_ok "$seg" && continue
             matched="mv"
             break
             ;;
         truncate | /usr/bin/truncate) # lint-allow-path: deny-set match DATA, not an invocation
+            [ -n "$agent_id" ] || continue
             target_ok "$seg" && continue
             matched="truncate"
             break
@@ -1225,14 +1415,12 @@ while IFS= read -r seg; do
                     target_ok "$seg" && continue
                     matched="git clean"
                     matched_dir="$(_rule_b_target)"
-                    break
                     ;;
                 reset)
                     case " $rest " in
                         *" --hard"*)
                             matched="git reset --hard"
                             matched_dir="$(_rule_b_target)"
-                            break
                             ;;
                     esac
                     ;;
@@ -1244,7 +1432,6 @@ while IFS= read -r seg; do
                         *" -- "*)
                             matched="git checkout --"
                             matched_dir="$(_rule_b_target)"
-                            break
                             ;;
                     esac
                     ;;
@@ -1320,7 +1507,7 @@ while IFS= read -r seg; do
                     _wt_base="$(_rule_b_target)"
                     # shellcheck disable=SC2088  # the quoted `~` patterns below
                     # are literal match PATTERNS for the operand as typed, never
-                    # expansions — expansion happens in the caller gate, which is
+                    # expansions — expansion happens in the Rule B check, which is
                     # the single place that owns it.
                     case "$_wt_path" in
                         # No positional operand. NOT a real git usage — `git
@@ -1335,25 +1522,33 @@ while IFS= read -r seg; do
                         # Absolute: self-contained, the base is irrelevant —
                         # exactly as an absolute operand resets a `-C` chain. The
                         # `~` forms are passed through UNEXPANDED on purpose: the
-                        # caller gate expands them against $HOME right before the
+                        # Rule B check expands them against $HOME right before the
                         # `-d` test, so expanding here too would be duplicate
                         # logic that could drift (#662 made the unexpanded-tilde
                         # bypass a live finding, so the expansion lives in exactly
                         # one place).
                         /* | '~' | '~/'*) matched_dir="$_wt_path" ;;
                         # Relative: join onto the base when there is one, else
-                        # let the caller gate resolve it against the payload cwd
+                        # let the Rule B check resolve it against the payload cwd
                         # (correct when no `-C`/`cd` moved the effective cwd).
                         *) matched_dir="${_wt_base:+$_wt_base/}$_wt_path" ;;
                     esac
-                    break
                     ;;
             esac
+            # One site for all four verbs: a subagent's match ends the walk, and the
+            # main session's is judged by Rule B, which returns to allow it.
+            [ -n "$matched" ] || continue
+            [ -z "$agent_id" ] || break
+            _rule_b_check
+            matched=""
             ;;
     esac
 done <<EOF
 $segments
 EOF
+
+# The main session has only Rule B, and the walk has already applied it.
+[ -n "$agent_id" ] || exit 0
 
 # Redirection to a non-scratch target is its own deny reason (redir_bad=0 means
 # the scan above found at least one `>` target outside a scratch root).
@@ -1363,92 +1558,6 @@ fi
 
 if [ -z "$matched" ]; then
     exit 0
-fi
-
-# --- Caller gate (#662) -----------------------------------------------------
-# A destructive command has matched. WHO ran it decides which rule applies:
-#   subagent (agent_id set) -> Rule A: deny, tree-independent (unchanged, #448).
-#   main session (no agent_id) -> Rule B: deny ONLY a git verb aimed at another
-#   tree's linked worktree; everything else keeps its historical allow.
-if [ -z "$agent_id" ]; then
-    # Rule B applies to the three GIT verbs only. rm/mv/truncate/redirection from
-    # the main session stay unconditionally allowed — that is what keeps
-    # `rm -rf .worktrees/issue-N` teardown working (worktree-rm.sh owns the
-    # deliberate path and has its own dirty check).
-    case "$matched" in
-        "git reset --hard" | "git clean" | "git checkout --" | \
-            "git worktree remove --force") ;;
-        *) exit 0 ;;
-    esac
-
-    # Resolve the target tree. Every failure below ALLOWS — the main session's
-    # historical behavior — so Rule B can only ever add a denial (see FAILURE
-    # MODE in the header).
-    command -v git >/dev/null 2>&1 || exit 0
-
-    # `matched_dir` is the `-C`/`cd` operand frozen at the match, "" meaning "no
-    # explicit target, so the session's own cwd". A relative operand resolves
-    # against cwd, which is exactly how the shell would resolve it.
-    target_dir="${matched_dir:-$cwd}"
-
-    # Expand a leading `~/` (and a bare `~`) to $HOME BEFORE the absolute-vs-
-    # relative test. Tilde expansion is the shell's job and happens before git
-    # ever sees the operand, so `git -C ~/wt reset --hard` and
-    # `git -C $HOME/wt reset --hard` are the SAME command — but `~/wt` is not
-    # absolute by the `/*` test below, so without this it would be glued onto cwd
-    # as `<cwd>/~/wt`, a path that does not exist, and the `-d` check would then
-    # fail-open. That turns a routine idiom into a SILENT BYPASS of Rule B: the
-    # identical worktree denies via an absolute path and allows via `~`
-    # (dynamically repro'd, #662 pre-PR review). `~user/...` is deliberately NOT
-    # expanded — resolving another user's home needs passwd lookups this hook has
-    # no business doing — so it falls through to the fail-open path below, which
-    # is the safe direction and is recorded as an accepted gap in the header.
-    # shellcheck disable=SC2088  # the quoted `~` is a literal match PATTERN (the
-    # unexpanded operand as it arrived in the payload), never an expansion — the
-    # expansion is the $HOME substitution on the right-hand side, which is exactly
-    # what SC2088 asks for.
-    case "$target_dir" in
-        "~") [ -n "${HOME:-}" ] && target_dir="$HOME" ;;
-        "~/"*) [ -n "${HOME:-}" ] && target_dir="$HOME/${target_dir#\~/}" ;;
-    esac
-
-    case "$target_dir" in
-        /*) ;;
-        *)
-            [ -n "$cwd" ] || exit 0 # nothing to resolve a relative path against
-            target_dir="$cwd/$target_dir"
-            ;;
-    esac
-    [ -d "$target_dir" ] || exit 0
-
-    # A linked worktree has git-dir != git-common-dir; a primary checkout has them
-    # equal. This is the repo-standard idiom (golem/SKILL.md,
-    # ship-issue/execute-protocol.md, worktree-guard.sh) — and deriving
-    # worktree-ness from git itself rather than from a literal `.worktrees/` path
-    # means the env-overridable GOLEM_WORKTREE_DIR is honored for free.
-    tgt_git="$(_abs_git_dir "$target_dir" --git-dir)"
-    tgt_common="$(_abs_git_dir "$target_dir" --git-common-dir)"
-    { [ -n "$tgt_git" ] && [ -n "$tgt_common" ]; } || exit 0
-    [ "$tgt_git" != "$tgt_common" ] || exit 0 # target is a primary checkout: allow
-
-    # The target IS a linked worktree. Allow only when it is the caller's OWN tree
-    # — a golem resetting its own worktree, or a bare-repo worktree host working
-    # in its only tree. Comparing GIT-DIRS (not paths) is what makes this exact:
-    # each linked worktree has a distinct .git/worktrees/<id> dir, so two peers
-    # never compare equal, while `cd <own-wt> && git reset --hard` and a bare
-    # `git reset --hard` from the same session both resolve to the same one.
-    #
-    # An UNRESOLVABLE caller tree fails open: cwd is required to establish "own",
-    # and without it every worktree target would look foreign — turning a missing
-    # payload field into a broad new denial, the one direction this change must
-    # never take.
-    [ -n "$cwd" ] || exit 0
-    own_git="$(_abs_git_dir "$cwd" --git-dir)"
-    [ -n "$own_git" ] || exit 0
-    [ "$tgt_git" != "$own_git" ] || exit 0 # the caller's own worktree: allow
-
-    reason="Blocked destructive git (\`$matched\`) from the MAIN session against the linked worktree \`${target_dir}\` (#662). That worktree belongs to another session (a golem): it is by design full of UNCOMMITTED work, so this command has no recovery path — no reflog entry, no stash, no PR. Read-only inspection (\`git -C ${target_dir} status\`/\`log\`/\`diff\`) is allowed and is what polling should use. To tear the worktree down deliberately, run \`\${CLAUDE_PLUGIN_ROOT}/scripts/worktree-rm.sh <issue-number|worktree-name>\`, which refuses to discard uncommitted work. To reset YOUR OWN tree, run the command without \`-C\` from your own checkout."
-    _emit_deny_reason "$reason"
 fi
 
 # --- Rule A writer-agent carve-out (#720) -----------------------------------
