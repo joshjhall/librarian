@@ -19,7 +19,7 @@
 sed_bad=""
 sed_no_file=""
 sed_ok() {
-    local key flag_re="[ \"']-(-i|[[:alnum:]]*i)"
+    local key flag_re="[ \"']-(-i|[[:alnum:]]*[iI])"
     # Most commands print with `sed -n`, and need no more than this.
     [[ $norm =~ $flag_re ]] || return 0
     [ -n "$sed_bad" ] || sed_scan
@@ -57,6 +57,26 @@ sed_scan() {
     done
 }
 
+# sed_skip_parens <text> -> sets `_sw_rest` to what follows the `)` that closes the `(`
+# at its start, or to nothing when none does.
+sed_skip_parens() {
+    local depth=0
+    _sw_rest="$1"
+    while [ -n "$_sw_rest" ]; do
+        case "$_sw_rest" in
+            '('*) depth=$((depth + 1)) ;;
+            ')'*) depth=$((depth - 1)) ;;
+            [\ \;\&\|]*) ;;
+            *)
+                shell_word "$_sw_rest"
+                continue
+                ;;
+        esac
+        _sw_rest="${_sw_rest#?}"
+        [ "$depth" -gt 0 ] || return 0
+    done
+}
+
 # sed_words_ok <text> -> the same for one `sed` command, from the text after the name.
 # Returns 1 when a file is not scratch, and 2 when it names no file.
 sed_words_ok() {
@@ -71,9 +91,11 @@ sed_words_ok() {
         case "$rest" in
             '&>'*) rest="${rest#&}" ;;
             '('*)
-                # A word was cut at `$(`: the file may be in there.
-                bad=1
-                break
+                # A word was cut at `$(`: the file may be in there. An `-i` can follow.
+                bad=1 skip=0
+                sed_skip_parens "$rest"
+                rest="$_sw_rest"
+                continue
                 ;;
             '' | '#'* | [\;\&\|\)]*) break ;;
         esac
@@ -139,12 +161,13 @@ sed_words_ok() {
             0-?*)
                 # Split `-nEi.bak` into plain flags and the one that takes the rest.
                 body="${word#-}"
-                body="${body#"${body%%[efli]*}"}"
+                body="${body#"${body%%[efliI]*}"}"
                 case "$body" in
                     i) in_place=1 after_i=1 ;;
+                    I) in_place=1 skip=1 ;; # BSD: like `-i`, and the suffix is a word
                     # `sed -i' f`, from `grep 'x|sed -i' f`, and `sed -i\|` are text.
                     i[\"\'] | i[\"\'][\ \;\&\|\)]* | i\\*) return 0 ;;
-                    i*)
+                    i* | I*)
                         in_place=1
                         case "$body" in */*) bad=1 ;; esac
                         ;;

@@ -17,6 +17,13 @@ env --unset X rm live
 env -i A=b rm live
 env -i -- rm live
 env --chdir=/x -i rm live
+env --chdir /x rm live
+env -C /x rm live
+nice --adjustment 5 rm live
+time -o /tmp/t rm live
+time --output /tmp/t rm live
+sudo -g x rm live
+sudo --group x rm live
 nice -n 5 rm live
 nice -n5 rm live
 nice -5 mv live /tmp/a
@@ -38,6 +45,7 @@ timeout 5 git reset --hard
 timeout 5 env -i nice -n 5 rm live
 ls && timeout 5 rm live
 ls | xargs -n1 rm
+ls | xargs --max-args 1 rm
 ls | xargs -0 -I {} mv {} /tmp/x
 ls | xargs -n 1 cp -t live
 ls | xargs -d '\n' rm
@@ -54,6 +62,8 @@ test_prefix_leading_redirect() {
 </tmp/a tee live
 < /tmp/a tee live
 <<< "a b" tee live
+<<- E rm live
+>a=b rm live
 >&2 rm live
 2>&1 rm live
 2>&- rm live
@@ -111,6 +121,12 @@ test_sed_in_place_live() {
     jq_required || return 0
     spelling_rows deny <<'EOF'
 sed -i s/a/b/ live
+sed -I .bak s/a/b/ live
+sed -I '' 's/a; b/c/' live
+sed -EI.bak 's/a; b/c/' live
+sed s/$(echo a)/b/ -i live
+sed -e s/a/b/ $(echo x; (echo y)) -i live
+sed -e s/a/b/ <(echo "x)") -i live
 sed -i 's/a;b|c(d)&e/x y/' live
 sed -i "s/\"a; b/c/" live
 sed -i 's/a; b/c/' /tmp/a live
@@ -126,7 +142,7 @@ sed --in-place=.b 's/a; b/c/' live
 sed --in-pl 's/a; b/c/' live
 sed "-i" 's/a; b/c/' live
 "sed" -i 's/a; b/c/' live
-\sed -i 's/a; b/c/' live
+\sed -i 's/a; b/c/' live # lint-allow-gnu-regex: input for the guard
 sed 's/a; b/c/' -i live
 sed 's/a; b/c/' live -i
 sed -i -e 's/a; b/c/' live
@@ -176,6 +192,11 @@ test_sed_in_place_scratch() {
     spelling_rows allow <<'EOF'
 sed -n '1,80p' live
 sed -n 's/a; b/c/p' live
+sed -n $(echo 1)p live; grep -i x live
+sed -n $(grep -i x live)p live
+sed -i s/a/b/
+ls | xargs -n1 echo; sed -i s/a/b/
+sed -I .bak 's/a; b/c/' /tmp/a
 sed 's/ -i; x/c/' live
 sed -e 's/a; b/c/' -- live -i
 sed -i 's/a;b|c(d)&e/x y/' /tmp/a
@@ -218,6 +239,7 @@ sed -i/tmp/b/* 's/a; b/c/' /tmp/a
 sed --in-place=/tmp/b/* 's/a; b/c/' /tmp/a
 ls /tmp/x | xargs sed -i 's/a; b/c/'
 d=$(mktemp -d); git -C "$d" restore f
+grep 'x|git restore --staged' f
 EOF
     spelling_is deny $'cat <<E\nsed -i edits the file\nE'
 }
@@ -248,6 +270,9 @@ git restore live # --staged x
 git restore --staged "--worktree" live
 git restore --staged '-W' live
 git restore --staged \--worktree live
+git restore --staged --worktr live
+git restore --staged -s "x #" -W live
+git restore --staged live ';' --worktree
 sudo -p "a b" rm live
 /bin/git restore live # lint-allow-path: input for the guard
 /bin/git reset --hard # lint-allow-path: input for the guard

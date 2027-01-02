@@ -116,7 +116,9 @@
 #        - `xargs sed -i s/a/b/`, whose files are not in the command;
 #        - text where `sed -i` starts a line or follows a separator, such as a heredoc
 #          line `sed -i edits the file`. `grep 'x|sed -i' f` is fine;
-#        - `git restore` inside a scratch repo, as for `git checkout --`.
+#        - `git restore` inside a scratch repo, as for `git checkout --`, and
+#          `git restore --staged` with a `;` or a ` #` in quotes, or at the end of a
+#          quoted text: `grep 'x|git restore --staged' f`.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match, and from the
 #      `cp`/`install`/`ln`/`tee`/`dd`/`sed -i` match (#1945, #1959), only. See
@@ -239,8 +241,8 @@
 #     option with a separate value other than the target directory
 #     (`cp a live --suff /tmp/x`), and a scratch path that is a symlink to a live one.
 #   - a `sed` flag with a quote or a backslash in an odd place: `sed -"i"`, `sed \-i`,
-#     `sed -n"i"`, `sed -i\.bak`, `sed -i' bak'`, `sed -i';'`. `"-i"` and `-i'.bak'` are
-#     read.
+#     `sed -n"i"`, `sed -i\.bak`, `sed -i' bak'`, `sed -i';'`, `sed $'-i'`. `"-i"`
+#     and `-i'.bak'` are read.
 #   - a `cp`, `install`, `ln`, `tee` or `dd` with a ` #` inside `${…}`, which is read as a
 #     comment (`cp ${x:- #} live`), a continued copy with a line that is itself one of
 #     the five names, and a `-t` inside a quoted word with blanks
@@ -1013,8 +1015,10 @@ while IFS= read -r seg; do
                     # Discards uncommitted work, like `checkout --` (#1959). Rule A only.
                     # With `--staged` alone it changes the index and no file.
                     [ -n "$agent_id" ] || continue
-                    # Neither a comment nor a quote may hide an option or stand for one.
+                    # Neither a comment nor a quote may hide an option or stand for one. An
+                    # open quote means that the text was cut inside one: refused.
                     _opts="${rest%% #*}"
+                    ! copy_quote_open "$_opts" || _opts=""
                     _opts=" ${_opts//[\"\'\\]/} "
                     _opts="${_opts%% -- *} "
                     _worktree_re=' -(-w|[[:alpha:]]*W)'
