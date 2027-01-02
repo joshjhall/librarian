@@ -246,7 +246,7 @@ sed -i 's/a; b/c/' /tmp/a>/dev/null
 sed -i/tmp/b/* 's/a; b/c/' /tmp/a
 sed --in-place=/tmp/b/* 's/a; b/c/' /tmp/a
 ls /tmp/x | xargs sed -i 's/a; b/c/'
-d=$(mktemp -d); git -C "$d" restore f
+d=$(mktemp -d); git -C "$d" restore f # lint-allow-unguarded-sandbox: text for the guard to classify, never run
 grep 'x|git restore --staged' f
 git restore --staged live # not --worktree
 git restore --staged live; grep -W x f
