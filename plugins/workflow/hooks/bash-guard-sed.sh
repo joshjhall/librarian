@@ -19,7 +19,8 @@
 sed_bad=""
 sed_no_file=""
 sed_ok() {
-    local key flag_re="[ \"']-(-i|[[:alnum:]]*[iI])"
+    # A `;` too: $norm has `\;` where a line went on.
+    local key flag_re="[ \"';]-(-i|[[:alnum:]]*[iI])"
     # Most commands print with `sed -n`, and need no more than this.
     [[ $norm =~ $flag_re ]] || return 0
     [ -n "$sed_bad" ] || sed_scan

@@ -178,6 +178,9 @@ ls | xargs -I{} sed -i 's/a; b/c/' {}
 sed -i 's/a; b/c/' /tmp/a; rm live
 EOF
     spelling_is deny $'sed -i \\\n -e \'s/a; b/c/\' \\\n live'
+    spelling_is deny $'sed \\\n-i s/a/b/ live'
+    spelling_is deny $'sed -n \\\n-i s/a/b/ live'
+    spelling_is deny $'sed s/a/b/ \\\n-i live'
     spelling_is deny "sed -i 's/$(printf '%3000s' x | command tr ' ' ';')/b/' live"
     spelling_is deny $'sed -i \'s/a/b/\n s/c/d/\' live'
     # The first piece that is read ends at each character around the blank.
@@ -245,6 +248,8 @@ sed --in-place=/tmp/b/* 's/a; b/c/' /tmp/a
 ls /tmp/x | xargs sed -i 's/a; b/c/'
 d=$(mktemp -d); git -C "$d" restore f
 grep 'x|git restore --staged' f
+git restore --staged live # not --worktree
+git restore --staged live; grep -W x f
 EOF
     spelling_is deny $'cat <<E\nsed -i edits the file\nE'
 }
@@ -283,6 +288,10 @@ git restore --staged `echo x` --worktree live
 git restore --staged {--worktree,live}
 git restore --staged $f live
 git restore --staged "$f" live
+git restore --staged live 2>&1 --worktree
+git restore --staged live 2>&1 -W
+git restore --staged live &>/dev/null --work
+git restore --staged --no-staged live
 sudo -p "a b" rm live
 /bin/git restore live # lint-allow-path: input for the guard
 /bin/git reset --hard # lint-allow-path: input for the guard
@@ -296,9 +305,14 @@ git restore -S live WORKFLOW.md
 git restore --staged -- live
 git restore --staged -- "$f" live{,.b}
 git restore "--staged" live
-git restore --staged live # not --worktree
+git restore --staged live 2>&1 | head
+git restore --staged live; cargo test --workspace
 /bin/git status # lint-allow-path: input for the guard
 EOF
+    spelling_is deny $'git restore --staged \\\n --worktree live'
+    spelling_is deny $'git restore --staged \\\n-W live'
+    spelling_is deny $'git restore --staged \\\n $f live'
+    spelling_is allow $'git restore --staged live\nls'
     # No marker inside these: a comment after them is refused.
     spelling_is allow "/bin/git clean -fd /tmp/a" # lint-allow-path: input for the guard
     spelling_is allow "/bin/truncate -s 0 /tmp/a" # lint-allow-path: input for the guard

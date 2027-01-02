@@ -119,7 +119,9 @@
 #        - `git restore` inside a scratch repo, as for `git checkout --`, and
 #          `git restore --staged` with a `;` or a ` #` in quotes, with a variable, a
 #          brace or a `$(` (`git restore --staged "$f"`; after a `--` the first two are
-#          fine), or at the end of a quoted text: `grep 'x|git restore --staged' f`.
+#          fine), on a line that goes on, in a command that has a `-W` or `--worktree`
+#          anywhere (`git restore --staged f; grep -W x f`), or at the end of a quoted
+#          text: `grep 'x|git restore --staged' f`.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match, and from the
 #      `cp`/`install`/`ln`/`tee`/`dd`/`sed -i` match (#1945, #1959), only. See
@@ -246,6 +248,7 @@
 #     and `-i'.bak'` are read. Also a flag in a variable or a brace expansion
 #     (`o=-i; sed $o s/a/b/ live`, `sed {-i,s/a/b/} live`), and an `-i` after a `$(` whose
 #     quotes are nested in other quotes (`sed "s/$(echo "a;b")/c/" -i live`).
+#   - a `git restore --staged` option in a variable after a `2>&1` or a `&>`.
 #   - a `cp`, `install`, `ln`, `tee` or `dd` with a ` #` inside `${…}`, which is read as a
 #     comment (`cp ${x:- #} live`), a continued copy with a line that is itself one of
 #     the five names, and a `-t` inside a quoted word with blanks
@@ -1024,14 +1027,17 @@ while IFS= read -r seg; do
                     ! copy_quote_open "$_opts" || _opts=""
                     _opts=" ${_opts//[\"\'\\]/} "
                     _opts="${_opts%% -- *} "
-                    _worktree_re=' -(-w|[[:alpha:]]*W)'
-                    case "$_opts" in
-                        *[\$\{\`]*) ;; # bash may turn it into an option
-                        *" --staged "* | *" -S "*)
-                            # Cut at a `$(` or a backtick: an option may follow it.
-                            [ "$seg_cut" = "1" ] || [[ $_opts =~ $_worktree_re ]] || continue
-                            ;;
-                    esac
+                    _staged=0
+                    case "$_opts" in *" --staged "* | *" -S "*) _staged=1 ;; esac
+                    # Bash may turn one of these into an option.
+                    case "$_opts" in *[\$\{\`]*) _staged=0 ;; esac
+                    # Cut at a `$(` or a backtick, or the line goes on.
+                    case "$seg_cut$rest" in 1* | *\\) _staged=0 ;; esac
+                    # The split also cuts at a `2>&1` and a `&>`, so the option may be in
+                    # another segment: look for it in the whole command.
+                    _worktree_re='[ ;]-(-w(o|or|ork|orkt[a-z]*)?([^[:alnum:]-]|$)|-no-s|[[:alpha:]]*W)'
+                    [[ ${norm//[\"\'\\]/} =~ $_worktree_re ]] && _staged=0
+                    [ "$_staged" = "0" ] || continue
                     matched="git restore"
                     ;;
                 worktree)
