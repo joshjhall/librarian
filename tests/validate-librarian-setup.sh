@@ -37,6 +37,7 @@ command cat >"$STUBS/gh" <<'STUB'
 printf '%s\n' "$*" >>"$GH_CALLS"
 [ -z "${GH_DOWN:-}" ] || { echo "HTTP 503" >&2; exit 1; }
 case "${!#}" in
+    query=query*mergeQueue*) echo '{"data":{"repository":{"mergeQueue":null}}}' ;;
     */rules/branches/trunk) echo '[]' ;;
     */branches/trunk) echo '{"protected": false}' ;;
     'repos/{owner}/{repo}') echo '{"default_branch": "trunk", "allow_squash_merge": false,
@@ -112,11 +113,12 @@ reads() {
     done
 }
 
-# only_reads — gh was called, and each call was `gh api [--paginate] PATH`.
+# only_reads — gh was called, and each call was `gh api [--paginate] PATH`, or the one
+# GraphQL query for a merge queue.
 only_reads() {
     assert_true "[ -s '$CALLS' ]" "gh was called"
     local odd
-    odd="$(command grep -Ev '^api (--paginate )?(repos/[^ ]*)$' "$CALLS" || true)"
+    odd="$(command grep -Ev '^api ((--paginate )?repos/[^ ]*|graphql -F o=\{owner\} -F n=\{repo\} -f b=[^ ]+ -f query=query\([^ ]*\)\{repository\([^ ]*)$' "$CALLS" || true)"
     assert_equals "" "$odd" "every gh call is a plain read"
 }
 

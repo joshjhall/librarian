@@ -63,6 +63,13 @@ def test_the_merge_method_is_one_the_forge_allows(methods, expected):
     assert item["recommended"] == expected
 
 
+def test_unknown_merge_methods_are_offered_with_the_cause():
+    given = facts(merge_methods=fact(None, "main has a merge queue"))
+    item = asked(given, {"merge.method": "squash"})["merge.method"]
+    assert item["recommended"] is None
+    assert "could not be read (main has a merge queue)" in item["reason"]
+
+
 def test_a_current_method_that_is_not_allowed_is_named():
     given = facts(merge_methods=fact(["squash"]))
     item = asked(given, {"merge.method": "rebase"})["merge.method"]

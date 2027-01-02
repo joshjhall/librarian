@@ -27,8 +27,10 @@
 #
 # With merge.method set, the method is checked against what the forge allows. GitHub: the
 # repo's merge buttons, and the branch's pull_request, merge_queue and
-# required_linear_history rules. GitLab: the project's merge method and squash option.
-# Unset, the forge is not asked.
+# required_linear_history rules. Those rules leave out a queue that classic branch
+# protection sets up (#1943), so without a merge_queue rule GraphQL is asked for one; a
+# queue whose method the token may not read is exit 3. GitLab: the project's merge method
+# and squash option. Unset, the forge is not asked.
 #
 # Exit codes:
 #   0  answered
@@ -187,5 +189,26 @@ pick "$rules"' | "=" + ([.[] | select(.type == "merge_queue") | .parameters.merg
 if [ "$method" = merge ]; then
     pick "$rules"' | any(.[]; .type == "required_linear_history")' "the rules for $branch"
     [ "$VALUE" = false ] || refuse "a GitHub rule on $branch requires linear history, which refuses merge commits"
+fi
+# Last, because it replaces BODY, which holds the rules.
+pick "$rules"' | any(.[]; .type == "merge_queue")' "the rules for $branch"
+if [ "$VALUE" = false ]; then
+    # gh fails when one field is refused, yet prints the rest. So a failure is no reason to
+    # drop a queue that it did print, but its "no queue" does not count.
+    failed=false
+    # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
+    BODY="$(bounded_run "$CR_TIMEOUT_SECS" gh api graphql -F o='{owner}' -F n='{repo}' -f b="$branch" \
+        -f query='query($o:String!,$n:String!,$b:String!){repository(owner:$o,name:$n){mergeQueue(branch:$b){configuration{mergeMethod}}}}' 2>/dev/null)" || failed=true
+    # A queue is null too when it was refused, and then the answer has errors.
+    # shellcheck disable=SC2016 # $errors is jq's
+    pick '.[0] | (.errors // []) as $errors | .data.repository
+        | if type != "object" or (has("mergeQueue") | not) then error("shape")
+          elif .mergeQueue != null then .mergeQueue.configuration.mergeMethod // "hidden" | ascii_downcase
+          elif $errors == [] and ('"$failed"' | not) then "none" else error("shape") end' "a merge queue on $branch"
+    case "$VALUE" in
+        none | "$method") ;;
+        hidden) die 3 "$branch has a GitHub merge queue, but this token may not read how it merges, so cannot tell whether merge.method = \"$method\" is allowed" ;;
+        *) refuse "the GitHub merge queue on $branch uses: $VALUE" ;;
+    esac
 fi
 answer "$method" "--$method" config

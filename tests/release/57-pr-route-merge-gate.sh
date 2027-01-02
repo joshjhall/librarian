@@ -272,7 +272,7 @@ test_commits_that_would_land_need_a_human() {
 # The branch's rules are empty here: a queue from classic branch protection is not in them.
 test_a_merge_queue_may_not_squash() {
     pr_runnable || return 0
-    local sb method queue ADDED REMOVED
+    local sb method queue cause ADDED REMOVED
     for method in "" squash; do
         for queue in '{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"REBASE"}}}}}' \
             '{"data":{"repository":{"mergeQueue":{"configuration":null}}}}' '{"data":{"repository":{}}}' '{"message":"no"}' "not json"; do
@@ -281,7 +281,20 @@ test_a_merge_queue_may_not_squash() {
             command printf '%s\n' "$queue" >"$sb.d/queue"
             extra_pair "$sb"
             pr_release "$sb" --finish 1.2.4
-            waits_for_a_human "$sb" "  $REMOVED remove it" "'$method': the forge says '$queue'"
+            if [ -z "$method" ]; then
+                waits_for_a_human "$sb" "  $REMOVED remove it" "the forge says '$queue'"
+                continue
+            fi
+            # A configured method is checked against the queue before the commits are (#1943).
+            assert_exit 1 "$RC" "'$method': the forge says '$queue': $OUT"
+            case "$queue" in
+                *REBASE*) cause="merge queue on main uses: rebase" ;;
+                *'"configuration":null'*) cause="may not read how it merges" ;;
+                *) cause="a merge queue on main is not usable" ;;
+            esac
+            assert_contains "$OUT" "$cause" "'$method': '$queue': says why"
+            assert_contains "$OUT" "cannot merge https://x/7 with the repo's merge method" "'$method': '$queue': and that it cannot merge"
+            assert_not_contains "$(command cat "$sb.d/gh.log")" "pr merge" "'$method': '$queue': is not merged"
         done
         waiting_release sb "$method"
         : >"$sb.d/forge_answers"
