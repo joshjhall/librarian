@@ -72,9 +72,13 @@ def test_github_facts_come_from_reads_only():
     assert facts.default_branch.value == "main"
     assert facts.protected.value is True
     assert facts.merge_methods.value == ["squash", "merge", "rebase"]
-    flags = {word for call in run.calls for word in call if word.startswith("-")}
-    assert flags <= {"--paginate", "--short", "-F", "-f"}
+    graphql = [call for call in run.calls if call[:3] == ["gh", "api", "graphql"]]
+    assert [call[-1] for call in graphql] == [sd.QUEUE_QUERY]
     assert sd.QUEUE_QUERY.startswith("query=query(")
+    # A field makes any other `gh api` call a POST.
+    rest = [call for call in run.calls if call not in graphql]
+    flags = {word for call in rest for word in call if word.startswith("-")}
+    assert flags <= {"--paginate", "--short"}
 
 
 @pytest.mark.parametrize(
