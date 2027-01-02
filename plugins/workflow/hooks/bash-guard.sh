@@ -247,8 +247,10 @@
 #     `sed -n"i"`, `sed -i\.bak`, `sed -i' bak'`, `sed -i';'`, `sed $'-i'`. `"-i"`
 #     and `-i'.bak'` are read. Also a flag in a variable or a brace expansion
 #     (`o=-i; sed $o s/a/b/ live`, `sed {-i,s/a/b/} live`), and an `-i` after a `$(` whose
-#     quotes are nested in other quotes (`sed "s/$(echo "a;b")/c/" -i live`).
-#   - a `git restore --staged` option in a variable after a `2>&1` or a `&>`.
+#     quotes are nested in other quotes (`sed "s/$(echo "a;b")/c/" -i live`), or after
+#     unquoted backticks with a `;`, `&` or `|` in them (``sed s/`echo a;`/b/ -i live``).
+#   - a `git restore --staged` option in a variable or a brace expansion after a `2>&1`
+#     or a `&>` (`git restore --staged live 2>&1 {--worktree,live}`).
 #   - a `cp`, `install`, `ln`, `tee` or `dd` with a ` #` inside `${…}`, which is read as a
 #     comment (`cp ${x:- #} live`), a continued copy with a line that is itself one of
 #     the five names, and a `-t` inside a quoted word with blanks
@@ -266,6 +268,8 @@
 #   - a command behind an assignment or a wrapper's `--option=value` with a quoted or
 #     escaped blank in it: `FOO="a b" rm -rf x`, `FOO=a\ b rm -rf x`,
 #     `sudo --prompt="a b" rm -rf x`. `sudo -p "a b" rm -rf x` is read.
+#     Also a command in one word with the option: `env -S"rm x"`,
+#     `env --split-string="rm x"`. `env -S "rm x"` is read.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
 #     `git --git-dir=<wt>/.git --work-tree=<wt> reset --hard` in EITHER the

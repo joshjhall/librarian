@@ -285,6 +285,8 @@ git restore --staged -s "x #" -W live
 git restore --staged live ';' --worktree
 git restore --staged $(echo x) --worktree live
 git restore --staged `echo x` --worktree live
+git restore --staged $(cat /tmp/o) live
+git restore --staged `cat /tmp/o` live
 git restore --staged {--worktree,live}
 git restore --staged $f live
 git restore --staged "$f" live
