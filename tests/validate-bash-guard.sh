@@ -71,7 +71,8 @@ source_fragments "$SCRIPT_DIR/bash-guard" \
     65-scratch-path-spelling.sh \
     70-failure-modes.sh \
     80-option-and-variable-targets.sh \
-    90-copy-targets.sh
+    90-copy-targets.sh \
+    95-hidden-and-in-place.sh
 
 # --- Dispatch ---------------------------------------------------------------
 run_fragment_test test_deny_rm "deny: rm -rf against the live tree"
@@ -193,6 +194,7 @@ run_fragment_test test_target_scratch_variable_scanned_once "1933: the command i
 run_fragment_test test_target_scratch_variable_untouched "1933: a scratch variable left alone stays trusted"
 run_fragment_test test_copy_live_target "1945: a copy or link over a live file is denied"
 run_fragment_test test_copy_live_target_in_option "1945: a live target in an option is denied"
+run_fragment_test test_copy_one_word_that_splits "1959: one copy operand that bash splits is denied"
 run_fragment_test test_copy_target_after_redirect "1945: a target after a redirect or a continued line is checked"
 run_fragment_test test_copy_does_not_hide_other_verbs "1945: an allowed copy does not hide the next command"
 run_fragment_test test_copy_to_scratch "1945: copying out of the repo into scratch stays allowed"
@@ -200,6 +202,15 @@ run_fragment_test test_copy_names_as_text "1945: the command names as text are a
 run_fragment_test test_copy_mktemp_reading_is_not_shared "1945: the looser mktemp reading is for copies only"
 run_fragment_test test_copy_accepted_costs "1945: harmless copies the header lists are denied"
 run_fragment_test test_copy_by_other_callers "1945: writer agents and the main session may copy, issue agents may not"
+run_fragment_test test_prefix_wrapper_options "1959: a verb behind a wrapper's options is denied"
+run_fragment_test test_prefix_leading_redirect "1959: a verb behind a redirect is denied"
+run_fragment_test test_prefix_stays_allowed "1959: harmless commands behind a prefix are allowed"
+run_fragment_test test_prefix_cd_is_not_followed "1959: a cd behind a prefix does not move Rule B's directory"
+run_fragment_test test_sed_in_place_live "1959: sed -i on a live file is denied"
+run_fragment_test test_sed_in_place_scratch "1959: sed -i on a scratch file, and sed as text, are allowed"
+run_fragment_test test_sed_in_place_costs "1959: harmless sed -i forms the header lists are denied"
+run_fragment_test test_sed_by_other_callers "1959: writer agents and the main session may use sed -i"
+run_fragment_test test_restore_and_bin_names "1959: git restore, and git and truncate by their bin path, are checked"
 run_fragment_test test_parse_empty_allows "parse-fail: empty stdin allows"
 run_fragment_test test_parse_empty_is_loud "parse-fail: empty stdin is loud"
 run_fragment_test test_parse_nonjson_allows "parse-fail: non-JSON allows"

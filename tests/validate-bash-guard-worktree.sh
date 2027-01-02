@@ -45,9 +45,9 @@
 # under tests/bash-guard-worktree/, and the fixture and runner live in
 # tests/lib/bash-guard-worktree-sandbox.sh. Add a case to the fragment that owns its area.
 #
-# The guard loads four files, so a change to any of them must run this suite. A narrowed
+# The guard loads six files, so a change to any of them must run this suite. A narrowed
 # push finds it by these names: bash-guard-scratch.sh, bash-guard-redirect.sh,
-# bash-guard-copy.sh and bash-guard-worktree.sh.
+# bash-guard-copy.sh, bash-guard-worktree.sh, bash-guard-prefix.sh and bash-guard-sed.sh.
 
 set -euo pipefail
 
@@ -102,6 +102,7 @@ run_fragment_test test_deny_chained_after_poll "AC1 deny: chained after a poll"
 run_fragment_test test_deny_reset_after_odd_scratch_rm "deny: a reset after a scratch rm with an odd spelling (#1912)"
 run_fragment_test test_deny_reset_after_allowed_command "deny: a reset after any command the main session may run (#1922)"
 run_fragment_test test_path_assignment_before_git "deny: git behind NAME=/path, and a cd there is not followed (#1923)"
+run_fragment_test test_prefix_before_git "deny: git behind a redirect or a wrapper's options, and a cd there is not followed (#1959)"
 run_fragment_test test_deny_cd_persists_across_segments "AC1 deny: cd persists across an intervening segment"
 run_fragment_test test_deny_tilde_path_to_worktree "AC1 deny: ~/-prefixed path (review BLOCKING regression)"
 run_fragment_test test_deny_peer_to_peer "AC1 deny: peer worktree -> peer worktree"
