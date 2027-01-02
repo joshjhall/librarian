@@ -5,6 +5,89 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.26.0] - 2027-01-02
+
+### Added
+
+- Read script settings from librarian.toml (#1869)
+- Read CI tiering and pre-review settings from librarian.toml (#1878)
+- Read the CI-wait checks from the PR's base branch (#1891)
+- Reserve repo-chosen paths for a human merge (#1902)
+- Configurable branch and merge policy for ship and release (#1920)
+- Let a repo forbid closing keywords in merges (#1934)
+- Honor human_merge_paths in the GitLab batch merge (#1960)
+- Add a guided setup that writes librarian.toml (#1963)
+- Honor merge.closing_keywords in the GitLab batch merge (#1965)
+- Warn about rule drift in the orchestrator's merge #N (#1971)
+
+### CI/CD
+
+- Upload coverage with GitHub's OIDC login, not a stored token (#1936)
+
+### Changed
+
+- Move the piped quiet-grep check into a fragment (#1865)
+- Split validate-ci-full-run.sh into fragments (#1871)
+- Split bash-guard.sh and its worktree suite into sourced files (#1972)
+
+### Documentation
+
+- Add seven missing handoff records and correct one (#1857)
+- Record how to prepare a host for an overnight golem run (#1858)
+- Record the live check of the narrowed-run cancel (#1895)
+- Move the merge settings out of librarian-config.md (#1970)
+
+### Fixed
+
+- Keep a stacked golem in plan mode while it plans (#1866)
+- Quiet repeated mode-check lines and ignore GIT_DIR (#1872)
+- Retry a macOS job with no runner on any run attempt (#1874)
+- Keep issue titles and bodies out of shell commands (#1882)
+- Count 0 for an unresolvable worktree, quote the launch path (#1892)
+- Escape # in tmux launch paths, refuse an empty list --worktree (#1899)
+- Bound the golem-status --watch tests by sweeps, and wait for a just-pushed head (#1909)
+- Confine the issue agents' writes and keep issue text inert (#1913)
+- Follow an attempt that starts while the label step reads the run (#1921)
+- Refuse scratch paths whose spelling can hide where they go (#1930)
+- Show a human what a release PR adds before --finish merges it (#1940)
+- Close three ways past the bash guard (#1944)
+- Make every test helper refuse an empty sandbox path (#1941)
+- Post plan and escalation comments from a file (#1948)
+- Fail a suite that aborts before its report on bash 3.2 (#1952)
+- Use the repo's base branch in ship recipes, and quote it (#1947)
+- Keep the CI check name out of the dead-end shell command (#1953)
+- Close the low-severity gaps left in base-ref.sh (#1955)
+- Keep a caller alive when bounded_run's watcher is already gone (#1957)
+- Deny review agents copying or linking over live files (#1958)
+- Take commit and PR text from files, not the command line (#1961)
+- Fix the low-severity setup findings from #1963 (#1967)
+- Find a merge queue that no branch rule names (#1973)
+- Refuse more hidden writes by review agents in bash-guard (#1975)
+
+### Improved
+
+- Stop the portability check forking per line (#1863)
+- Run only affected golem fragments when a push adds a test (#1879)
+- Check several files at once in the shellcheck stage (#1881)
+- Ignore comments added beside a golem test registration (#1886)
+- Cancel an in-flight narrowed run before the full re-run (#1894)
+- Map a handoff record to the gate that reads it (#1903)
+- Skip real waits in the slowest golem file, rebalance CI legs (#1932)
+
+### Miscellaneous
+
+- Bump containers submodule to v4.24.1 (#1859)
+
+### Testing
+
+- Cover --watch with an unreadable golem beside another (#1877)
+- Check the line the shellcheck gate prints when xargs fails (#1887)
+- Execute the label re-run step, and make concurrent re-runs safe (#1916)
+- Split the bash-guard suite and cover a spaced /dev/null (#1919)
+- Run every scan on the differential samples (#1935)
+- Run release-verify cases on a fake clock; keep taplo out of containers (#1938)
+- Scan comment, note, review and close commands for text (#1968)
+
 ## [0.25.0] - 2026-12-29
 
 ### Added
@@ -1460,6 +1543,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Relocate skill/agent quality gates + fixtures (#12)
 
+[0.26.0]: https://github.com/joshjhall/librarian/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/joshjhall/librarian/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/joshjhall/librarian/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/joshjhall/librarian/compare/v0.22.0...v0.23.0
