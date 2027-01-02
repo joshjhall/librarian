@@ -126,6 +126,7 @@ sed -I '' 's/a; b/c/' live
 sed -EI.bak 's/a; b/c/' live
 sed s/$(echo a)/b/ -i live
 sed -e s/a/b/ $(echo x; (echo y)) -i live
+sed s#$(echo a)#b# -i live
 sed -e s/a/b/ <(echo "x)") -i live
 sed -i 's/a;b|c(d)&e/x y/' live
 sed -i "s/\"a; b/c/" live
@@ -184,6 +185,10 @@ EOF
     for pad in 1981 1982 1983 1984; do
         spelling_is deny "sed -i s/a/b/ /tmp/$(printf "%${pad}s" x | command tr ' ' 'x') live"
         spelling_is deny "sed -i s/a/b/ /tmp/$(printf "%${pad}s" x | command tr ' ' 'x') &>/dev/null live"
+    done
+    for pad in 1976 1977 1978 1979 1980 1981; do
+        spelling_is deny "sed -i s/a/b/ /tmp/$(printf "%${pad}s" x | command tr ' ' 'x') 2>& 1 live"
+        spelling_is deny "sed -i s/a/b/ /tmp/$(printf "%${pad}s" x | command tr ' ' 'x') >| /tmp/l live"
     done
 }
 
@@ -273,6 +278,11 @@ git restore --staged \--worktree live
 git restore --staged --worktr live
 git restore --staged -s "x #" -W live
 git restore --staged live ';' --worktree
+git restore --staged $(echo x) --worktree live
+git restore --staged `echo x` --worktree live
+git restore --staged {--worktree,live}
+git restore --staged $f live
+git restore --staged "$f" live
 sudo -p "a b" rm live
 /bin/git restore live # lint-allow-path: input for the guard
 /bin/git reset --hard # lint-allow-path: input for the guard
@@ -284,6 +294,7 @@ git restore --staged live
 git restore -S live
 git restore -S live WORKFLOW.md
 git restore --staged -- live
+git restore --staged -- "$f" live{,.b}
 git restore "--staged" live
 git restore --staged live # not --worktree
 /bin/git status # lint-allow-path: input for the guard

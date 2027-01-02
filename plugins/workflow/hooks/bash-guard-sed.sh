@@ -44,8 +44,9 @@ sed_scan() {
         # A short piece first: each word copies the text that is left.
         rc=0
         sed_words_ok "${text:0:$window}" || rc=$?
-        # It read to the end of the piece, or to a blank or the `&` of a `&>` there.
-        rest="${_sw_rest#"${_sw_rest%%[! ]*}"}"
+        # It read to the end of the piece, or to the blanks and the rest of a redirect
+        # there: `&>`, `2>& `, `>| `.
+        rest="${_sw_rest//[ &|]/}"
         if [ "${#rest}" -le 1 ] && [ "${#text}" -gt "$window" ]; then
             rc=0
             sed_words_ok "$text" || rc=$?
@@ -95,6 +96,13 @@ sed_words_ok() {
                 bad=1 skip=0
                 sed_skip_parens "$rest"
                 rest="$_sw_rest"
+                # Still the same word: `s#$(echo a)#b#` has no comment.
+                case "$rest" in
+                    '#'*)
+                        shell_word "$rest"
+                        rest="$_sw_rest"
+                        ;;
+                esac
                 continue
                 ;;
             '' | '#'* | [\;\&\|\)]*) break ;;

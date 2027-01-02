@@ -117,8 +117,9 @@
 #        - text where `sed -i` starts a line or follows a separator, such as a heredoc
 #          line `sed -i edits the file`. `grep 'x|sed -i' f` is fine;
 #        - `git restore` inside a scratch repo, as for `git checkout --`, and
-#          `git restore --staged` with a `;` or a ` #` in quotes, or at the end of a
-#          quoted text: `grep 'x|git restore --staged' f`.
+#          `git restore --staged` with a `;` or a ` #` in quotes, with a variable, a
+#          brace or a `$(` (`git restore --staged "$f"`; after a `--` the first two are
+#          fine), or at the end of a quoted text: `grep 'x|git restore --staged' f`.
 #   4. (#720) Not a WRITER subagent redirecting: a subagent whose agent_type is on
 #      the Edit/Write allowlist is exempt from the REDIRECTION match, and from the
 #      `cp`/`install`/`ln`/`tee`/`dd`/`sed -i` match (#1945, #1959), only. See
@@ -242,12 +243,14 @@
 #     (`cp a live --suff /tmp/x`), and a scratch path that is a symlink to a live one.
 #   - a `sed` flag with a quote or a backslash in an odd place: `sed -"i"`, `sed \-i`,
 #     `sed -n"i"`, `sed -i\.bak`, `sed -i' bak'`, `sed -i';'`, `sed $'-i'`. `"-i"`
-#     and `-i'.bak'` are read.
+#     and `-i'.bak'` are read. Also a flag in a variable or a brace expansion
+#     (`o=-i; sed $o s/a/b/ live`, `sed {-i,s/a/b/} live`), and an `-i` after a `$(` whose
+#     quotes are nested in other quotes (`sed "s/$(echo "a;b")/c/" -i live`).
 #   - a `cp`, `install`, `ln`, `tee` or `dd` with a ` #` inside `${…}`, which is read as a
 #     comment (`cp ${x:- #} live`), a continued copy with a line that is itself one of
 #     the five names, and a `-t` inside a quoted word with blanks
 #     (`cp "x -t /tmp y" live`).
-#   - non-standard binaries: `busybox rm`, `/usr/local/bin/rm`, `perl -e unlink`.
+#   - non-standard binaries: `busybox rm`, `gsed -i`, `/usr/local/bin/rm`, `perl -e unlink`.
 #   - statement-ORDER edge: the contrived reverse `d=src; rm -rf $d;
 #     d=$(mktemp -d)` (delete a live var BEFORE its name is reassigned to a
 #     scratch dir) — the natural `mktemp-then-delete` forms ARE covered. Since
@@ -1023,7 +1026,11 @@ while IFS= read -r seg; do
                     _opts="${_opts%% -- *} "
                     _worktree_re=' -(-w|[[:alpha:]]*W)'
                     case "$_opts" in
-                        *" --staged "* | *" -S "*) [[ $_opts =~ $_worktree_re ]] || continue ;;
+                        *[\$\{\`]*) ;; # bash may turn it into an option
+                        *" --staged "* | *" -S "*)
+                            # Cut at a `$(` or a backtick: an option may follow it.
+                            [ "$seg_cut" = "1" ] || [[ $_opts =~ $_worktree_re ]] || continue
+                            ;;
                     esac
                     matched="git restore"
                     ;;
