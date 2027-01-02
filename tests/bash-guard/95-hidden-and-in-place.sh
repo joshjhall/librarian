@@ -163,6 +163,12 @@ EOF
     spelling_is deny $'sed -i \\\n -e \'s/a; b/c/\' \\\n live'
     spelling_is deny "sed -i 's/$(printf '%3000s' x | command tr ' ' ';')/b/' live"
     spelling_is deny $'sed -i \'s/a/b/\n s/c/d/\' live'
+    # The first piece that is read ends at each character around the blank.
+    local pad
+    for pad in 1981 1982 1983 1984; do
+        spelling_is deny "sed -i s/a/b/ /tmp/$(printf "%${pad}s" x | command tr ' ' 'x') live"
+        spelling_is deny "sed -i s/a/b/ /tmp/$(printf "%${pad}s" x | command tr ' ' 'x') &>/dev/null live"
+    done
 }
 
 test_sed_in_place_scratch() {
@@ -238,6 +244,11 @@ git restore --staged --worktree live
 git restore --staged -W live
 git restore -SW live
 git restore -- --staged
+git restore live # --staged x
+git restore --staged "--worktree" live
+git restore --staged '-W' live
+git restore --staged \--worktree live
+sudo -p "a b" rm live
 /bin/git restore live # lint-allow-path: input for the guard
 /bin/git reset --hard # lint-allow-path: input for the guard
 /bin/git clean -fd # lint-allow-path: input for the guard
@@ -248,6 +259,8 @@ git restore --staged live
 git restore -S live
 git restore -S live WORKFLOW.md
 git restore --staged -- live
+git restore "--staged" live
+git restore --staged live # not --worktree
 /bin/git status # lint-allow-path: input for the guard
 EOF
     # No marker inside these: a comment after them is refused.

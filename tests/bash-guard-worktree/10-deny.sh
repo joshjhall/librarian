@@ -106,6 +106,18 @@ test_path_assignment_before_git() {
     assert_decision "$WT_DIR" "cd $WT2_DIR; FOO=/x cd $WT_DIR; git reset --hard" deny \
         "a cd behind NAME=/path does not change the target"
 }
+
+# The same for a redirect and for a wrapper's options (#1959).
+test_prefix_before_git() {
+    jq_required || return 0
+    local prefix
+    for prefix in '2>/dev/null' '>&2' 'env -i' 'timeout 5' 'env --chdir=/x'; do
+        assert_decision "$MAIN_DIR" "$prefix git -C $WT_DIR reset --hard" deny "git behind $prefix"
+        assert_decision "$WT_DIR" "cd $WT2_DIR; $prefix cd $WT_DIR; git reset --hard" deny \
+            "a cd behind $prefix does not change the target"
+    done
+    assert_decision "$MAIN_DIR" "/bin/git -C $WT_DIR reset --hard" deny "git by its bin path" # lint-allow-path: input for the guard
+}
 test_deny_cd_persists_across_segments() {
     jq_required || return 0
     # A `cd` is a property of the SHELL, not of the next command, so it must still

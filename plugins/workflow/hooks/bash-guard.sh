@@ -235,9 +235,12 @@
 #     `>|` with a file name after it, or `{fd}>f`.
 #   - a `cp`, `install` or `ln` option in a variable or a brace expansion
 #     (`o="-t live"; cp $o /tmp/a /tmp/b`) or spelled `$'-t'`, an `of=` of `dd` with a
-#     quote or a backslash inside it (`o"f="live`), an abbreviated long option with a separate
-#     value other than the target directory (`cp a live --suff /tmp/x`), and a scratch
-#     path that is a symlink to a live one.
+#     quote or a backslash in or before it (`o"f="live`, `\of=live`), an abbreviated long
+#     option with a separate value other than the target directory
+#     (`cp a live --suff /tmp/x`), and a scratch path that is a symlink to a live one.
+#   - a `sed` flag with a quote or a backslash in an odd place: `sed -"i"`, `sed \-i`,
+#     `sed -n"i"`, `sed -i\.bak`, `sed -i' bak'`, `sed -i';'`. `"-i"` and `-i'.bak'` are
+#     read.
 #   - a `cp`, `install`, `ln`, `tee` or `dd` with a ` #` inside `${…}`, which is read as a
 #     comment (`cp ${x:- #} live`), a continued copy with a line that is itself one of
 #     the five names, and a `-t` inside a quoted word with blanks
@@ -252,8 +255,9 @@
 #     mktemp assignment itself (`d=$(mktemp -d)/../../repo`), a name after a separator
 #     that is quoted or in a substitution (`read -d ';' d`), or a name that bash builds
 #     (`unset {TMPDIR,x}`, `unset $'TMPDIR'`).
-#   - a command behind an assignment with a quoted or escaped blank in it:
-#     `FOO="a b" rm -rf x`, `FOO=a\ b rm -rf x`.
+#   - a command behind an assignment or a wrapper's `--option=value` with a quoted or
+#     escaped blank in it: `FOO="a b" rm -rf x`, `FOO=a\ b rm -rf x`,
+#     `sudo --prompt="a b" rm -rf x`. `sudo -p "a b" rm -rf x` is read.
 # Rule B (#662) adds three of its own, same spirit:
 #   - TARGETING forms other than `-C <path>` and a preceding `cd <path>`:
 #     `git --git-dir=<wt>/.git --work-tree=<wt> reset --hard` in EITHER the
@@ -1009,7 +1013,10 @@ while IFS= read -r seg; do
                     # Discards uncommitted work, like `checkout --` (#1959). Rule A only.
                     # With `--staged` alone it changes the index and no file.
                     [ -n "$agent_id" ] || continue
-                    _opts=" ${rest%% -- *} "
+                    # Neither a comment nor a quote may hide an option or stand for one.
+                    _opts="${rest%% #*}"
+                    _opts=" ${_opts//[\"\'\\]/} "
+                    _opts="${_opts%% -- *} "
                     _worktree_re=' -(-w|[[:alpha:]]*W)'
                     case "$_opts" in
                         *" --staged "* | *" -S "*) [[ $_opts =~ $_worktree_re ]] || continue ;;

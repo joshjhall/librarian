@@ -32,7 +32,7 @@ sed_ok() {
 
 # sed_scan -> fills `sed_bad` and `sed_no_file` with what follows `sed` in each segment.
 sed_scan() {
-    local text="$norm" part key rc window=2000
+    local text="$norm" part key rc rest window=2000
     sed_bad="$_cut" sed_no_file="$_cut"
     while :; do
         part="${text%%sed[ \"\']*}"
@@ -44,7 +44,9 @@ sed_scan() {
         # A short piece first: each word copies the text that is left.
         rc=0
         sed_words_ok "${text:0:$window}" || rc=$?
-        if [ -z "$_sw_rest" ] && [ "${#text}" -gt "$window" ]; then
+        # It read to the end of the piece, or to a blank or the `&` of a `&>` there.
+        rest="${_sw_rest#"${_sw_rest%%[! ]*}"}"
+        if [ "${#rest}" -le 1 ] && [ "${#text}" -gt "$window" ]; then
             rc=0
             sed_words_ok "$text" || rc=$?
         fi
