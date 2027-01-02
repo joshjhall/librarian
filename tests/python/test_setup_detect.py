@@ -72,11 +72,12 @@ def test_github_facts_come_from_reads_only():
     assert facts.default_branch.value == "main"
     assert facts.protected.value is True
     assert facts.merge_methods.value == ["squash", "merge", "rebase"]
-    graphql = [call for call in run.calls if call[:3] == ["gh", "api", "graphql"]]
-    assert [call[-1] for call in graphql] == [sd.QUEUE_QUERY]
+    names = ["-F", "o={owner}", "-F", "n={repo}", "-f", "b=main"]
+    query = ["gh", "api", "graphql", *names, "-f", sd.QUEUE_QUERY]
+    assert run.calls.count(query) == 1
     assert sd.QUEUE_QUERY.startswith("query=query(")
     # A field makes any other `gh api` call a POST.
-    rest = [call for call in run.calls if call not in graphql]
+    rest = [call for call in run.calls if call != query]
     flags = {word for call in rest for word in call if word.startswith("-")}
     assert flags <= {"--paginate", "--short"}
 
